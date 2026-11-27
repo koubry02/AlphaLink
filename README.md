@@ -1,1 +1,145 @@
-# AlphaLink
+<p align="center">
+  <img src="docs/images/banner.png" alt="AlphaLink: photos from a Sony a5100 to an Android phone" width="100%">
+</p>
+
+AlphaLink gets photos off a Sony α5100 and onto an Android phone without cables, accounts or Sony's app. Tap the phone on the camera's N mark: AlphaLink opens on both, and the whole memory card appears on the phone as a contact sheet. Pick the shots you want, in JPG, RAW or both, and they land in your phone's gallery.
+
+It is two small apps that work as a pair: one runs on the camera, one on the phone.
+
+<p align="center">
+  <img src="docs/images/screens.png" alt="Four phone screens: the card as a grid of thumbnails, six shots selected, one photo opened full screen, and a transfer sheet getting six shots" width="100%">
+  <br><sub>Screens from the design mockups the app is built on.</sub>
+</p>
+
+## What it does
+
+- **One tap does everything.** Touching the N mark starts AlphaLink on the camera and on the phone, and tells the phone which Wi-Fi to join. No pairing, no passwords to type.
+- **The whole card at a glance.** Thumbnails load from the previews already inside each file, so browsing doesn't download full photos. Filter to what isn't on the phone yet, sort by date, name or size.
+- **JPG, RAW or both.** Saved to `Pictures/AlphaLink/JPEG` and `Pictures/AlphaLink/RAW`, where Samsung Gallery and Google Photos can find them.
+- **Fast and exact.** Its own Wi-Fi transfer protocol recovers lost packets without starting over and checks every file bit for bit. Two files move at once, and interrupted transfers resume.
+- **Check focus before you keep a shot.** Zoom up to 100×, at full resolution. RAW files are developed on the phone, so even RAW-only shots can be inspected.
+- **Burst stacks.** Shots fired in a row collapse into one stack. Tap it and swipe through to pick the keeper.
+- **Share straight to WhatsApp or anywhere else.** Choose JPG or RAW. If the file isn't on the phone yet, AlphaLink fetches it first.
+- **Save as DNG.** Turns a Sony RAW into a DNG for Lightroom or Snapseed, with the sensor data unchanged, the camera's white balance, crop and shooting details.
+- **Portraits the right way up,** automatically, plus a Rotate button that's remembered.
+- **Tidy the card from the phone.** Delete shots on the camera, or have AlphaLink delete each file once its copy on the phone is checked and saved.
+- **Every extra is a switch** in Settings, so you can turn off what you don't need.
+
+## How it works
+
+<p align="center">
+  <img src="docs/images/how-it-works.png" alt="The camera shares its card over its own Wi-Fi. A tap on the N mark starts both apps and tells the phone the Wi-Fi name; the phone then gets previews and the files you pick." width="90%">
+</p>
+
+The tap starts the camera app, which turns on the camera's own Wi-Fi and shares the memory card. The phone app reads the Wi-Fi details from the camera's NFC tag, joins that network just for AlphaLink (your phone keeps mobile data for everything else), and talks to the camera directly. Nothing goes through the internet.
+
+Curious about the details? [docs/how-it-works.md](docs/how-it-works.md) covers the transfer protocol, the RAW and DNG handling, and the camera's quirks.
+
+## What you need
+
+| | |
+| --- | --- |
+| **Camera** | Sony α5100 (ILCE-5100). Other Sony cameras that run PlayMemories Camera Apps may work, but haven't been tried. |
+| **Phone** | Android 12 or newer, with NFC. Developed on a Galaxy S25 Ultra running Android 17. |
+| **Computer** | Windows, macOS or Linux, once, to install the camera app over USB. |
+
+## Install
+
+Download both APKs from the [Releases](../../releases) page.
+
+### On the camera
+
+Sony closed its app store, but the camera can still install apps with community tools.
+
+1. Install [PMCA-RE RELOADED](https://github.com/masterflai/pmca-re-reloaded) on your computer.
+2. Connect the camera by USB. In PMCA-RE RELOADED, open **Apps**, choose **Install app** and pick `AlphaLink-camera.apk`. On Windows the tool may ask you to install a USB driver first; follow its prompt.
+3. On the camera, open **Menu → Wireless → One-touch(NFC)** and choose **AlphaLink**. From now on, touching the N mark starts AlphaLink on the camera by itself. (You can also open it from **Menu → Application → Application List**.)
+
+### On the phone
+
+1. **If Sony's Imaging Edge Mobile is installed, uninstall it.** The camera's NFC tag asks Android to open Sony's app by its internal name, so AlphaLink uses that same name to be the app that opens. Android can't have two apps with one name.
+2. Install `AlphaLink-phone.apk`. Android will ask you to allow installs from your browser or file manager.
+3. Open AlphaLink once and allow **Nearby devices**, **local network access** and **notifications**. Android needs the first two to reach the camera.
+
+## Use it
+
+1. With the camera on, hold the middle of the phone's back against the camera's **N mark**. AlphaLink opens on the camera and on the phone.
+2. The first time, Android asks to connect to the camera's Wi-Fi. Accept.
+3. That's it: the card appears on the phone.
+4. Browse, then tap **Get** for everything new, or long-press to pick shots.
+5. Press the camera's **Trash** button to leave AlphaLink when you're done.
+
+The camera's screen shows its Wi-Fi name and password while AlphaLink is open.
+
+<p align="center">
+  <img src="docs/images/connect.png" alt="The phone asking to be tapped on the camera, then joining the camera's Wi-Fi" width="50%">
+</p>
+
+If NFC doesn't work, tap **Enter Wi-Fi details** on the phone and type what the camera shows.
+
+### Settings worth knowing
+
+| Setting | What it does |
+| --- | --- |
+| Format chip (JPG / RAW / RAW+JPG) | What **Get** saves for each shot |
+| Get new shots when you connect | Fetches everything newer than your last import, as soon as the phone connects |
+| Fast transfer | AlphaLink's own Wi-Fi protocol. Off: plain HTTP |
+| Delete from the camera after saving | Removes only files the phone has checked and saved |
+| Group bursts | Stacks shots fired in a row |
+| Back up with Google Photos | Opens Photos' backup folder settings for `Pictures/AlphaLink` |
+
+## Good to know
+
+- **Speed** depends on the camera's Wi-Fi, which is 2.4 GHz 802.11n with one antenna. Expect roughly 2 to 3 MB/s in practice: about 10 seconds for a RAW and 2 to 3 seconds for a JPG.
+- **The camera can't shoot while AlphaLink is open on it.** Sony's camera runs one app at a time. Shoot, then open AlphaLink.
+- **The phone app replaces Imaging Edge Mobile,** for the reason under [Install](#on-the-phone).
+- **DNG files are about 48 MB** each for now, because they're stored uncompressed.
+- **Background transfer** (shots arriving while you keep shooting) exists in the code but is switched off. It needs the camera and phone on a shared network, such as the phone's hotspot.
+
+## Build it yourself
+
+The apps are built with plain command-line tools, no Gradle and no Android Studio. On Debian or Ubuntu:
+
+```sh
+sudo apt install openjdk-8-jdk-headless dalvik-exchange aapt zipalign apksigner android-sdk-platform-23
+```
+
+You also need two platform jars from [Sable/android-platforms](https://github.com/Sable/android-platforms):
+
+- `android-10/android.jar` for the camera (it runs Android 2.3). Put it at `camera-app/tools/android-10.jar` or set `API10_JAR`.
+- `android-30/android.jar` (or newer) for the phone's resources. Set `RES_JAR` to it.
+
+Then:
+
+```sh
+./camera-app/build.sh    # camera-app/build/AlphaLink-camera.apk
+./phone-app/build.sh     # phone-app/build/AlphaLink-phone.apk
+./tests/run.sh           # desktop tests: no camera needed
+```
+
+The phone app is signed with a local debug key made on first build. Set `KEYSTORE`, `KS_PASS` and `KS_ALIAS` to sign with your own.
+
+### Project layout
+
+```
+camera-app/     the camera app (Android 2.3, Java 6)
+  native/       a tiny launcher written in C, used by background mode
+  stubs/        compile-only stand-ins for Sony's camera APIs
+phone-app/      the phone app (Android 12+)
+tests/          desktop tests for the camera side and the transfer protocol
+docs/           how it works, and the images in this README
+```
+
+## Thanks
+
+AlphaLink stands on the work of others:
+
+- [OpenMemories](https://github.com/ma1co) and [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) by ma1co, who opened Sony cameras to custom apps.
+- [PMCA-RE RELOADED](https://github.com/masterflai/pmca-re-reloaded), the installer that works today.
+- Dave Coffin's dcraw, for how Sony's compressed RAW and encrypted white balance are laid out. [LibRaw](https://www.libraw.org) was used to check AlphaLink's RAW decoding bit for bit.
+
+## License
+
+[MIT](LICENSE).
+
+AlphaLink is an independent project. It is not made, endorsed or supported by Sony. Sony, α, Alpha and PlayMemories are trademarks of Sony Group Corporation. Installing apps on a camera uses community tools and is at your own risk.

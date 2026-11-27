@@ -1,0 +1,140 @@
+package com.instanttransfer.phone;
+
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PathMeasure;
+import android.graphics.RectF;
+import android.view.Gravity;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.TextView;
+
+/**
+ * One frame on the contact sheet: thumbnail, RAW/JPG label (like film edge printing),
+ * a tick when it's on the phone, and the china-marker loop when selected.
+ */
+public class FrameCell extends FrameLayout {
+    public final ImageView image;
+    private final TextView label;
+    private final Paint loopPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint tickBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint tickInk = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint queuedInk = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path loop = new Path();
+    private final Path partial = new Path();
+    private PathMeasure measure;
+    private float drawn = 0f;          // 0..1 portion of the loop drawn
+    private boolean selected;
+    private boolean onPhone, queued;
+    private ValueAnimator anim;
+    private String boundId;
+
+    public FrameCell(Context c) {
+        super(c);
+        setWillNotDraw(false);
+        image = new ImageView(c);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        image.setBackgroundColor(0xFF1E1F21);
+        addView(image, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        label = Ui.text(c, 10, Ui.TEXT, true);
+        label.setShadowLayer(Ui.dp(c, 2), 0, 0, 0xE6000000);
+        LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.LEFT);
+        lp.setMargins(Ui.dp(c, 5), 0, 0, Ui.dp(c, 4));
+        addView(label, lp);
+
+        loopPaint.setStyle(Paint.Style.STROKE);
+        loopPaint.setColor(Ui.MARKER);
+        loopPaint.setStrokeCap(Paint.Cap.ROUND);
+        loopPaint.setStrokeWidth(Ui.dp(c, 3.2f));
+        tickBg.setColor(0xEBF1F1F1);
+        tickInk.setStyle(Paint.Style.STROKE);
+        tickInk.setStrokeWidth(Ui.dp(c, 1.8f));
+        tickInk.setStrokeCap(Paint.Cap.ROUND);
+        tickInk.setStrokeJoin(Paint.Join.ROUND);
+        tickInk.setColor(0xFF000000);
+        queuedInk.setColor(Ui.MARKER);
+    }
+
+    @Override
+    protected void onMeasure(int w, int h) {
+        super.onMeasure(w, w); // square
+    }
+
+    public void bind(String id, String badge, boolean showBadge, boolean sel, boolean onPhone, boolean queued) {
+        boolean sameItem = id.equals(boundId);
+        boundId = id;
+        label.setText(badge);
+        label.setVisibility(showBadge ? VISIBLE : GONE);
+        this.onPhone = onPhone;
+        this.queued = queued;
+        setSelectedFrame(sel, sameItem);
+        invalidate();
+    }
+
+    private void setSelectedFrame(boolean sel, boolean animate) {
+        if (sel == selected && (drawn == (sel ? 1f : 0f)))
+            return;
+        selected = sel;
+        float scale = sel ? 0.86f : 1f;
+        if (anim != null) anim.cancel();
+        if (!animate) {
+            drawn = sel ? 1f : 0f;
+            image.setScaleX(scale);
+            image.setScaleY(scale);
+            invalidate();
+            return;
+        }
+        // Drawn in 180 ms, erased in 120 ms. ValueAnimator follows the system's
+        // animation scale, so "Remove animations" makes it appear instantly.
+        anim = ValueAnimator.ofFloat(drawn, sel ? 1f : 0f);
+        anim.setDuration(sel ? 180 : 120);
+        anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            public void onAnimationUpdate(ValueAnimator a) {
+                drawn = (Float) a.getAnimatedValue();
+                invalidate();
+            }
+        });
+        anim.start();
+        image.animate().scaleX(scale).scaleY(scale).setDuration(sel ? 180 : 120).start();
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int ow, int oh) {
+        super.onSizeChanged(w, h, ow, oh);
+        // Hand-drawn loop: not a perfect ellipse, overshoots where it closes.
+        float s = Math.min(w, h), i = Ui.dp(getContext(), 3);
+        loop.reset();
+        loop.moveTo(s * .50f, i * 1.6f);
+        loop.cubicTo(s * .80f, i, s - i, s * .22f, s - i * 1.4f, s * .50f);
+        loop.cubicTo(s - i * 1.6f, s * .80f, s * .74f, s - i, s * .48f, s - i * 1.3f);
+        loop.cubicTo(s * .20f, s - i * 1.6f, i * 1.3f, s * .76f, i * 1.5f, s * .48f);
+        loop.cubicTo(i * 1.8f, s * .22f, s * .26f, i * 2.2f, s * .56f, i * 2.6f);
+        measure = new PathMeasure(loop, false);
+    }
+
+    @Override
+    protected void dispatchDraw(Canvas c) {
+        super.dispatchDraw(c);
+        float d = Ui.dp(getContext(), 1);
+        if (onPhone) {
+            float r = 8 * d, cx = getWidth() - 4 * d - r, cy = 4 * d + r;
+            c.drawCircle(cx, cy, r, tickBg);
+            Path t = new Path();
+            t.moveTo(cx - 3.6f * d, cy + 0.2f * d);
+            t.lineTo(cx - 1f * d, cy + 2.8f * d);
+            t.lineTo(cx + 3.8f * d, cy - 2.6f * d);
+            c.drawPath(t, tickInk);
+        } else if (queued) {
+            float r = 4 * d;
+            c.drawCircle(getWidth() - 6 * d - r, 6 * d + r, r, queuedInk);
+        }
+        if (drawn > 0 && measure != null) {
+            partial.reset();
+            measure.getSegment(0, measure.getLength() * drawn, partial, true);
+            c.drawPath(partial, loopPaint);
+        }
+    }
+}

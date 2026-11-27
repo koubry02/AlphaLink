@@ -1,0 +1,169 @@
+package com.instanttransfer.phone;
+
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.Locale;
+
+/**
+ * Gets a shot's ARW (from the phone if already imported, otherwise from the camera into a small
+ * cache) and develops it to a full-resolution bitmap with RawDeveloper, off the main thread.
+ */
+public class RawLoader {
+    public interface Callback {
+        void progress(String text);
+        void done(Bitmap b, int width);
+        void failed(String why);
+    }
+
+    private static final int KEEP = 3; // RAW files kept in the cache
+
+    public static void load(final MainActivity a, final Photo p, final Callback cb) {
+        final Handler main = new Handler(Looper.getMainLooper());
+        new Thread(new Runnable() {
+            public void run() {
+                ParcelFileDescriptor pfd = null;
+                FileInputStream in = null;
+                try {
+                    ByteBuffer buf;
+                    Uri imported = a.store.importedUri(p.id + ".ARW");
+                    if (imported != null) {
+                        pfd = a.getContentResolver().openFileDescriptor(imported, "r");
+                        in = new FileInputStream(pfd.getFileDescriptor());
+                    } else {
+                        File f = fetch(a, p, main, cb);
+                        in = new FileInputStream(f);
+                    }
+                    FileChannel ch = in.getChannel();
+                    try {
+                        buf = ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size());
+                    } catch (IOException mapFailed) {
+                        // some storage providers can't be memory-mapped: read it into memory instead
+                        buf = ByteBuffer.allocate((int) ch.size());
+                        ch.position(0);
+                        while (buf.hasRemaining() && ch.read(buf) > 0) {}
+                        buf.flip();
+                    }
+
+                    post(main, cb, "Developing RAW");
+                    final Bitmap[] out = new Bitmap[1];
+                    final int[] width = new int[1];
+                    RawDeveloper.develop(buf, new RawDeveloper.JpegDecoder() {
+                        public int[] decode(byte[] jpeg, int[] wh) {
+                            Bitmap b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+                            if (b == null) return null;
+                            wh[0] = b.getWidth();
+                            wh[1] = b.getHeight();
+                            int[] px = new int[wh[0] * wh[1]];
+                            b.getPixels(px, 0, wh[0], 0, 0, wh[0], wh[1]);
+                            b.recycle();
+                            return px;
+                        }
+                    }, new RawDeveloper.RowSink() {
+                        int lastPct = -1;
+                        int h;
+
+                        public void begin(int w, int hh) {
+                            h = hh;
+                            width[0] = w;
+                            out[0] = Bitmap.createBitmap(w, hh, Bitmap.Config.RGB_565);
+                        }
+
+                        public void rows(int y, int count, int[] argb, int w) {
+                            out[0].setPixels(argb, 0, w, 0, y, w, count);
+                            int pct = (y + count) * 100 / h;
+                            if (pct / 10 != lastPct / 10) {
+                                lastPct = pct;
+                                post(main, cb, "Developing RAW " + pct + "%");
+                            }
+                        }
+                    });
+                    final Bitmap b = out[0];
+                    main.post(new Runnable() { public void run() { cb.done(b, width[0]); } });
+                } catch (final Throwable t) {
+                    final String why = t instanceof OutOfMemoryError ? "not enough memory"
+                            : t.getMessage() == null ? t.toString() : t.getMessage();
+                    main.post(new Runnable() { public void run() { cb.failed(why); } });
+                } finally {
+                    try { if (in != null) in.close(); } catch (IOException ignored) {}
+                    try { if (pfd != null) pfd.close(); } catch (IOException ignored) {}
+                }
+            }
+        }, "raw-develop").start();
+    }
+
+    private static void post(Handler main, final Callback cb, final String s) {
+        main.post(new Runnable() { public void run() { cb.progress(s); } });
+    }
+
+    /** Downloads the ARW into the cache (or reuses it), reporting progress. */
+    /** The ARW in the cache, downloading it first if needed (progress goes to cb). */
+    static File arw(MainActivity a, Photo p, Handler main, Callback cb) throws IOException {
+        return fetch(a, p, main, cb);
+    }
+
+    private static File fetch(MainActivity a, Photo p, Handler main, Callback cb) throws IOException {
+        File dir = new File(a.getCacheDir(), "raw");
+        dir.mkdirs();
+        File f = new File(dir, p.folder + "_" + p.base + ".ARW");
+        if (f.exists() && f.length() == p.raw) {
+            f.setLastModified(System.currentTimeMillis());
+            return f;
+        }
+        File part = new File(dir, f.getName() + ".part");
+        HttpURLConnection c = a.link.open("/file/" + p.folder + "/" + p.base + ".ARW", 30000);
+        c.setRequestProperty("Accept-Encoding", "identity");
+        try {
+            if (c.getResponseCode() != 200) throw new IOException("Camera answered HTTP " + c.getResponseCode());
+            InputStream in = c.getInputStream();
+            OutputStream out = new FileOutputStream(part);
+            byte[] buf = new byte[256 * 1024];
+            long done = 0;
+            int n, lastPct = -1;
+            try {
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    done += n;
+                    int pct = p.raw > 0 ? (int) (done * 100 / p.raw) : 0;
+                    if (pct / 5 != lastPct / 5) {
+                        lastPct = pct;
+                        post(main, cb, String.format(Locale.US, "Loading RAW %d%%", pct));
+                    }
+                }
+            } finally {
+                out.close();
+                in.close();
+            }
+            if (done != p.raw) throw new IOException("RAW transfer cut short");
+        } finally {
+            c.disconnect();
+        }
+        if (!part.renameTo(f)) throw new IOException("Couldn't save the RAW to the cache");
+        trim(dir);
+        return f;
+    }
+
+    private static void trim(File dir) {
+        File[] all = dir.listFiles();
+        if (all == null || all.length <= KEEP) return;
+        Arrays.sort(all, new Comparator<File>() {
+            public int compare(File x, File y) { return Long.compare(y.lastModified(), x.lastModified()); }
+        });
+        for (int i = KEEP; i < all.length; i++) all[i].delete();
+    }
+}

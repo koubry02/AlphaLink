@@ -1,0 +1,421 @@
+package com.instanttransfer.phone;
+
+import android.graphics.Bitmap;
+import android.net.Uri;
+import android.graphics.BitmapFactory;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.LruCache;
+import android.widget.ImageView;
+
+import java.io.InputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Loads thumbnails and previews from the camera in parallel, with a memory cache. */
+public class ThumbLoader {
+    private final CameraLink link;
+    /** Grid and prefetch work, newest request first: whatever was scrolled to last is what's on screen. */
+    private final ExecutorService pool = new java.util.concurrent.ThreadPoolExecutor(4, 4, 30, java.util.concurrent.TimeUnit.SECONDS,
+            new java.util.concurrent.LinkedBlockingDeque<Runnable>() {
+                public boolean offer(Runnable r) { return offerFirst(r); }
+            });
+    /** The photo open in the viewer never waits behind grid thumbnails. */
+    private final ExecutorService front = Executors.newFixedThreadPool(2);
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final LruCache<String, Bitmap> cache;
+
+    private final android.content.Context context;
+    /** Degrees the camera says each shot must turn (from EXIF orientation), by shot id. */
+    private final java.util.Map<String, Integer> exifDeg = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
+
+    static int degrees(int exifOrientation) {
+        switch (exifOrientation) {
+            case 6: return 90;
+            case 3: return 180;
+            case 8: return 270;
+            default: return 0;
+        }
+    }
+
+    /** The turn the camera recorded for this shot, if known yet. */
+    public int cameraRotation(Photo p) {
+        Integer d = exifDeg.get(p.id);
+        return d == null ? 0 : d;
+    }
+
+    /** Total turn to show the shot upright: the camera's, plus any the user added. */
+    public int rotation(Photo p) {
+        return rotation(p.id);
+    }
+
+    public int rotation(String id) {
+        Integer d = exifDeg.get(id);
+        return ((d == null ? 0 : d) + store.rotation(id)) % 360;
+    }
+
+    /** Turns a bitmap upright for display (a new bitmap; the cached one stays as it is). */
+    static Bitmap turn(Bitmap b, int deg) {
+        if (b == null || deg % 360 == 0) return b;
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        m.postRotate(deg);
+        try {
+            return Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
+        } catch (OutOfMemoryError e) {
+            return b;
+        }
+    }
+
+    private static String idOf(String path) {
+        int s = path.indexOf('/', 1);
+        return s < 0 ? path : path.substring(s + 1); // "/thumb/100MSDCF/_DSC1" -> "100MSDCF/_DSC1"
+    }
+    private final java.util.Set<String> inflight = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+
+    private final Store store;
+
+    public ThumbLoader(android.content.Context context, CameraLink link, Store store) {
+        this.context = context.getApplicationContext();
+        this.store = store;
+        this.link = link;
+        int kb = (int) (Runtime.getRuntime().maxMemory() / 1024 / 6);
+        cache = new LruCache<String, Bitmap>(kb) {
+            @Override
+            protected int sizeOf(String key, Bitmap b) {
+                return b.getByteCount() / 1024;
+            }
+        };
+    }
+
+    /** Grid thumbnail: the 160 px embedded thumbnail, or the embedded preview scaled down when big = true. */
+    public void thumb(final Photo p, final ImageView view, boolean big) {
+        if (big)
+            load("/preview/" + p.folder + "/" + p.base, view, 480);
+        else
+            load("/thumb/" + p.folder + "/" + p.base, view, 1);
+    }
+
+    /** Preview for the full-screen viewer, decoded to about the screen size. */
+    public void preview(final Photo p, final ImageView view, int maxSide) {
+        load("/preview/" + p.folder + "/" + p.base, view, maxSide);
+    }
+
+    private void load(final String path, final ImageView view, final int maxSide) {
+        final String key = path + "@" + maxSide;
+        view.setTag(key);
+        Bitmap hit = cache.get(key);
+        Integer known = exifDeg.get(idOf(path));
+        view.setRotation(((known == null ? 0 : known) + store.rotation(idOf(path))) % 360); // square cells: turning the view is enough
+        if (hit != null) {
+            view.setImageBitmap(hit);
+            return;
+        }
+        view.setImageDrawable(null);
+        load(path, view, maxSide, key, 0);
+    }
+
+    private void load(final String path, final ImageView view, final int maxSide, final String key, final int attempt) {
+        pool.execute(new Runnable() {
+            public void run() {
+                if (!key.equals(view.getTag()))
+                    return; // view was recycled for another photo
+                try {
+                    int[] orient = { 1 };
+                    byte[] data = link.get(path, 20000, orient);
+                    final String id = idOf(path);
+                    exifDeg.put(id, degrees(orient[0]));
+                    BitmapFactory.Options o = new BitmapFactory.Options();
+                    if (maxSide > 1) {
+                        o.inJustDecodeBounds = true;
+                        BitmapFactory.decodeByteArray(data, 0, data.length, o);
+                        int side = Math.max(o.outWidth, o.outHeight);
+                        int sample = 1;
+                        while (side / (sample * 2) >= maxSide)
+                            sample *= 2;
+                        o = new BitmapFactory.Options();
+                        o.inSampleSize = sample;
+                    }
+                    final Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length, o);
+                    if (b == null)
+                        return;
+                    cache.put(key, b);
+                    main.post(new Runnable() {
+                        public void run() {
+                            if (key.equals(view.getTag())) {
+                                view.setRotation((exifDeg.get(id) + store.rotation(id)) % 360);
+                                view.setImageBitmap(b);
+                            }
+                        }
+                    });
+                } catch (Exception e) {
+                    // camera busy or link dropped: try again shortly while the cell still wants it
+                    if (attempt < 3 && key.equals(view.getTag()))
+                        main.postDelayed(new Runnable() {
+                            public void run() {
+                                if (key.equals(view.getTag())) load(path, view, maxSide, key, attempt + 1);
+                            }
+                        }, 800L * (attempt + 1));
+                }
+            }
+        });
+    }
+
+    /** Any thumbnail of this shot already in memory (the large grid one first), for an instant placeholder. */
+    public Bitmap cachedThumb(Photo p) {
+        Bitmap b = cache.get("/preview/" + p.folder + "/" + p.base + "@480");
+        return b != null ? b : cache.get("/thumb/" + p.folder + "/" + p.base + "@1");
+    }
+
+    public interface BitmapCallback {
+        /** b is null when a full-resolution load failed. */
+        void onBitmap(Bitmap b, int fullWidth);
+    }
+
+    /**
+     * Preview-size image for the viewer, delivered on the main thread. Decoded from the phone's
+     * own copy when the shot is imported (no Wi-Fi), else the camera's 1920x1080 embedded preview.
+     */
+    public void fetchPreview(final Photo p, final int maxSide, final BitmapCallback cb) {
+        final String path = "/preview/" + p.folder + "/" + p.base;
+        final String key = path + "@" + maxSide;
+        Bitmap hit = cache.get(key);
+        if (hit != null) {
+            cb.onBitmap(hit, 0);
+            return;
+        }
+        front.execute(new Runnable() {
+            public void run() {
+                Bitmap b = null;
+                Uri local = p.hasJpg() ? localJpeg(p) : null;
+                if (local != null) {
+                    b = decodeLocal(local, maxSide);
+                    if (b != null) exifDeg.put(p.id, degrees(localOrientation(local)));
+                }
+                for (int attempt = 0; b == null && attempt < 3; attempt++) {
+                    try {
+                        int[] orient = { 1 };
+                        byte[] data = link.get(path, 20000, orient);
+                        exifDeg.put(p.id, degrees(orient[0]));
+                        b = decode(data, maxSide, Bitmap.Config.ARGB_8888);
+                    } catch (Exception e) {
+                        try { Thread.sleep(700L * (attempt + 1)); } catch (InterruptedException ie) { return; }
+                    }
+                }
+                if (b == null) return;
+                cache.put(key, b);
+                final Bitmap fb = b;
+                main.post(new Runnable() { public void run() { cb.onBitmap(fb, 0); } });
+            }
+        });
+    }
+
+    /** EXIF orientation of a saved JPG (1 if unreadable). */
+    int localOrientation(Uri u) {
+        android.os.ParcelFileDescriptor fd = null;
+        try {
+            fd = context.getContentResolver().openFileDescriptor(u, "r");
+            Object ex = android.media.ExifInterface.class.getConstructor(java.io.FileDescriptor.class).newInstance(fd.getFileDescriptor());
+            return ((android.media.ExifInterface) ex).getAttributeInt("Orientation", 1);
+        } catch (Throwable e) {
+            return 1;
+        } finally {
+            if (fd != null) try { fd.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    /**
+     * Writes the total turn into a saved JPG's EXIF orientation (only the tag changes, not the
+     * image), so the phone's gallery and anything it's shared to show it the same way.
+     */
+    void writeOrientation(Uri u, int deg) {
+        int code = deg == 90 ? 6 : deg == 180 ? 3 : deg == 270 ? 8 : 1;
+        android.os.ParcelFileDescriptor fd = null;
+        try {
+            fd = context.getContentResolver().openFileDescriptor(u, "rw");
+            Object ex = android.media.ExifInterface.class.getConstructor(java.io.FileDescriptor.class).newInstance(fd.getFileDescriptor());
+            ((android.media.ExifInterface) ex).setAttribute("Orientation", String.valueOf(code));
+            ((android.media.ExifInterface) ex).saveAttributes();
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put("orientation", deg);
+            try { context.getContentResolver().update(u, v, null, null); } catch (Exception ignored) {}
+        } catch (Throwable e) {
+            android.util.Log.w("AlphaLink", "couldn't write orientation: " + e);
+        } finally {
+            if (fd != null) try { fd.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private Bitmap decodeLocal(Uri u, int maxSide) {
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            InputStream in = context.getContentResolver().openInputStream(u);
+            try { BitmapFactory.decodeStream(in, null, o); } finally { in.close(); }
+            int side = Math.max(o.outWidth, o.outHeight), sample = 1;
+            while (side / sample > maxSide) sample *= 2; // 6000 px frame on a 3120 px screen: half size
+            BitmapFactory.Options d = new BitmapFactory.Options();
+            d.inSampleSize = sample;
+            in = context.getContentResolver().openInputStream(u);
+            try { return BitmapFactory.decodeStream(in, null, d); } finally { in.close(); }
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Loads a preview into the cache ahead of time, so swiping to it shows it at once. */
+    public void prefetchPreview(final Photo p, final int maxSide) {
+        final String path = "/preview/" + p.folder + "/" + p.base;
+        final String key = path + "@" + maxSide;
+        if (cache.get(key) != null || !inflight.add(key)) return;
+        pool.execute(new Runnable() {
+            public void run() {
+                try {
+                    byte[] data = link.get(path, 20000);
+                    Bitmap b = decode(data, maxSide, Bitmap.Config.ARGB_8888);
+                    if (b != null) cache.put(key, b);
+                } catch (Exception ignored) {
+                } finally {
+                    inflight.remove(key);
+                }
+            }
+        });
+    }
+
+    // One full-resolution frame at a time (about 48 MB as RGB_565): the one shown or about to be.
+    private String fullId;
+    private Bitmap fullBitmap;
+    private int fullW;
+    private String fullLoadingId;
+    private final java.util.List<BitmapCallback> fullWaiters = new java.util.ArrayList<BitmapCallback>();
+
+    /**
+     * Full-resolution JPEG for checking focus. Read from the phone's own copy when the shot is
+     * already imported (no Wi-Fi), from the camera otherwise. Only for shots that have a JPG;
+     * RAW-only shots go through RawLoader. cb may be null to just preload.
+     */
+    public void fetchFull(final Photo p, final BitmapCallback cb) {
+        if (!p.hasJpg()) return;
+        synchronized (this) {
+            if (p.id.equals(fullId) && fullBitmap != null) {
+                final Bitmap b = fullBitmap;
+                final int w = fullW;
+                if (cb != null) main.post(new Runnable() { public void run() { cb.onBitmap(b, w); } });
+                return;
+            }
+            if (cb != null) fullWaiters.add(cb);
+            if (p.id.equals(fullLoadingId)) return; // already on its way: the callback rides along
+            if (fullLoadingId != null && cb == null) return; // a preload never pushes another load aside
+            fullLoadingId = p.id;
+            fullWaiters.clear();
+            if (cb != null) fullWaiters.add(cb);
+            // drop the previous frame before decoding the next, so two never sit in memory
+            fullBitmap = null;
+            fullId = null;
+        }
+        new Thread(new Runnable() {
+            public void run() {
+                Bitmap b = null;
+                int w = 0;
+                try {
+                    Uri local = localJpeg(p);
+                    if (local != null) {
+                        BitmapFactory.Options o = new BitmapFactory.Options();
+                        o.inJustDecodeBounds = true;
+                        InputStream in = context.getContentResolver().openInputStream(local);
+                        try { BitmapFactory.decodeStream(in, null, o); } finally { in.close(); }
+                        w = o.outWidth;
+                        int side = Math.max(o.outWidth, o.outHeight), sample = 1;
+                        while (side / (sample * 2) >= 6000) sample *= 2;
+                        BitmapFactory.Options d = new BitmapFactory.Options();
+                        d.inSampleSize = sample;
+                        d.inPreferredConfig = Bitmap.Config.RGB_565;
+                        in = context.getContentResolver().openInputStream(local);
+                        try { b = BitmapFactory.decodeStream(in, null, d); } finally { in.close(); }
+                    }
+                    if (b == null) {
+                        byte[] data = link.get("/file/" + p.folder + "/" + p.base + ".JPG", 60000);
+                        BitmapFactory.Options o = new BitmapFactory.Options();
+                        o.inJustDecodeBounds = true;
+                        BitmapFactory.decodeByteArray(data, 0, data.length, o);
+                        w = o.outWidth;
+                        b = decode(data, 6000, Bitmap.Config.RGB_565);
+                    }
+                } catch (Throwable ignored) {}
+                final Bitmap fb = b;
+                final int fw = w;
+                final java.util.List<BitmapCallback> waiters;
+                synchronized (ThumbLoader.this) {
+                    if (!p.id.equals(fullLoadingId)) return; // released meanwhile
+                    fullLoadingId = null;
+                    waiters = new java.util.ArrayList<BitmapCallback>(fullWaiters);
+                    fullWaiters.clear();
+                    if (fb != null) {
+                        fullId = p.id;
+                        fullBitmap = fb;
+                        fullW = fw;
+                    }
+                }
+                main.post(new Runnable() {
+                    public void run() {
+                        for (BitmapCallback c : waiters) c.onBitmap(fb, fw);
+                    }
+                });
+            }
+        }, "full-res").start();
+    }
+
+    /** True when the full-resolution frame for this shot is ready in memory. */
+    public synchronized boolean hasFull(Photo p) {
+        return p.id.equals(fullId) && fullBitmap != null;
+    }
+
+    /** Lets go of the full-resolution frame (viewer closed). */
+    public synchronized void releaseFull() {
+        fullBitmap = null;
+        fullId = null;
+        fullLoadingId = null;
+        fullWaiters.clear();
+    }
+
+    /** True if a saved file is still there (not deleted from the gallery since). */
+    public boolean exists(Uri u) {
+        try {
+            android.os.ParcelFileDescriptor fd = context.getContentResolver().openFileDescriptor(u, "r");
+            if (fd == null) return false;
+            fd.close();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** The phone's own copy of the shot's JPG, if it has been imported and still exists. */
+    public Uri localJpeg(Photo p) {
+        Uri u = store.importedUri(p.id + ".JPG");
+        if (u == null) return null;
+        try {
+            android.os.ParcelFileDescriptor fd = context.getContentResolver().openFileDescriptor(u, "r");
+            if (fd == null) return null;
+            fd.close();
+            return u;
+        } catch (Exception e) {
+            return null; // deleted from the gallery
+        }
+    }
+
+    private static Bitmap decode(byte[] data, int maxSide, Bitmap.Config cfg) {
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, o);
+        int side = Math.max(o.outWidth, o.outHeight), sample = 1;
+        while (side / (sample * 2) >= maxSide) sample *= 2;
+        BitmapFactory.Options d = new BitmapFactory.Options();
+        d.inSampleSize = sample;
+        d.inPreferredConfig = cfg;
+        return BitmapFactory.decodeByteArray(data, 0, data.length, d);
+    }
+
+    public void clear() {
+        cache.evictAll();
+    }
+}

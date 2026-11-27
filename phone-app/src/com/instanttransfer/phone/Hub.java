@@ -1,0 +1,70 @@
+package com.instanttransfer.phone;
+
+import android.content.Context;
+import android.net.Uri;
+
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * The parts the gallery and the background service share: one store, one camera link, one
+ * importer and one thumbnail cache per process, so both see the same transfers.
+ */
+final class Hub {
+    static Store store;
+    static CameraLink link;
+    static Importer importer;
+    static ThumbLoader thumbs;
+    private static final CopyOnWriteArrayList<Importer.Listener> listeners = new CopyOnWriteArrayList<Importer.Listener>();
+
+    private Hub() {}
+
+    static synchronized void init(Context c) {
+        if (store != null) return;
+        Context app = c.getApplicationContext();
+        store = new Store(app);
+        link = new CameraLink(app);
+        thumbs = new ThumbLoader(app, link, store);
+        importer = new Importer(app, link, store, new Importer.Listener() {
+            public void onProgress(String name, long done, long total, double mbps, int queued, long etaSec) {
+                for (Importer.Listener l : listeners) l.onProgress(name, done, total, mbps, queued, etaSec);
+            }
+
+            public void onImported(Importer.Job job, Uri uri) {
+                if (job.ext.equals("JPG") && store.rotation(job.id) != 0) { // the user turned it: the copy shows it that way too
+                    final Uri u = uri;
+                    final int deg = thumbs.rotation(job.id);
+                    new Thread(new Runnable() { public void run() { thumbs.writeOrientation(u, deg); } }, "orient").start();
+                }
+                if (store.opt("deleteAfter")) deleteOnCamera(job.folder + "/" + job.fileName());
+                for (Importer.Listener l : listeners) l.onImported(job, uri);
+            }
+
+            public void onFailed(Importer.Job job, String reason) {
+                for (Importer.Listener l : listeners) l.onFailed(job, reason);
+            }
+
+            public void onIdle() {
+                for (Importer.Listener l : listeners) l.onIdle();
+            }
+        });
+    }
+
+    static void listen(Importer.Listener l) { listeners.addIfAbsent(l); }
+    static void unlisten(Importer.Listener l) { listeners.remove(l); }
+
+    /**
+     * Deletes one file on the camera. Runs only after the importer has saved a checked copy
+     * (checksum for fast transfer, full length for HTTP).
+     */
+    static void deleteOnCamera(final String file) {
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    link.get("/api/delete?file=" + file, 10000);
+                } catch (Exception e) {
+                    android.util.Log.w("AlphaLink", "delete on camera failed for " + file + ": " + e);
+                }
+            }
+        }, "delete").start();
+    }
+}

@@ -1,0 +1,1253 @@
+package com.instanttransfer.phone;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.net.Uri;
+import android.nfc.NfcAdapter;
+import android.os.Bundle;
+import android.os.Handler;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.GestureDetector;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.widget.AdapterView;
+import android.widget.BaseAdapter;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.GridView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * AlphaLink, phone side (v2 design: the gallery is a contact sheet).
+ * Tap the phone on the camera's N mark: Sony's tag names this app's package, so Android opens it,
+ * it reads the camera's Wi-Fi from the tag, joins it and shows the card.
+ */
+public class MainActivity extends Activity implements CameraLink.Listener, Importer.Listener {
+    private static final int HAPTIC_CONFIRM = 16; // HapticFeedbackConstants.CONFIRM (API 30)
+    private static final int FAILS_BEFORE_ERROR = 3;
+
+    Store store;
+    CameraLink link;
+    Importer importer;
+    ThumbLoader thumbs;
+    final Handler ui = new Handler();
+
+    // screens
+    private FrameLayout host;
+    private View firstRun, joining, error, gallery;
+    private TextView joiningSub;
+    private TextView errorTitle, errorSub;
+    private LinearLayout errorChecks;
+
+    // gallery parts
+    private TextView connText, title, sub, segAll, segNew, cancelSel, selectNew, settingsLink;
+    private Ui.Dot connDot;
+    private LinearLayout connRow, selRow;
+    private GridView grid;
+    private TextView formatChip, primaryBtn, sortChip;
+    private final Adapter adapter = new Adapter();
+
+    // overlays
+    private TransferSheet sheet;
+    private LinearLayout snack;
+    private TextView snackText;
+    private Uri lastSaved;
+    private String lastSavedMime;
+
+    Viewer viewer;
+
+    // data
+    List<Photo> all = new ArrayList<Photo>();
+    final List<Photo> shown = new ArrayList<Photo>();
+    final Set<String> selected = new LinkedHashSet<String>();
+    private volatile boolean listedThisLink;
+    private static final long HEARTBEAT_MS = 5000;
+
+    // connection
+    private volatile boolean polling;
+    private Thread poller;
+    private boolean userDisconnected;
+    private int attempts;
+    private volatile int pollFails;
+    private boolean everListed;
+
+    // ---------------------------------------------------------------- lifecycle
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        Hub.init(this);
+        store = Hub.store;
+        link = Hub.link;
+        thumbs = Hub.thumbs;
+        importer = Hub.importer;
+        Hub.listen(this);
+        store.setOpt("background", false); // background mode is parked for now
+        BackgroundService.apply(this);
+        buildUi();
+        requestPermissions(new String[] {
+                "android.permission.NEARBY_WIFI_DEVICES",
+                "android.permission.ACCESS_LOCAL_NETWORK",
+                "android.permission.POST_NOTIFICATIONS"
+        }, 1);
+
+        if (!handleNfc(getIntent())) {
+            if (link.isLan()) { showGallery(); onLinkUp(); } // background mode already found the camera
+            else if (store.ssid() == null) show(firstRun);
+            else if (store.opt("autoConnect")) connect();
+            else showGallery();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        for (int i = 0; i < perms.length && i < results.length; i++)
+            if (results[i] != 0 && perms[i].endsWith("ACCESS_LOCAL_NETWORK"))
+                showError(false);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        NfcAdapter nfc = NfcAdapter.getDefaultAdapter(this);
+        if (nfc != null) {
+            PendingIntent pi = PendingIntent.getActivity(this, 0,
+                    new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    0x02000000 /* FLAG_MUTABLE: NFC fills in the tag */);
+            nfc.enableForegroundDispatch(this, pi, null, null);
+        }
+        refreshGrid();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        NfcAdapter nfc = NfcAdapter.getDefaultAdapter(this);
+        if (nfc != null)
+            nfc.disableForegroundDispatch(this);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleNfc(intent);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        stopPolling();
+        Hub.unlisten(this);
+        // the importer and a background-mode link live on for the background service
+        if (!link.isLan()) link.disconnect();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (!selected.isEmpty()) {
+            selected.clear();
+            refreshGrid();
+            return;
+        }
+        if (sheet.isShown()) {
+            sheet.hide();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    // ---------------------------------------------------------------- NFC
+
+    private boolean handleNfc(final Intent intent) {
+        String a = intent == null ? null : intent.getAction();
+        if (!NfcAdapter.ACTION_NDEF_DISCOVERED.equals(a) && !NfcAdapter.ACTION_TAG_DISCOVERED.equals(a)
+                && !NfcAdapter.ACTION_TECH_DISCOVERED.equals(a))
+            return false;
+        new Thread(new Runnable() {
+            public void run() {
+                final SonyNfc.Credentials c = SonyNfc.fromIntent(intent);
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (c != null) {
+                            store.setCamera(c.ssid, c.password);
+                            attempts = 0;
+                        }
+                        if (store.ssid() != null) {
+                            userDisconnected = false;
+                            connect();
+                        } else {
+                            show(firstRun);
+                            toast("Couldn't read the camera's Wi-Fi from the tag. Enter it instead.");
+                        }
+                    }
+                });
+            }
+        }).start();
+        return true;
+    }
+
+    // ---------------------------------------------------------------- connection
+
+    void connect() {
+        if (store.ssid() == null || store.password() == null) {
+            askCredentials();
+            return;
+        }
+        userDisconnected = false;
+        boolean prefix = attempts % 2 == 1; // every other try: accept any DIRECT-... network
+        attempts++;
+        joiningSub.setText(prefix ? "Any DIRECT- camera network" : store.ssid());
+        if (!link.isUp() && !everListed && error.getVisibility() != View.VISIBLE)
+            show(joining);
+        setConn(Ui.SECONDARY, "Joining your a5100");
+        link.connect(store.ssid(), store.password(), prefix, this);
+    }
+
+    public void onLinkUp() {
+        attempts = 0;
+        pollFails = 0;
+        importer.linkChanged();
+        setConn(Ui.OK, connectedText());
+        ui.removeCallbacks(linkTicker);
+        ui.postDelayed(linkTicker, 4000);
+        if (store.opt("screenOn"))
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (!everListed) {
+            title.setText("Reading the card");
+            sub.setText("Thumbnails load first; nothing large moves yet");
+        }
+        showGallery();
+        startPolling();
+    }
+
+    // camera status from /api/info: card space and battery (when the camera reports it)
+    private volatile long cardFree = -1;
+    private volatile int cameraBattery = -1;
+
+    private void readStatus(String json) {
+        try {
+            JSONObject o = new JSONObject(json);
+            cardFree = o.optLong("cardFree", -1);
+            cameraBattery = o.optInt("battery", -1);
+        } catch (Exception ignored) {}
+    }
+
+    /** "Connected", then camera battery, card space and the Wi-Fi link rate where known. */
+    private String connectedText() {
+        StringBuilder t = new StringBuilder("Connected");
+        if (cameraBattery >= 0) t.append(", battery ").append(cameraBattery).append("%");
+        if (cardFree >= 0) t.append(String.format(Locale.US, ", card %.1f GB free", cardFree / 1e9));
+        int mbps = store.opt("stats") ? link.linkSpeedMbps() : -1;
+        if (mbps > 0) t.append(", Wi-Fi ").append(mbps).append(" Mbps");
+        return t.toString();
+    }
+
+    /** The link rate moves with distance; refresh it while connected. */
+    private final Runnable linkTicker = new Runnable() {
+        public void run() {
+            if (!link.isUp()) return;
+            if (pollFails == 0 && everListed) setConn(Ui.OK, connectedText());
+            ui.postDelayed(this, 4000);
+        }
+    };
+
+    public void onLinkDown(String reason) {
+        ui.removeCallbacks(linkTicker);
+        stopPolling();
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (userDisconnected)
+            return;
+        if (store.opt("autoReconnect") && store.ssid() != null) {
+            setConn(Ui.MARKER, "Reconnecting to your a5100");
+            if (!everListed && attempts >= 2)
+                showError(true);
+            ui.postDelayed(new Runnable() {
+                public void run() {
+                    if (!userDisconnected && !link.isUp())
+                        connect();
+                }
+            }, 3000);
+        } else {
+            setConn(Ui.ALERT, "Not connected");
+            if (!everListed)
+                showError(true);
+        }
+    }
+
+    /**
+     * Reads the shot list once, then checks every few seconds that the camera app still answers.
+     * The card can't change during a session (the camera doesn't shoot while AlphaLink runs).
+     */
+    private void startPolling() {
+        stopPolling();
+        polling = true;
+        listedThisLink = false;
+        poller = new Thread(new Runnable() {
+            public void run() {
+                while (polling) {
+                    try {
+                        if (!listedThisLink) {
+                            byte[] b = link.get("/api/photos", 20000);
+                            final List<Photo> list = Photo.parseList(new JSONObject(new String(b, "UTF-8")));
+                            listedThisLink = true;
+                            try { readStatus(new String(link.get("/api/info", 8000), "UTF-8")); } catch (Exception ignored) {}
+                            ui.post(new Runnable() {
+                                public void run() {
+                                    if (polling) onPhotos(list);
+                                }
+                            });
+                        } else {
+                            readStatus(new String(link.get("/api/info", 8000), "UTF-8"));
+                        }
+                        pollFails = 0;
+                        Thread.sleep(HEARTBEAT_MS);
+                    } catch (InterruptedException e) {
+                        return;
+                    } catch (Exception e) {
+                        if (++pollFails >= FAILS_BEFORE_ERROR)
+                            ui.post(new Runnable() {
+                                public void run() {
+                                    if (polling && link.isUp()) showError(false);
+                                }
+                            });
+                        try {
+                            Thread.sleep(1500);
+                        } catch (InterruptedException ie) {
+                            return;
+                        }
+                    }
+                }
+            }
+        }, "poller");
+        poller.start();
+    }
+
+    private void stopPolling() {
+        polling = false;
+        if (poller != null)
+            poller.interrupt();
+        poller = null;
+    }
+
+    private void onPhotos(List<Photo> list) {
+        all = list;
+        everListed = true;
+        if (store.auto()) catchUp(list);
+        setConn(Ui.OK, connectedText());
+        showGallery();
+        refreshGrid();
+    }
+
+    /**
+     * With "Get new shots when you connect" on, each connection queues everything newer than the
+     * newest shot already on the phone. A card the phone has never imported from is left alone, so
+     * connecting never starts a whole-card import.
+     */
+    private void catchUp(List<Photo> list) {
+        long newest = -1;
+        for (Photo p : list)
+            if (store.anyImported(p)) newest = Math.max(newest, p.time);
+        if (newest < 0) return;
+        List<Photo> later = new ArrayList<Photo>();
+        for (Photo p : list)
+            if (p.time > newest && !store.isPhotoImported(p)) later.add(p);
+        java.util.Collections.sort(later, new java.util.Comparator<Photo>() {
+            public int compare(Photo x, Photo y) { return x.time < y.time ? -1 : x.time > y.time ? 1 : 0; }
+        });
+        int n = 0;
+        for (Photo p : later) n += enqueue(p);
+        if (n > 0) toast("Getting " + later.size() + (later.size() == 1 ? " new shot" : " new shots"));
+    }
+
+    // ---------------------------------------------------------------- importing
+
+    /** Files the chosen format asks for. RAW falls back to JPG when there is no ARW, and vice versa. */
+    /** Deletes the selected shots (JPG and RAW) from the camera's card, after a confirmation. */
+    private void confirmDelete() {
+        final List<Photo> picked = new ArrayList<Photo>();
+        int notOnPhone = 0;
+        for (Photo p : all)
+            if (selected.contains(p.id)) {
+                picked.add(p);
+                if (!store.isPhotoImported(p)) notOnPhone++;
+            }
+        if (picked.isEmpty() || !link.isUp()) return;
+        String msg = "The files are removed from the camera's card. This can't be undone.";
+        if (notOnPhone > 0)
+            msg += "\n\n" + notOnPhone + (notOnPhone == 1 ? " of them isn't" : " of them aren't") + " on this phone yet.";
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Delete " + picked.size() + (picked.size() == 1 ? " shot" : " shots") + " from the camera?")
+                .setMessage(msg)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Delete", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) { deleteOnCamera(picked); }
+                })
+                .show();
+    }
+
+    private void deleteOnCamera(final List<Photo> picked) {
+        selected.clear();
+        refreshGrid();
+        final boolean firstTime = store.str("deletedOnce") == null;
+        new Thread(new Runnable() {
+            public void run() {
+                int done = 0;
+                for (Photo p : picked) {
+                    boolean ok = true;
+                    for (String ext : new String[] { "JPG", "ARW" }) {
+                        if (ext.equals("JPG") ? !p.hasJpg() : !p.hasRaw()) continue;
+                        try {
+                            String r = new String(link.get("/api/delete?file=" + p.folder + "/" + p.base + "." + ext, 10000), "UTF-8");
+                            ok &= r.contains("true");
+                        } catch (Exception e) {
+                            ok = false;
+                        }
+                    }
+                    if (ok) done++;
+                }
+                final int n = done;
+                listedThisLink = false; // read the card again
+                ui.post(new Runnable() {
+                    public void run() {
+                        toast(n == picked.size() ? "Deleted " + n + (n == 1 ? " shot" : " shots") + " from the camera"
+                                : "Deleted " + n + " of " + picked.size() + ". The others are still on the camera");
+                        if (firstTime && n > 0) {
+                            store.setStr("deletedOnce", "1");
+                            new android.app.AlertDialog.Builder(MainActivity.this)
+                                    .setTitle("First delete done")
+                                    .setMessage("Check the camera's playback once. If it shows an error or asks to recover its image database, run that on the camera and stop deleting from the phone for now.")
+                                    .setPositiveButton("OK", null).show();
+                        }
+                    }
+                });
+            }
+        }, "delete").start();
+    }
+
+    List<Importer.Job> jobsFor(Photo p, String f) {
+        List<Importer.Job> out = new ArrayList<Importer.Job>();
+        boolean jpg = f.equals(Store.FORMAT_JPG) || f.equals(Store.FORMAT_BOTH);
+        boolean raw = f.equals(Store.FORMAT_RAW) || f.equals(Store.FORMAT_BOTH);
+        if (raw && !p.hasRaw()) jpg = true;
+        if (jpg && !p.hasJpg() && p.hasRaw()) raw = true;
+        if (jpg && p.hasJpg()) out.add(new Importer.Job(p, "JPG"));
+        if (raw && p.hasRaw()) out.add(new Importer.Job(p, "ARW"));
+        return out;
+    }
+
+    int enqueue(Photo p) {
+        return enqueueJobs(jobsFor(p, store.format()));
+    }
+
+    int enqueueJobs(List<Importer.Job> jobs) {
+        int n = 0;
+        for (Importer.Job j : jobs)
+            if (importer.add(j)) {
+                n++;
+                sheet.added(j);
+            }
+        if (n > 0) {
+            hideSnack();
+            sheet.show();
+        }
+        refreshGrid();
+        return n;
+    }
+
+    private void primaryClicked() {
+        if (!selected.isEmpty()) {
+            int n = 0;
+            for (Photo p : all)
+                if (selected.contains(p.id)) n += enqueue(p);
+            selected.clear();
+            if (n == 0) toast("Those shots are already on your phone");
+        } else if (importer.queued() > 0) {
+            sheet.show();
+        } else {
+            int n = 0;
+            for (Photo p : all)
+                if (!store.isPhotoImported(p)) n += enqueue(p);
+            if (n == 0) toast("Everything is already on your phone");
+        }
+        refreshGrid();
+    }
+
+    public void onProgress(String name, long done, long total, double mbps, int queued, long eta) {
+        sheet.progress(name, done, total, mbps, eta);
+        updateDock();
+    }
+
+    public void onImported(Importer.Job job, Uri uri) {
+        if (store.opt("haptic"))
+            grid.performHapticFeedback(HAPTIC_CONFIRM);
+        lastSaved = uri;
+        lastSavedMime = job.ext.equals("ARW") ? "image/x-sony-arw" : "image/jpeg";
+        if (job.key().equals(shareWhenSaved)) {
+            shareWhenSaved = null;
+            share(uri, lastSavedMime, job.fileName());
+        }
+        sheet.finished(job, true);
+        refreshGrid();
+        if (viewer != null) viewer.refresh();
+    }
+
+    public void onFailed(Importer.Job job, String reason) {
+        if (job.key().equals(shareWhenSaved)) {
+            shareWhenSaved = null;
+            toast("Couldn't get " + job.fileName() + " to share it");
+        }
+        sheet.finished(job, false);
+        if (viewer != null) viewer.refresh();
+        toast("Couldn't get " + job.fileName() + ": " + reason);
+        refreshGrid();
+    }
+
+    public void onIdle() {
+        int shots = sheet.batchShots(), failed = sheet.batchFailed();
+        sheet.reset();
+        sheet.hide();
+        updateDock();
+        if (shots > 0)
+            showSnack(shots + (shots == 1 ? " shot" : " shots") + " saved to " + Importer.FOLDER.replaceAll("/$", "")
+                    + (failed > 0 ? ", " + failed + " failed" : ""));
+    }
+
+    // ---------------------------------------------------------------- opening files
+
+    void openInGallery(Uri uri, String mime) {
+        Intent i = new Intent(Intent.ACTION_VIEW);
+        i.setDataAndType(uri, mime);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            i.setPackage("com.sec.android.gallery3d"); // Samsung Gallery
+            startActivity(i);
+            return;
+        } catch (Exception ignored) {}
+        try {
+            i.setPackage(null);
+            startActivity(i);
+        } catch (Exception e) {
+            toast("No app can open this file");
+        }
+    }
+
+    // ---------------------------------------------------------------- share
+
+    private String shareWhenSaved; // file key to share as soon as it lands on the phone
+
+    /** Share a shot: asks JPG or RAW when it has both; fetches the file first if needed. */
+    void shareShot(final Photo p) {
+        if (p.hasJpg() && p.hasRaw()) {
+            new AlertDialog.Builder(this).setTitle("Share " + p.base)
+                    .setItems(new String[] { "JPG  (" + mb(p.jpg) + ")", "RAW  (" + mb(p.raw) + ", sent as a file)" },
+                            new android.content.DialogInterface.OnClickListener() {
+                                public void onClick(android.content.DialogInterface d, int which) {
+                                    shareFile(p, which == 0 ? "JPG" : "ARW");
+                                }
+                            })
+                    .show();
+        } else {
+            shareFile(p, p.hasJpg() ? "JPG" : "ARW");
+        }
+    }
+
+    private void shareFile(Photo p, String ext) {
+        String key = p.id + "." + ext;
+        Uri u = store.importedUri(key);
+        if (u != null && thumbs.exists(u)) {
+            share(u, ext.equals("ARW") ? "image/x-sony-arw" : "image/jpeg", p.base + "." + ext);
+            return;
+        }
+        if (!link.isUp()) {
+            toast("Connect to the camera to get " + p.base + "." + ext + " first");
+            return;
+        }
+        shareWhenSaved = key;
+        Importer.Job job = new Importer.Job(p, ext);
+        if (store.isImported(key)) store.forgetImported(key); // deleted from the gallery since: get it again
+        if (importer.addFirst(job)) sheet.added(job);
+        toast("Getting " + p.base + "." + ext + ", then sharing");
+    }
+
+    void share(Uri uri, String mime, String name) {
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType(mime);
+        i.putExtra(Intent.EXTRA_STREAM, uri);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivity(Intent.createChooser(i, "Share " + name));
+    }
+
+    void openGooglePhotos() {
+        Intent i = getPackageManager().getLaunchIntentForPackage("com.google.android.apps.photos");
+        if (i == null) {
+            toast("Google Photos isn't installed");
+            return;
+        }
+        startActivity(i);
+        Toast.makeText(this, "In Photos: profile picture, Photos settings, Backup, Back up device folders, then JPEG", Toast.LENGTH_LONG).show();
+    }
+
+    // ---------------------------------------------------------------- UI: build
+
+    private void buildUi() {
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Ui.BLACK);
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
+                v.setPadding(in.getSystemWindowInsetLeft(), in.getSystemWindowInsetTop(),
+                        in.getSystemWindowInsetRight(), in.getSystemWindowInsetBottom());
+                return in;
+            }
+        });
+        host = new FrameLayout(this);
+        root.addView(host, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+
+        firstRun = buildFirstRun();
+        joining = buildJoining();
+        error = buildError();
+        gallery = buildGallery();
+        for (View v : new View[] { firstRun, joining, error, gallery }) {
+            v.setVisibility(View.GONE);
+            host.addView(v, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        }
+
+        sheet = new TransferSheet(this);
+        root.addView(sheet.view(), new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM));
+
+        snack = Ui.row(this);
+        snack.setBackground(Ui.round(0xFFE9EAEC, dp(14)));
+        snack.setPadding(dp(18), dp(4), dp(8), dp(4));
+        snackText = Ui.text(this, 14, 0xFF1A1B1D, false);
+        snack.addView(snackText, Ui.weight(1));
+        TextView open = Ui.link(this, "Open", 0xFF8A5A00);
+        open.setPadding(dp(12), 0, dp(12), 0);
+        open.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (lastSaved != null) openInGallery(lastSaved, lastSavedMime);
+                hideSnack();
+            }
+        });
+        snack.addView(open);
+        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM);
+        slp.setMargins(dp(14), 0, dp(14), dp(86));
+        snack.setVisibility(View.GONE);
+        root.addView(snack, slp);
+
+        setContentView(root);
+    }
+
+    private int dp(float v) {
+        return Ui.dp(this, v);
+    }
+
+    private LinearLayout viewingArea(int top) {
+        LinearLayout v = Ui.column(this);
+        v.setPadding(dp(24), dp(top), dp(24), dp(14));
+        return v;
+    }
+
+    private View buildFirstRun() {
+        LinearLayout col = Ui.column(this);
+        LinearLayout head = viewingArea(70);
+        head.addView(Ui.title(this, "Tap your phone on the camera"));
+        TextView s = Ui.text(this, 15, Ui.SECONDARY, false);
+        s.setText("Start AlphaLink on the a5100, then hold the middle of this phone's back against the N mark.");
+        s.setLineSpacing(0, 1.3f);
+        s.setPadding(0, dp(10), 0, 0);
+        head.addView(s);
+        col.addView(head);
+        col.addView(new TapIllustration(this), new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
+        LinearLayout act = Ui.column(this);
+        act.setPadding(dp(24), 0, dp(24), dp(24));
+        TextView hint = Ui.text(this, 13, Ui.SECONDARY, false);
+        hint.setText("AlphaLink shows its Wi-Fi name and password on the camera if you'd rather type them.");
+        hint.setGravity(Gravity.CENTER);
+        hint.setLineSpacing(0, 1.3f);
+        hint.setPadding(0, 0, 0, dp(14));
+        act.addView(hint);
+        TextView enter = Ui.ghost(this, "Enter Wi-Fi details");
+        enter.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { askCredentials(); }
+        });
+        act.addView(enter, Ui.lp(Ui.MATCH, Ui.WRAP));
+        col.addView(act);
+        return col;
+    }
+
+    private View buildJoining() {
+        LinearLayout col = Ui.column(this);
+        LinearLayout head = viewingArea(70);
+        head.addView(Ui.title(this, "Joining your a5100"));
+        joiningSub = Ui.text(this, 15, Ui.SECONDARY, false);
+        joiningSub.setPadding(0, dp(10), 0, 0);
+        head.addView(joiningSub);
+        Ui.Bar bar = new Ui.Bar(this);
+        LinearLayout.LayoutParams blp = Ui.lp(Ui.MATCH, dp(4));
+        blp.topMargin = dp(24);
+        head.addView(bar, blp);
+        col.addView(head);
+        View spacer = new View(this);
+        col.addView(spacer, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
+        TextView hint = Ui.text(this, 13, Ui.SECONDARY, false);
+        hint.setText("Android asks once to join the camera's network. After that it joins without asking.");
+        hint.setGravity(Gravity.CENTER);
+        hint.setLineSpacing(0, 1.3f);
+        hint.setPadding(dp(24), 0, dp(24), dp(14));
+        col.addView(hint);
+        LinearLayout act = Ui.column(this);
+        act.setPadding(dp(24), 0, dp(24), dp(24));
+        TextView cancel = Ui.ghost(this, "Cancel");
+        cancel.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                userDisconnected = true;
+                link.disconnect();
+                show(store.ssid() == null ? firstRun : gallery);
+                setConn(Ui.SECONDARY, "Not connected");
+            }
+        });
+        act.addView(cancel, Ui.lp(Ui.MATCH, Ui.WRAP));
+        col.addView(act);
+        return col;
+    }
+
+    private View buildError() {
+        LinearLayout col = Ui.column(this);
+        LinearLayout head = viewingArea(70);
+        errorTitle = Ui.title(this, "Can't reach the camera");
+        head.addView(errorTitle);
+        errorSub = Ui.text(this, 15, Ui.SECONDARY, false);
+        errorSub.setLineSpacing(0, 1.3f);
+        errorSub.setPadding(0, dp(10), 0, 0);
+        head.addView(errorSub);
+        col.addView(head);
+        errorChecks = Ui.column(this);
+        errorChecks.setPadding(dp(16), dp(8), dp(16), 0);
+        col.addView(errorChecks, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
+        LinearLayout act = Ui.column(this);
+        act.setPadding(dp(24), 0, dp(24), dp(24));
+        TextView retry = Ui.primary(this, "Try again");
+        retry.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                attempts = 0;
+                link.disconnect();
+                connect();
+            }
+        });
+        act.addView(retry, Ui.lp(Ui.MATCH, Ui.WRAP));
+        col.addView(act);
+        return col;
+    }
+
+    private void addCheck(String head, String body, String action, View.OnClickListener l) {
+        LinearLayout c = Ui.column(this);
+        c.setBackground(Ui.round(Ui.SURFACE, dp(18)));
+        c.setPadding(dp(16), dp(14), dp(16), dp(action == null ? 14 : 4));
+        TextView h = Ui.text(this, 15, Ui.TEXT, true);
+        h.setText(head);
+        c.addView(h);
+        TextView b = Ui.text(this, 13, Ui.SECONDARY, false);
+        b.setText(body);
+        b.setLineSpacing(0, 1.3f);
+        b.setPadding(0, dp(5), 0, 0);
+        c.addView(b);
+        if (action != null) {
+            TextView a = Ui.link(this, action, Ui.MARKER);
+            a.setOnClickListener(l);
+            c.addView(a);
+        }
+        LinearLayout.LayoutParams lp = Ui.lp(Ui.MATCH, Ui.WRAP);
+        lp.bottomMargin = dp(10);
+        errorChecks.addView(c, lp);
+    }
+
+    /** @param joinFailed true: couldn't join the Wi-Fi; false: joined, but the camera app didn't answer */
+    void showError(boolean joinFailed) {
+        errorChecks.removeAllViews();
+        if (joinFailed) {
+            errorTitle.setText("Can't join the camera's Wi-Fi");
+            errorSub.setText("The phone couldn't find or join " + (store.ssid() == null ? "the camera" : store.ssid()) + ".");
+            addCheck("AlphaLink isn't open on the camera", "Start it from Application List. The phone keeps trying and connects by itself.", null, null);
+            addCheck("Airplane Mode is on, on the camera", "MENU, Wireless, Airplane Mode: Off.", null, null);
+            addCheck("The Wi-Fi details are wrong", "Tap the N mark again, or type them from the camera's details panel.", "Enter Wi-Fi details",
+                    new View.OnClickListener() { public void onClick(View v) { askCredentials(); } });
+        } else {
+            errorTitle.setText("Can't reach the camera");
+            errorSub.setText("The phone joined " + (store.ssid() == null ? "the camera" : store.ssid()) + " but AlphaLink on the camera didn't answer.");
+            addCheck("AlphaLink isn't open on the camera", "Start it from Application List. The phone reconnects by itself.", null, null);
+            addCheck("The camera went to sleep", "Half-press the shutter to wake it.", null, null);
+            addCheck("Nearby devices is off", "Android 17 blocks the camera without it.", "Open settings", new View.OnClickListener() {
+                public void onClick(View v) {
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+                }
+            });
+        }
+        show(error);
+    }
+
+    private View buildGallery() {
+        FrameLayout frame = new FrameLayout(this);
+        LinearLayout col = Ui.column(this);
+        frame.addView(col, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+
+        LinearLayout head = viewingArea(18);
+        // connection line + settings, or selection actions
+        connRow = Ui.row(this);
+        connDot = new Ui.Dot(this, Ui.SECONDARY);
+        connRow.addView(connDot, Ui.lp(dp(7), dp(7)));
+        connText = Ui.text(this, 13, Ui.SECONDARY, false);
+        connText.setPadding(dp(8), 0, 0, 0);
+        connText.setText("Not connected");
+        connRow.addView(connText, Ui.weight(1));
+        settingsLink = Ui.link(this, "Settings", Ui.TEXT);
+        settingsLink.setPadding(dp(12), 0, 0, 0);
+        settingsLink.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { new SettingsScreen(MainActivity.this).show(); }
+        });
+        connRow.addView(settingsLink);
+        head.addView(connRow, Ui.lp(Ui.MATCH, dp(48)));
+
+        selRow = Ui.row(this);
+        cancelSel = Ui.link(this, "Cancel", Ui.TEXT);
+        cancelSel.setPadding(0, 0, dp(12), 0);
+        cancelSel.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { selected.clear(); refreshGrid(); }
+        });
+        selRow.addView(cancelSel);
+        selRow.addView(new View(this), Ui.weight(1));
+        TextView deleteSel = Ui.link(this, "Delete from camera", Ui.ALERT);
+        deleteSel.setPadding(dp(12), 0, 0, 0);
+        deleteSel.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { confirmDelete(); }
+        });
+        selRow.addView(deleteSel);
+        selectNew = Ui.link(this, "Select all new", Ui.MARKER);
+        selectNew.setPadding(dp(12), 0, 0, 0);
+        selectNew.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                for (Photo p : shown) if (!store.isPhotoImported(p)) selected.add(p.id);
+                refreshGrid();
+            }
+        });
+        selRow.addView(selectNew);
+        selRow.setVisibility(View.GONE);
+        head.addView(selRow, Ui.lp(Ui.MATCH, dp(48)));
+
+        title = Ui.title(this, "Your a5100");
+        LinearLayout.LayoutParams tlp = Ui.lp(Ui.MATCH, Ui.WRAP);
+        tlp.topMargin = dp(18);
+        head.addView(title, tlp);
+        sub = Ui.text(this, 15, Ui.SECONDARY, false);
+        sub.setPadding(0, dp(8), 0, 0);
+        head.addView(sub);
+        col.addView(head);
+
+        // All / Not on phone
+        LinearLayout seg = Ui.row(this);
+        seg.setBackground(Ui.round(Ui.SURFACE, dp(24)));
+        seg.setPadding(dp(4), dp(4), dp(4), dp(4));
+        segAll = segment("All", false);
+        segNew = segment("Not on phone", true);
+        seg.addView(segAll, Ui.weight(1));
+        seg.addView(segNew, Ui.weight(1));
+        // segmented filter + sort, on one line
+        LinearLayout filterRow = Ui.row(this);
+        filterRow.addView(seg, Ui.weight(1));
+        sortChip = Ui.chip(this, "");
+        sortChip.setMinHeight(dp(48));
+        sortChip.setTextSize(13.5f);
+        sortChip.setPadding(dp(14), 0, dp(14), 0);
+        sortChip.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showSortMenu(v); }
+        });
+        LinearLayout.LayoutParams scl = Ui.lp(Ui.WRAP, Ui.WRAP);
+        scl.leftMargin = dp(8);
+        filterRow.addView(sortChip, scl);
+        LinearLayout.LayoutParams sl = Ui.lp(Ui.MATCH, Ui.WRAP);
+        sl.setMargins(dp(16), dp(2), dp(16), dp(10));
+        col.addView(filterRow, sl);
+
+        grid = new GridView(this);
+        grid.setHorizontalSpacing(dp(3));
+        grid.setVerticalSpacing(dp(3));
+        grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        grid.setPadding(dp(2), 0, dp(2), dp(96));
+        grid.setClipToPadding(false);
+        grid.setSelector(new android.graphics.drawable.ColorDrawable(0));
+        grid.setAdapter(adapter);
+        grid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            public void onItemClick(AdapterView<?> parent, View view, int pos, long id) {
+                Photo p = shown.get(pos);
+                List<Photo> stack = stacks.get(p.id);
+                if (!selected.isEmpty() || !store.opt("tapPreview")) toggle(p);
+                else if (stack != null) new Viewer(MainActivity.this, stack, 0).show(); // swipe through the burst
+                else new Viewer(MainActivity.this, pos).show();
+            }
+        });
+        grid.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            public boolean onItemLongClick(AdapterView<?> parent, View view, int pos, long id) {
+                if (!store.opt("tapPreview") && selected.isEmpty()) new Viewer(MainActivity.this, pos).show();
+                else toggle(shown.get(pos));
+                return true;
+            }
+        });
+        col.addView(grid, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
+
+        // dock: format chip + one primary action, in the thumb zone
+        LinearLayout dock = Ui.row(this);
+        dock.setPadding(dp(16), dp(14), dp(16), dp(16));
+        dock.setBackground(new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[] { 0x00000000, 0xFF000000, 0xFF000000 }));
+        formatChip = Ui.chip(this, store.format());
+        formatChip.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                cycleFormat();
+            }
+        });
+        dock.addView(formatChip);
+        primaryBtn = Ui.primary(this, "Get");
+        primaryBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { primaryClicked(); }
+        });
+        LinearLayout.LayoutParams plp = Ui.weight(1);
+        plp.leftMargin = dp(10);
+        dock.addView(primaryBtn, plp);
+        frame.addView(dock, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM));
+        return frame;
+    }
+
+    void showSortMenu(View anchor) {
+        int cur = 0;
+        for (int i = 0; i < Store.SORTS.length; i++) if (Store.SORTS[i].equals(store.sort())) cur = i;
+        new AlertDialog.Builder(this).setTitle("Sort")
+                .setSingleChoiceItems(Store.SORTS, cur, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int which) {
+                        store.setSort(Store.SORTS[which]);
+                        refreshGrid();
+                        grid.setSelection(0);
+                        d.dismiss();
+                    }
+                }).show();
+    }
+
+    /** Orders the gallery by the chosen sort. The camera sends newest first. */
+    private void sortShown() {
+        final String s = store.sort();
+        java.util.Collections.sort(shown, new java.util.Comparator<Photo>() {
+            public int compare(Photo x, Photo y) {
+                if (s.equals("Oldest first")) return x.time != y.time ? (x.time < y.time ? -1 : 1) : x.id.compareTo(y.id);
+                if (s.equals("File name")) return x.base.compareTo(y.base) != 0 ? x.base.compareTo(y.base) : x.folder.compareTo(y.folder);
+                if (s.equals("Largest first")) {
+                    long a = x.jpg + x.raw, b = y.jpg + y.raw;
+                    return a != b ? (a > b ? -1 : 1) : y.id.compareTo(x.id);
+                }
+                return x.time != y.time ? (x.time > y.time ? -1 : 1) : y.id.compareTo(x.id);
+            }
+        });
+    }
+
+    void cycleFormat() {
+        String f = store.format();
+        store.setFormat(f.equals(Store.FORMAT_JPG) ? Store.FORMAT_RAW
+                : f.equals(Store.FORMAT_RAW) ? Store.FORMAT_BOTH : Store.FORMAT_JPG);
+        refreshGrid();
+    }
+
+    private TextView segment(String label, final boolean onlyNew) {
+        TextView t = Ui.text(this, 13.5f, Ui.SECONDARY, true);
+        t.setText(label);
+        t.setGravity(Gravity.CENTER);
+        t.setMinHeight(dp(40));
+        t.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                store.setOnlyNew(onlyNew);
+                refreshGrid();
+            }
+        });
+        return t;
+    }
+
+    // ---------------------------------------------------------------- UI: state
+
+    private void show(View screen) {
+        for (View v : new View[] { firstRun, joining, error, gallery })
+            v.setVisibility(v == screen ? View.VISIBLE : View.GONE);
+    }
+
+    private void showGallery() {
+        show(gallery);
+    }
+
+    private void setConn(int color, String text) {
+        connDot.setColor(color);
+        connText.setText(text);
+    }
+
+    private void toggle(Photo p) {
+        List<Photo> stack = stacks.get(p.id);
+        if (stack != null) { // a collapsed burst: select or clear all of it
+            boolean all = true;
+            for (Photo q : stack) all &= selected.contains(q.id);
+            for (Photo q : stack) if (all) selected.remove(q.id); else selected.add(q.id);
+        } else if (!selected.remove(p.id)) {
+            selected.add(p.id);
+        }
+        refreshGrid();
+    }
+
+    // ---------------------------------------------------------------- bursts
+
+    /** Collapsed bursts on screen: cover id to every shot in the burst, cover first. */
+    final java.util.Map<String, List<Photo>> stacks = new java.util.HashMap<String, List<Photo>>();
+
+    private static int number(Photo p) {
+        int n = 0, i = p.base.length() - 1, mul = 1;
+        while (i >= 0 && Character.isDigit(p.base.charAt(i)) && mul <= 100000) { n += (p.base.charAt(i) - '0') * mul; mul *= 10; i--; }
+        return mul == 1 ? -1 : n;
+    }
+
+    /**
+     * Shots in a row (consecutive file numbers in one folder, at most 2 s apart: the camera's
+     * clock steps in 2 s) collapse into one stack. Only in date order, where a row means a burst.
+     */
+    private void groupBursts() {
+        stacks.clear();
+        String sort = store.sort();
+        if (!store.opt("bursts") || !(sort.equals(Store.SORTS[0]) || sort.equals(Store.SORTS[1]))) return;
+        List<Photo> out = new ArrayList<Photo>();
+        List<Photo> run = new ArrayList<Photo>();
+        for (Photo p : shown) {
+            if (!run.isEmpty()) {
+                Photo last = run.get(run.size() - 1);
+                int a = number(last), b = number(p);
+                boolean next = a >= 0 && b >= 0 && Math.abs(a - b) == 1 && last.folder.equals(p.folder)
+                        && Math.abs(last.time - p.time) <= 2000;
+                if (!next) { flushRun(run, out); run = new ArrayList<Photo>(); }
+            }
+            run.add(p);
+        }
+        flushRun(run, out);
+        shown.clear();
+        shown.addAll(out);
+    }
+
+    private void flushRun(List<Photo> run, List<Photo> out) {
+        if (run.isEmpty()) return;
+        if (run.size() >= 3) { // two shots in a row is usually just two shots
+            out.add(run.get(0));
+            stacks.put(run.get(0).id, run);
+        } else {
+            out.addAll(run);
+        }
+    }
+
+    void refreshGrid() {
+        if (grid == null) return;
+        grid.setNumColumns(store.columns());
+        shown.clear();
+        boolean onlyNew = store.onlyNew();
+        for (Photo p : all)
+            if (!onlyNew || !store.isPhotoImported(p) || selected.contains(p.id))
+                shown.add(p);
+        sortShown();
+        groupBursts();
+        adapter.notifyDataSetChanged();
+        sortChip.setText(store.sort() + "  \u25BE");
+
+        segAll.setBackground(onlyNew ? null : Ui.round(Ui.LINE, dp(20)));
+        segAll.setTextColor(onlyNew ? Ui.SECONDARY : Ui.TEXT);
+        segNew.setBackground(onlyNew ? Ui.round(Ui.LINE, dp(20)) : null);
+        segNew.setTextColor(onlyNew ? Ui.TEXT : Ui.SECONDARY);
+        formatChip.setText(store.format());
+
+        boolean selecting = !selected.isEmpty();
+        connRow.setVisibility(selecting ? View.GONE : View.VISIBLE);
+        selRow.setVisibility(selecting ? View.VISIBLE : View.GONE);
+        int notOnPhone = 0;
+        for (Photo p : all) if (!store.isPhotoImported(p)) notOnPhone++;
+        if (selecting) {
+            title.setText(selected.size() + " selected");
+            long bytes = 0;
+            for (Photo p : all)
+                if (selected.contains(p.id))
+                    for (Importer.Job j : jobsFor(p, store.format())) bytes += j.size;
+            sub.setText(mb(bytes) + " as " + store.format());
+        } else if (everListed) {
+            title.setText(all.size() + (all.size() == 1 ? " shot" : " shots"));
+            sub.setText(all.isEmpty() ? "The card is empty" : notOnPhone == 0 ? "All on your phone" : notOnPhone + " not on your phone yet");
+        }
+        updateDock();
+    }
+
+    private void updateDock() {
+        if (primaryBtn == null) return;
+        int queued = importer.queued();
+        if (!selected.isEmpty()) {
+            primaryBtn.setText("Get " + selected.size());
+            Ui.setPrimaryEnabled(primaryBtn, true);
+        } else if (queued > 0) {
+            primaryBtn.setText(sheet.dockLabel());
+            Ui.setPrimaryEnabled(primaryBtn, true);
+        } else {
+            int n = 0;
+            for (Photo p : all) if (!store.isPhotoImported(p)) n++;
+            primaryBtn.setText(n > 0 ? "Get " + n + " new" : everListed ? "All on your phone" : "Get");
+            Ui.setPrimaryEnabled(primaryBtn, n > 0);
+        }
+    }
+
+    private class Adapter extends BaseAdapter {
+        public int getCount() { return shown.size(); }
+        public Object getItem(int i) { return shown.get(i); }
+        public long getItemId(int i) { return i; }
+
+        public View getView(int pos, View convert, ViewGroup parent) {
+            FrameCell c = convert instanceof FrameCell ? (FrameCell) convert : new FrameCell(MainActivity.this);
+            Photo p = shown.get(pos);
+            thumbs.thumb(p, c.image, store.opt("bigThumbs"));
+            boolean queued = importer.isPending(p.id + ".JPG") || importer.isPending(p.id + ".ARW");
+            List<Photo> stack = stacks.get(p.id);
+            String badge = p.badge();
+            boolean sel = selected.contains(p.id), onPhone = store.isPhotoImported(p);
+            if (stack != null) { // a burst: count on the label, selected/on phone only when all of it is
+                badge = stack.size() + " shots  " + badge;
+                for (Photo q : stack) {
+                    sel &= selected.contains(q.id);
+                    onPhone &= store.isPhotoImported(q);
+                    queued |= importer.isPending(q.id + ".JPG") || importer.isPending(q.id + ".ARW");
+                }
+            }
+            c.bind(p.id, badge, store.opt("badges") || stack != null, sel, onPhone, queued);
+            return c;
+        }
+    }
+
+    // ---------------------------------------------------------------- snackbar, dialogs
+
+    private void showSnack(String s) {
+        snackText.setText(s);
+        snack.setVisibility(View.VISIBLE);
+        ui.removeCallbacks(hideSnackRunnable);
+        ui.postDelayed(hideSnackRunnable, 6000);
+    }
+
+    private final Runnable hideSnackRunnable = new Runnable() {
+        public void run() { hideSnack(); }
+    };
+
+    private void hideSnack() {
+        snack.setVisibility(View.GONE);
+    }
+
+    void askCredentials() {
+        LinearLayout l = Ui.column(this);
+        l.setPadding(dp(24), dp(8), dp(24), 0);
+        TextView hint = Ui.text(this, 14, Ui.SECONDARY, false);
+        hint.setText("Tapping the N mark fills these in. Otherwise press DISP on the camera to see them.");
+        hint.setLineSpacing(0, 1.3f);
+        l.addView(hint);
+        final EditText ssid = new EditText(this);
+        ssid.setHint("DIRECT-xxxx:ILCE-5100");
+        ssid.setSingleLine(true);
+        if (store.ssid() != null) ssid.setText(store.ssid());
+        l.addView(ssid);
+        final EditText pw = new EditText(this);
+        pw.setHint("Password");
+        pw.setSingleLine(true);
+        pw.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        if (store.password() != null) pw.setText(store.password());
+        l.addView(pw);
+        new AlertDialog.Builder(this).setTitle("Camera Wi-Fi").setView(l)
+                .setPositiveButton("Connect", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        String s = ssid.getText().toString().trim();
+                        String p = pw.getText().toString().trim();
+                        if (s.length() == 0 || p.length() < 8) {
+                            toast("Enter the network name and its 8+ character password");
+                            return;
+                        }
+                        store.setCamera(s, p);
+                        attempts = 0;
+                        connect();
+                    }
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    void toast(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    }
+
+    static String mb(long bytes) {
+        return String.format(Locale.US, "%.1f MB", bytes / 1048576.0);
+    }
+
+    // ---------------------------------------------------------------- first-run illustration
+
+    /** Camera body with its N mark and a phone outline held against it, in marker yellow. */
+    private static class TapIllustration extends View {
+        private final Paint body = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        TapIllustration(Context c) {
+            super(c);
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setColor(Ui.MARKER);
+            stroke.setStrokeWidth(Ui.dp(c, 2.5f));
+            text.setColor(0xFF8D9298);
+            text.setTypeface(Ui.MEDIUM);
+            text.setTextSize(Ui.dp(c, 13));
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float s = Math.min(getWidth() / 300f, getHeight() / 220f);
+            c.save();
+            c.translate((getWidth() - 300 * s) / 2f, (getHeight() - 220 * s) / 2f);
+            c.scale(s, s);
+            body.setColor(0xFF26282B);
+            c.drawRoundRect(new RectF(40, 70, 210, 174), 10, 10, body);
+            c.drawRoundRect(new RectF(60, 56, 100, 72), 3, 3, body);
+            body.setColor(0xFF3A3D41);
+            c.drawRoundRect(new RectF(58, 88, 162, 156), 3, 3, body);
+            c.drawCircle(186, 122, 12, body);
+            text.setTextSize(13);
+            c.drawText("N", 190, 104, text);
+            c.rotate(-14, 225, 80);
+            stroke.setStrokeWidth(3);
+            c.drawRoundRect(new RectF(190, 10, 266, 160), 14, 14, stroke);
+            stroke.setPathEffect(new android.graphics.DashPathEffect(new float[] { 3, 3 }, 0));
+            stroke.setStrokeWidth(2);
+            c.drawCircle(228, 92, 9, stroke);
+            stroke.setPathEffect(null);
+            c.restore();
+        }
+    }
+}

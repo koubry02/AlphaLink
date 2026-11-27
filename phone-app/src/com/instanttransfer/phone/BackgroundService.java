@@ -1,0 +1,286 @@
+package com.instanttransfer.phone;
+
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.net.wifi.WifiManager;
+import android.os.IBinder;
+
+import org.json.JSONObject;
+
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetSocketAddress;
+import java.net.SocketTimeoutException;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Receives shots while the camera runs AlphaLink in the background and you shoot normally.
+ * The camera announces itself on the phone's hotspot or the shared Wi-Fi; this service finds
+ * it, waits for new shots and saves them, with a notification that can stop the camera.
+ *
+ * Built against an older android.jar, so newer notification and foreground calls go through
+ * reflection.
+ */
+public class BackgroundService extends Service implements Importer.Listener {
+    static final String STOP_CAMERA = "com.instanttransfer.phone.STOP_CAMERA";
+    static final String TURN_OFF = "com.instanttransfer.phone.TURN_OFF";
+    private static final int BEACON_PORT = 8093;
+    private static final int NOTE_ID = 7;
+    private static final String CHANNEL = "background";
+
+    private volatile boolean running;
+    private Thread worker;
+    private WifiManager.MulticastLock lock;
+    private volatile String state = "Looking for the camera";
+    private volatile int saved = 0;
+
+    /** Starts or stops the service to match the "Receive in the background" setting. */
+    static void apply(Context c) {
+        Hub.init(c);
+        Intent i = new Intent(c, BackgroundService.class);
+        if (Hub.store.opt("background")) {
+            try {
+                Context.class.getMethod("startForegroundService", Intent.class).invoke(c, i);
+            } catch (Exception e) {
+                c.startService(i);
+            }
+        } else {
+            c.stopService(i);
+        }
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        Hub.init(this);
+        String action = intent == null ? null : intent.getAction();
+        if (TURN_OFF.equals(action)) {
+            Hub.store.setOpt("background", false);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        goForeground();
+        if (STOP_CAMERA.equals(action)) {
+            new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        Hub.link.get("/api/stop", 5000);
+                        update("Camera stopped. Waiting for it to start again");
+                    } catch (Exception e) {
+                        update("Camera not reachable");
+                    }
+                }
+            }, "stop-camera").start();
+            return START_STICKY;
+        }
+        if (!running) {
+            running = true;
+            Hub.listen(this);
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            lock = wm.createMulticastLock("alphalink-beacon"); // keeps broadcast beacons coming with the screen off
+            lock.setReferenceCounted(false);
+            lock.acquire();
+            worker = new Thread(new Runnable() {
+                public void run() {
+                    loop();
+                }
+            }, "background-receiver");
+            worker.start();
+        }
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        running = false;
+        Hub.unlisten(this);
+        if (worker != null) worker.interrupt();
+        if (lock != null && lock.isHeld()) lock.release();
+        if (Hub.link != null && Hub.link.isLan()) Hub.link.leaveLan();
+        super.onDestroy();
+    }
+
+    // ---------------------------------------------------------------- finding the camera
+
+    private void loop() {
+        DatagramSocket s = null;
+        try {
+            s = new DatagramSocket(null);
+            s.setReuseAddress(true);
+            s.setBroadcast(true);
+            s.bind(new InetSocketAddress(BEACON_PORT));
+            s.setSoTimeout(3000);
+        } catch (Exception e) {
+            update("Can't listen for the camera: " + e.getMessage());
+        }
+        byte[] buf = new byte[256];
+        while (running) {
+            String ip = null;
+            if (s != null) {
+                try {
+                    DatagramPacket p = new DatagramPacket(buf, buf.length);
+                    s.receive(p);
+                    if (new String(p.getData(), 0, p.getLength(), "UTF-8").startsWith("ALPHALINK "))
+                        ip = p.getAddress().getHostAddress();
+                } catch (SocketTimeoutException e) {
+                    // nothing heard: try the last address below
+                } catch (Exception e) {
+                    sleep(2000);
+                }
+            }
+            if (ip == null) {
+                String last = Hub.store.str("bgHost");
+                if (last != null && answers(last)) ip = last;
+            }
+            if (ip == null) {
+                update("Looking for the camera");
+                continue;
+            }
+            Hub.store.setStr("bgHost", ip);
+            Hub.link.useLan(ip);
+            Hub.importer.linkChanged();
+            update("Connected to the camera");
+            session();
+            if (running) update("Camera gone. Looking for it");
+        }
+        if (s != null) s.close();
+    }
+
+    private boolean answers(String ip) {
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL("http://" + ip + ":8080/api/info").openConnection();
+            c.setConnectTimeout(800);
+            c.setReadTimeout(1500);
+            String body = new String(CameraLink.readAll(c.getInputStream()), "UTF-8");
+            return body.contains("\"background\"");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // ---------------------------------------------------------------- receiving
+
+    /** Waits for new shots until the camera stops answering. */
+    private void session() {
+        Set<String> known = new HashSet<String>();
+        long gen;
+        try {
+            JSONObject root = new JSONObject(new String(Hub.link.get("/api/photos", 20000), "UTF-8"));
+            gen = root.optLong("gen", -1);
+            List<Photo> list = Photo.parseList(root);
+            for (Photo p : list) known.add(p.id);
+            catchUp(list);
+        } catch (Exception e) {
+            return;
+        }
+        int fails = 0;
+        while (running) {
+            try {
+                JSONObject root = new JSONObject(new String(Hub.link.get("/api/wait?gen=" + gen, 35000), "UTF-8"));
+                gen = root.optLong("gen", gen);
+                for (Photo p : Photo.parseList(root))
+                    if (known.add(p.id)) queue(p);
+                fails = 0;
+            } catch (Exception e) {
+                if (++fails >= 3) return;
+                sleep(1500);
+            }
+        }
+    }
+
+    /** Shots taken while nothing was listening: everything newer than the newest one already saved. */
+    private void catchUp(List<Photo> list) {
+        long newest = -1;
+        for (Photo p : list)
+            if (Hub.store.anyImported(p)) newest = Math.max(newest, p.time);
+        if (newest < 0) return; // a card never imported from: don't start a whole-card import
+        for (Photo p : list)
+            if (p.time > newest && !Hub.store.isPhotoImported(p)) queue(p);
+    }
+
+    /** JPG goes on its own; RAW only with "Also send RAW automatically" (radio time is battery). */
+    private void queue(Photo p) {
+        if (p.hasJpg()) Hub.importer.add(new Importer.Job(p, "JPG"));
+        if (p.hasRaw() && Hub.store.opt("bgRaw")) Hub.importer.add(new Importer.Job(p, "ARW"));
+    }
+
+    // ---------------------------------------------------------------- importer events
+
+    public void onProgress(String name, long done, long total, double mbps, int queued, long etaSec) {
+        update(String.format(java.util.Locale.US, "Getting %s, %d%%", name, total > 0 ? done * 100 / total : 0));
+    }
+
+    public void onImported(Importer.Job job, Uri uri) {
+        saved++;
+    }
+
+    public void onFailed(Importer.Job job, String reason) {
+        update("Couldn't get " + job.fileName() + ": " + reason);
+    }
+
+    public void onIdle() {
+        update(Hub.link.isLan() ? "Connected to the camera" : "Looking for the camera");
+    }
+
+    // ---------------------------------------------------------------- notification
+
+    private void update(String s) {
+        state = s;
+        try {
+            ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(NOTE_ID, build());
+        } catch (Exception ignored) {}
+    }
+
+    private void goForeground() {
+        Notification n = build();
+        try {
+            // Android 10+: startForeground(id, notification, FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            Service.class.getMethod("startForeground", int.class, Notification.class, int.class).invoke(this, NOTE_ID, n, 0x10);
+        } catch (Exception e) {
+            startForeground(NOTE_ID, n);
+        }
+    }
+
+    private Notification build() {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        Notification.Builder b;
+        try {
+            Class<?> ch = Class.forName("android.app.NotificationChannel");
+            Object channel = ch.getConstructor(String.class, CharSequence.class, int.class)
+                    .newInstance(CHANNEL, "Camera in background", 2 /* IMPORTANCE_LOW: no sound */);
+            NotificationManager.class.getMethod("createNotificationChannel", ch).invoke(nm, channel);
+            b = Notification.Builder.class.getConstructor(Context.class, String.class).newInstance(this, CHANNEL);
+        } catch (Exception e) {
+            b = new Notification.Builder(this);
+        }
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), 0x04000000 /* IMMUTABLE */);
+        PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, BackgroundService.class).setAction(STOP_CAMERA), 0x04000000);
+        PendingIntent off = PendingIntent.getService(this, 2, new Intent(this, BackgroundService.class).setAction(TURN_OFF), 0x04000000);
+        String text = saved > 0 ? state + ". " + saved + (saved == 1 ? " file saved" : " files saved") : state;
+        b.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("AlphaLink")
+                .setContentText(text)
+                .setContentIntent(open)
+                .setOngoing(true)
+                .addAction(0, "Stop camera", stop)
+                .addAction(0, "Turn off", off);
+        return b.build();
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ignored) {}
+    }
+}

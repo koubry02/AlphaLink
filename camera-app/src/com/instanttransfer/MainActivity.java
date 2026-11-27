@@ -1,0 +1,520 @@
+package com.instanttransfer;
+
+import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Color;
+import android.net.wifi.WifiManager;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+import com.sony.wifi.direct.DirectConfiguration;
+import com.sony.wifi.direct.DirectManager;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Camera side of AlphaLink: a plain status screen (no live view).
+ * - Starts the camera's own Wi-Fi network (Wi-Fi Direct group owner, 192.168.122.1),
+ *   the same DIRECT-xxxx network Sony's NFC tag points phones to.
+ * - Serves photos to the phone app (PhotoServer).
+ *
+ * Keys: Trash = exit. Must stay Android 2.3 (API 10) compatible: build.sh checks it.
+ */
+public class MainActivity extends Activity implements PhotoServer.Listener, FastSender.Listener {
+    // Sony ScalarInput scan codes (values from OpenMemories-Framework stubs)
+    private static final int KEY_DELETE = 595;
+    private static final int KEY_SK2 = 513;
+    private static final int KEY_UP = 103;
+    private static final int KEY_DISP = 608;
+
+    private static final String CAMERA_IP = "192.168.122.1";
+    private static final long SCAN_INTERVAL_MS = 2000;
+
+    private StatusScreen screen;
+
+    private WifiManager wifiManager;
+    private DirectManager directManager;
+    private CardScanner scanner;
+    private PhotoServer server;
+    private FastSender fast;
+
+    private HandlerThread scanThread;
+    private Handler scanHandler;
+    private final Handler ui = new Handler();
+
+    private String ssid = "";
+    private String key = "";
+    private String phone = "Not connected";
+    private String last = "";
+    private String problem = null;      // camera-side issue shown in red
+    private boolean phoneConnected;
+    private boolean everConnected;
+    private int sentThisSession;
+    private String sending;             // file being sent right now
+    private float sendProgress = -1;
+    private long lastSentAt;
+    private volatile boolean groupUp = false;
+    private volatile boolean background = false;   // switched to the saved network for the background probe
+    private volatile String backgroundText;
+    private volatile int backgroundColor = StatusScreen.WAIT;
+    private int groupAttempts = 0;
+
+    /**
+     * Keeps trying until the camera's Wi-Fi is up. Needed because the "enabled" broadcast never
+     * comes if Wi-Fi Direct was already on (e.g. when One-touch (NFC) launched this app).
+     */
+    private final Runnable groupWatchdog = new Runnable() {
+        public void run() {
+            if (groupUp || background)
+                return;
+            try {
+                if (directManager.isDirectEnabled()) {
+                    DirectConfiguration cur = null;
+                    try {
+                        cur = directManager.getCurrentConfiguration();
+                    } catch (Throwable ignored) {}
+                    if (cur != null && cur.getSsid() != null && cur.getPreSharedKey() != null && groupAttempts > 0) {
+                        groupReady(cur);
+                        return;
+                    }
+                    groupAttempts++;
+                    if (groupAttempts % 4 == 0) {
+                        Log.i("Group still not up, resetting");
+                        directManager.removeGroup();
+                    }
+                    startGroup();
+                } else {
+                    directManager.setDirectEnabled(true);
+                }
+            } catch (Throwable t) {
+                Log.e("watchdog", t);
+            }
+            ui.postDelayed(this, 3000);
+        }
+    };
+
+    private void groupReady(DirectConfiguration c) {
+        groupUp = true;
+        problem = null;
+        ssid = c.getSsid();
+        key = c.getPreSharedKey();
+        Log.i("Wi-Fi up: " + ssid);
+        refresh();
+    }
+
+    private final BroadcastReceiver directReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            String a = intent.getAction();
+            if (background) return;
+            if (DirectManager.DIRECT_STATE_CHANGED_ACTION.equals(a)) {
+                int state = intent.getIntExtra(DirectManager.EXTRA_DIRECT_STATE, DirectManager.DIRECT_STATE_UNKNOWN);
+                if (state == DirectManager.DIRECT_STATE_ENABLED)
+                    startGroup();
+            } else if (DirectManager.GROUP_CREATE_SUCCESS_ACTION.equals(a)) {
+                DirectConfiguration c = (DirectConfiguration) intent.getParcelableExtra(DirectManager.EXTRA_DIRECT_CONFIG);
+                if (c != null)
+                    groupReady(c);
+                else
+                    groupUp = true;
+                refresh();
+            } else if (DirectManager.GROUP_CREATE_FAILURE_ACTION.equals(a)) {
+                problem = "Wi-Fi didn't start, retrying";
+                groupUp = false;
+                refresh();
+            } else if (DirectManager.STA_CONNECTED_ACTION.equals(a)) {
+                phoneConnected = true;
+                everConnected = true;
+                phone = "Connected";
+                refresh();
+            } else if (DirectManager.STA_DISCONNECTED_ACTION.equals(a)) {
+                phoneConnected = false;
+                phone = "Disconnected";
+                sending = null;
+                refresh();
+            }
+        }
+    };
+
+    /**
+     * Finds every shot's thumbnail and preview once, newest first, in the background, so the
+     * phone's gallery fills in quickly instead of waiting on header parsing per request.
+     */
+    private void warmUp() {
+        final java.util.List<CardScanner.Shot> shots = new java.util.ArrayList<CardScanner.Shot>(scanner.getShots());
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                long t0 = System.currentTimeMillis();
+                for (CardScanner.Shot s : shots) {
+                    if (Thread.interrupted()) return;
+                    EmbeddedJpeg.find(s.jpg != null ? s.jpg : s.raw);
+                }
+                Log.i("Previews indexed for " + shots.size() + " shots in " + (System.currentTimeMillis() - t0) + " ms");
+            }
+        }, "warm-up");
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Battery level for the phone's status line, if the camera reports it to apps at all. */
+    private final Runnable batteryTicker = new Runnable() {
+        public void run() {
+            try {
+                Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                if (b != null) {
+                    int level = b.getIntExtra("level", -1), scale = b.getIntExtra("scale", 100);
+                    server.battery = level >= 0 && scale > 0 ? level * 100 / scale : -1;
+                }
+            } catch (Throwable t) {
+                server.battery = -1;
+            }
+            ui.postDelayed(this, 30000);
+        }
+    };
+
+    /** Reads the card once; retries only if it wasn't readable yet. */
+    private final Runnable scanLoop = new Runnable() {
+        public void run() {
+            try {
+                if (scanner.scan()) {
+                    refresh();
+                    warmUp();
+                    return;
+                }
+            } catch (Throwable t) {
+                Log.e("scan failed", t);
+            }
+            scanHandler.postDelayed(this, SCAN_INTERVAL_MS);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        screen = new StatusScreen(this);
+        setContentView(screen.view());
+
+        wifiManager = (WifiManager) getSystemService(Context.WIFI_SERVICE);
+        directManager = (DirectManager) getSystemService(DirectManager.WIFI_DIRECT_SERVICE);
+        scanner = new CardScanner();
+        server = new PhotoServer(scanner, this);
+        fast = new FastSender(scanner, this);
+
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        notifyAppInfo();
+        setAutoPowerOff(false);
+
+        getSharedPreferences("alphalink", 0).edit().putBoolean("background", false).commit(); // parked for now
+        if (getSharedPreferences("alphalink", 0).getBoolean("background", false)) {
+            // Background mode, the way OpenMemories Tweak does it: plain Wi-Fi on, no direct mode at all.
+            background = true;
+            groupUp = true;
+            joinSaved(false);
+            refresh();
+            return;
+        }
+        background = false;
+        if (Background.info() != null) { // phone mode needs the ports: end a background service first
+            Background.stop();
+            SystemClock.sleep(600);
+        }
+
+        IntentFilter f = new IntentFilter();
+        f.addAction(DirectManager.DIRECT_STATE_CHANGED_ACTION);
+        f.addAction(DirectManager.GROUP_CREATE_SUCCESS_ACTION);
+        f.addAction(DirectManager.GROUP_CREATE_FAILURE_ACTION);
+        f.addAction(DirectManager.STA_CONNECTED_ACTION);
+        f.addAction(DirectManager.STA_DISCONNECTED_ACTION);
+        registerReceiver(directReceiver, f);
+        wifiManager.setWifiEnabled(true);
+        directManager.setDirectEnabled(true);
+        groupUp = false;
+        groupAttempts = 0;
+        ui.postDelayed(groupWatchdog, 2500);
+
+        try {
+            server.start();
+            fast.start();
+        } catch (IOException e) {
+            Log.e("server start failed", e);
+            last = "Server error: " + e.getMessage();
+        }
+
+        ui.post(batteryTicker);
+
+        scanThread = new HandlerThread("card-scan");
+        scanThread.start();
+        scanHandler = new Handler(scanThread.getLooper());
+        scanHandler.post(scanLoop);
+
+        refresh();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (background && getSharedPreferences("alphalink", 0).getBoolean("background", false) && scanThread == null) {
+            setAutoPowerOff(true); // started in background mode: nothing else was set up, Wi-Fi stays on
+            return;
+        }
+        ui.removeCallbacks(groupWatchdog);
+        ui.removeCallbacks(batteryTicker);
+        scanHandler.removeCallbacks(scanLoop);
+        scanThread.quit();
+        server.stop();
+        fast.stop();
+        unregisterReceiver(directReceiver);
+        if (!background) {
+            directManager.setDirectEnabled(false);
+            wifiManager.setWifiEnabled(false);
+        } // background: Wi-Fi stays on the saved network for alphalinkd
+        setAutoPowerOff(true);
+    }
+
+    private void startGroup() {
+        if (groupUp)
+            return;
+        List configs = directManager.getConfigurations();
+        if (configs == null || configs.isEmpty()) {
+            problem = "No Wi-Fi setup yet: run Send to Smartphone once";
+            refresh();
+            return;
+        }
+        DirectConfiguration c = (DirectConfiguration) configs.get(configs.size() - 1);
+        Log.i("Starting group " + c.getSsid());
+        directManager.startGo(c.getNetworkId());
+    }
+
+    // ---------------------------------------------------------------- background probe
+
+    private void bg(int color, String text) {
+        backgroundColor = color;
+        backgroundText = text;
+        Log.i("Background: " + text);
+        refresh();
+    }
+
+    /**
+     * Leaves the phone's direct Wi-Fi, joins the camera's saved network (Menu > Wireless >
+     * Access Point Settings) and starts alphalinkd, showing each step on screen.
+     */
+    private void goBackground() {
+        getSharedPreferences("alphalink", 0).edit().putBoolean("background", true).commit();
+        background = true;
+        ui.removeCallbacks(groupWatchdog);
+        server.stop();
+        fast.stop();
+        joinSaved(true);
+    }
+
+    /**
+     * Joins the network saved in the camera's Wi-Fi settings and starts alphalinkd. Coming from
+     * direct mode it first switches that off; started fresh it only turns Wi-Fi on, like Tweak.
+     */
+    private void joinSaved(final boolean fromDirect) {
+        bg(StatusScreen.WAIT, fromDirect ? "Switching to background mode" : "Background mode: turning Wi-Fi on");
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    if (fromDirect || directManager.isDirectEnabled()) {
+                        try { directManager.removeGroup(); } catch (Throwable ignored) {}
+                        directManager.setDirectEnabled(false);
+                        for (int i = 0; i < 50 && directManager.isDirectEnabled(); i++) SystemClock.sleep(100);
+                        wifiManager.setWifiEnabled(false);
+                        for (int i = 0; i < 50 && wifiManager.getWifiState() != WifiManager.WIFI_STATE_DISABLED; i++) SystemClock.sleep(100);
+                    }
+                    wifiManager.setWifiEnabled(true);
+                    for (int i = 0; i < 100 && wifiManager.getWifiState() != WifiManager.WIFI_STATE_ENABLED; i++) SystemClock.sleep(100);
+                    if (wifiManager.getWifiState() != WifiManager.WIFI_STATE_ENABLED) {
+                        bg(StatusScreen.BAD, "Wi-Fi didn't turn on (state " + wifiManager.getWifiState() + ")");
+                        return;
+                    }
+
+                    // Direct mode leaves the saved networks disabled: pick one and connect explicitly.
+                    java.util.List<android.net.wifi.WifiConfiguration> saved = wifiManager.getConfiguredNetworks();
+                    if (saved == null || saved.isEmpty()) {
+                        bg(StatusScreen.BAD, "No saved network. Add one in Menu > Wireless > Access Point Settings");
+                        return;
+                    }
+                    android.net.wifi.WifiConfiguration best = null;
+                    for (android.net.wifi.WifiConfiguration c : saved) {
+                        Log.i("Saved network " + c.SSID + " id " + c.networkId + " priority " + c.priority + " status " + c.status);
+                        if (best == null || c.priority > best.priority) best = c;
+                    }
+                    final android.net.wifi.WifiConfiguration chosen = best;
+                    String name = best.SSID == null ? "saved network" : best.SSID.replace("\"", "");
+
+                    android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                    boolean joined = false;
+                    String state = "";
+                    for (int s = 0; s < 40 && !joined; s++) {
+                        android.net.NetworkInfo ni = cm.getNetworkInfo(android.net.ConnectivityManager.TYPE_WIFI);
+                        joined = ni != null && ni.isConnected() && wifiManager.getConnectionInfo().getIpAddress() != 0;
+                        if (!joined) {
+                            state = String.valueOf(wifiManager.getConnectionInfo().getSupplicantState());
+                            bg(StatusScreen.WAIT, "Joining " + name + "  " + s + " s  (" + state + ")");
+                            if (s == 20) { // not joined by itself: enable the saved networks and push the best one
+                                for (android.net.wifi.WifiConfiguration c : saved) wifiManager.enableNetwork(c.networkId, false);
+                                wifiManager.enableNetwork(chosen.networkId, true);
+                                wifiManager.reconnect();
+                            }
+                            SystemClock.sleep(1000);
+                        }
+                    }
+                    if (!joined) {
+                        boolean visible = false;
+                        java.util.List<android.net.wifi.ScanResult> seen = wifiManager.getScanResults();
+                        if (seen != null) for (android.net.wifi.ScanResult r : seen) if (name.equals(r.SSID)) visible = true;
+                        bg(StatusScreen.BAD, "Couldn't join " + name + ". Last state " + state + ", " + saved.size()
+                                + " saved, " + (visible ? "network in range" : "network not seen")
+                                + (fromDirect ? ". Restart the camera and open AlphaLink: it starts straight in background mode" : ""));
+                        return;
+                    }
+                    android.net.wifi.WifiInfo wi = wifiManager.getConnectionInfo();
+                    int ip = wi.getIpAddress();
+                    String addr = (ip & 0xFF) + "." + (ip >> 8 & 0xFF) + "." + (ip >> 16 & 0xFF) + "." + (ip >> 24 & 0xFF);
+                    int idle = getSharedPreferences("alphalink", 0).getInt("idleMinutes", 10);
+                    String r = Background.start(MainActivity.this, idle);
+                    boolean ok = r.startsWith("started") || r.startsWith("already");
+                    bg(ok ? StatusScreen.OK : StatusScreen.BAD,
+                            ok ? "Background on  " + wi.getSSID() + "  " + addr + ". Exit and shoot: new shots go to the phone"
+                               : "Background " + r);
+                } catch (Throwable t) {
+                    Log.e("background switch failed", t);
+                    bg(StatusScreen.BAD, "Background failed: " + t.getMessage());
+                }
+            }
+        }, "background").start();
+    }
+
+    // ---------------------------------------------------------------- keys
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        int sc = event.getScanCode();
+        if (sc == KEY_DELETE || sc == KEY_SK2)
+            return true;
+        return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, KeyEvent event) {
+        int sc = event.getScanCode();
+        if (sc == KEY_DELETE || sc == KEY_SK2) {
+            finish();
+            return true;
+        }
+        if (sc == KEY_UP && false) { // background mode parked for now
+            if (!background) {
+                goBackground();
+            } else { // back to phone mode on the next start
+                getSharedPreferences("alphalink", 0).edit().putBoolean("background", false).commit();
+                new Thread(new Runnable() { public void run() { Background.stop(); } }).start();
+                bg(StatusScreen.WAIT, "Background stopped. Exit and open AlphaLink again for phone mode");
+            }
+            return true;
+        }
+        if (sc == KEY_DISP && false) { // background mode parked: pick the network, in the camera's own Wi-Fi settings (as Tweak does)
+            wifiManager.setWifiEnabled(true);
+            try {
+                startActivity(new Intent("com.sony.scalar.app.wifisettings.WifiSettings"));
+            } catch (Throwable t) {
+                Log.e("wifi settings", t);
+            }
+            return true;
+        }
+        return super.onKeyUp(keyCode, event);
+    }
+
+    // ---------------------------------------------------------------- server callbacks
+
+    public void onTransfer(String name, long bytes, long millis, boolean compressed) {
+        double mb = bytes / 1048576.0;
+        double mbps = millis > 0 ? mb / (millis / 1000.0) : 0;
+        last = String.format(Locale.US, "%s, %.1f MB at %.1f MB/s", name, mb, mbps);
+        sentThisSession++;
+        sending = null;
+        sendProgress = -1;
+        lastSentAt = System.currentTimeMillis();
+        refresh();
+        ui.postDelayed(new Runnable() { public void run() { refresh(); } }, 4100);
+    }
+
+    public void onSending(String name, long sent, long total) {
+        sending = name;
+        sendProgress = total > 0 ? sent / (float) total : -1;
+        refresh();
+    }
+
+    public void onClient(String address) {
+        if (!phoneConnected) {
+            phoneConnected = true;
+            everConnected = true;
+            phone = "Connected, " + address;
+            refresh();
+        }
+    }
+
+    /** Renders the screen from the current state. Wording matches the design proposal. */
+    private void refresh() {
+        ui.post(new Runnable() {
+            public void run() {
+                if (background) {
+                    screen.setStatus(backgroundColor, backgroundText);
+                    screen.setActivity("Trash: exit and shoot.   Up: stop background.   DISP: network", -1);
+                    return;
+                }
+                if (problem != null && !groupUp)
+                    screen.setStatus(StatusScreen.BAD, problem + ". Airplane Mode must be off");
+                else if (!groupUp)
+                    screen.setStatus(StatusScreen.WAIT, "Starting Wi-Fi");
+                else if (phoneConnected)
+                    screen.setStatus(StatusScreen.OK, "Phone connected");
+                else if (everConnected)
+                    screen.setStatus(StatusScreen.WAIT, "Phone disconnected");
+                else
+                    screen.setStatus(StatusScreen.WAIT, "Ready. Tap your phone on the N mark");
+                screen.setWifi(groupUp ? ssid : "", key);
+                if (phoneConnected && sending != null)
+                    screen.setActivity("Sending " + sending + "   " + Math.round(Math.max(0, sendProgress) * 100) + "%", sendProgress);
+                else if (sentThisSession > 0)
+                    screen.setActivity("Sent " + sentThisSession + " this session. Last: " + last, -1);
+                else
+                    screen.setActivity(null, -1);
+                screen.setFooter(scanner.getShots().size());
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- Sony system plumbing
+
+    private void setAutoPowerOff(boolean enable) {
+        Intent intent = new Intent("com.android.server.DAConnectionManagerService.apo");
+        intent.putExtra("apo_info", enable ? "APO/NORMAL" : "APO/NO");
+        sendBroadcast(intent);
+    }
+
+    private void notifyAppInfo() {
+        Intent intent = new Intent("com.android.server.DAConnectionManagerService.AppInfoReceive");
+        intent.putExtra("package_name", getComponentName().getPackageName());
+        intent.putExtra("class_name", getComponentName().getClassName());
+        sendBroadcast(intent);
+    }
+}
