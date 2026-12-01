@@ -130,9 +130,10 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
         if (!handleNfc(getIntent())) {
             if (link.isLan()) { showGallery(); onLinkUp(); } // background mode already found the camera
-            else if (store.ssid() == null && all.isEmpty()) show(firstRun);
-            else if (store.ssid() != null && store.opt("autoConnect")) { showGallery(); connect(); }
-            else showGallery();
+            else {
+                showStart(); // the tap screen first; the gallery is one tap away in its header
+                if (store.ssid() != null && store.opt("autoConnect")) { quiet = true; connect(); }
+            }
             refreshGrid();
         }
     }
@@ -223,7 +224,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                             userDisconnected = false;
                             connect();
                         } else {
-                            show(firstRun);
+                            showStart();
                             toast("Couldn't read the camera's Wi-Fi from the tag. Enter it instead.");
                         }
                     }
@@ -244,13 +245,15 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         boolean prefix = attempts % 2 == 1; // every other try: accept any DIRECT-... network
         attempts++;
         joiningSub.setText(prefix ? "Any DIRECT- camera network" : store.ssid());
-        if (!link.isUp() && !everListed && error.getVisibility() != View.VISIBLE)
+        joiningTitle.setText("Joining " + cameraLabel());
+        if (!quiet && !link.isUp() && !everListed && error.getVisibility() != View.VISIBLE)
             show(joining);
         setConn(Ui.SECONDARY, "Joining " + cameraLabel());
         link.connect(store.ssid(), store.password(), prefix, this);
     }
 
     public void onLinkUp() {
+        quiet = false;
         attempts = 0;
         pollFails = 0;
         importer.linkChanged();
@@ -320,7 +323,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     /** The current camera's nickname, else its model. */
     String cameraLabel() {
         Cameras.Cam c = Cameras.current(store);
-        return c != null ? c.label() : "your camera";
+        return c != null ? c.label() : "the camera";
     }
 
     /** "Connected", then camera battery, card space and the Wi-Fi link rate where known. */
@@ -351,14 +354,14 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (userDisconnected)
             return;
-        if (attempts >= 6 && everListed) { // not around: stop trying until asked, the library stays usable
+        if (attempts >= 6 && (everListed || quiet)) { // not around: stop trying until asked, the library stays usable
             setConn(Ui.SECONDARY, cameraLabel() + " not found. Open AlphaLink on it, then tap Connect");
             refreshGrid();
             return;
         }
         if (store.opt("autoReconnect") && store.ssid() != null) {
             setConn(Ui.MARKER, "Reconnecting to " + cameraLabel());
-            if (!everListed && attempts >= 2)
+            if (!everListed && attempts >= 2 && !quiet)
                 showError(true);
             ui.postDelayed(new Runnable() {
                 public void run() {
@@ -440,6 +443,10 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         all = merged;
         Cameras.Cam c = Cameras.get(store, cam);
         if (c != null) { c.shots = list.size(); Cameras.put(store, c); }
+        if (c != null && !c.setup && !setupShown) { // first time this camera connects: name it, set the usual things
+            setupShown = true;
+            new Pages.Setup(this, c.id).show();
+        }
         everListed = true;
         if (store.auto()) catchUp(list);
         offerCameraUpdate();
@@ -585,7 +592,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         } else if (importer.queued() > 0) {
             sheet.show();
         } else if (!link.isUp()) {
-            if (store.ssid() != null) connect(); else show(firstRun);
+            if (store.ssid() != null) connect(); else showStart();
         } else {
             int n = 0;
             for (Photo p : all)
@@ -804,9 +811,31 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         return v;
     }
 
+    /** Connecting quietly from the tap screen: no joining or error screens, just its status line. */
+    private boolean quiet, setupShown;
+    private TextView joiningTitle;
+    private TextView startLibrary, startConnect, startStatus;
+    private Ui.Dot startDot;
+
     private View buildFirstRun() {
         LinearLayout col = Ui.column(this);
-        LinearLayout head = viewingArea(70);
+        LinearLayout bar = Ui.row(this);
+        bar.setPadding(dp(20), dp(14), dp(12), 0);
+        startDot = new Ui.Dot(this, Ui.SECONDARY);
+        bar.addView(startDot, Ui.lp(dp(8), dp(8)));
+        startStatus = Ui.text(this, 13.5f, Ui.SECONDARY, false);
+        startStatus.setPadding(dp(10), 0, 0, 0);
+        startStatus.setSingleLine(true);
+        startStatus.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        bar.addView(startStatus, Ui.weight(1));
+        startLibrary = Ui.link(this, "Library", Ui.TEXT);
+        startLibrary.setPadding(dp(12), 0, dp(12), 0);
+        startLibrary.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showGallery(); }
+        });
+        bar.addView(startLibrary);
+        col.addView(bar, Ui.lp(Ui.MATCH, dp(48)));
+        LinearLayout head = viewingArea(30);
         head.addView(Ui.title(this, "Tap your phone on the camera"));
         TextView s = Ui.text(this, 15, Ui.SECONDARY, false);
         s.setText("Start AlphaLink on the a5100, then hold the middle of this phone's back against the N mark.");
@@ -823,6 +852,13 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         hint.setLineSpacing(0, 1.3f);
         hint.setPadding(0, 0, 0, dp(14));
         act.addView(hint);
+        startConnect = Ui.primary(this, "Connect");
+        startConnect.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { quiet = false; attempts = 0; connect(); }
+        });
+        LinearLayout.LayoutParams clp = Ui.lp(Ui.MATCH, Ui.WRAP);
+        clp.bottomMargin = dp(10);
+        act.addView(startConnect, clp);
         TextView enter = Ui.ghost(this, "Enter Wi-Fi details");
         enter.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { askCredentials(); }
@@ -832,10 +868,21 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         return col;
     }
 
+    /** The tap screen: where AlphaLink opens. Library in its header goes to the gallery. */
+    void showStart() {
+        boolean known = store.ssid() != null;
+        startConnect.setVisibility(known ? View.VISIBLE : View.GONE);
+        startConnect.setText("Connect to " + cameraLabel());
+        startLibrary.setVisibility(known || !all.isEmpty() ? View.VISIBLE : View.GONE);
+        if (!known) { startDot.setColor(Ui.SECONDARY); startStatus.setText("No camera yet"); }
+        show(firstRun);
+    }
+
     private View buildJoining() {
         LinearLayout col = Ui.column(this);
         LinearLayout head = viewingArea(70);
-        head.addView(Ui.title(this, "Joining your a5100"));
+        joiningTitle = Ui.title(this, "Joining the camera");
+        head.addView(joiningTitle);
         joiningSub = Ui.text(this, 15, Ui.SECONDARY, false);
         joiningSub.setPadding(0, dp(10), 0, 0);
         head.addView(joiningSub);
@@ -953,6 +1000,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         connDot = new Ui.Dot(this, Ui.SECONDARY);
         connRow.addView(connDot, Ui.lp(dp(7), dp(7)));
         connText = Ui.text(this, 13, Ui.SECONDARY, false);
+        connText.setOnClickListener(new View.OnClickListener() { // not connected: back to the tap screen
+            public void onClick(View v) { if (!link.isUp()) showStart(); }
+        });
         connText.setPadding(dp(8), 0, 0, 0);
         connText.setText("Not connected");
         connRow.addView(connText, Ui.weight(1));
@@ -978,17 +1028,28 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         });
         selRow.addView(cancelSel);
         selRow.addView(new View(this), Ui.weight(1));
-        TextView deleteSel = Ui.link(this, "Delete from camera", Ui.ALERT);
+        TextView deleteSel = Ui.link(this, "Delete", Ui.ALERT);
         deleteSel.setPadding(dp(12), 0, 0, 0);
         deleteSel.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { confirmDelete(); }
         });
         selRow.addView(deleteSel);
-        selectNew = Ui.link(this, "Select all new", Ui.MARKER);
+        TextView pickSel = Ui.link(this, "Pick", Ui.TEXT);
+        pickSel.setPadding(dp(12), 0, 0, 0);
+        pickSel.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                for (String id : selected) store.setFlag(id, 1);
+                toast(selected.size() + (selected.size() == 1 ? " shot" : " shots") + " picked");
+                selected.clear();
+                refreshGrid();
+            }
+        });
+        selRow.addView(pickSel);
+        selectNew = Ui.link(this, "Select all", Ui.MARKER);
         selectNew.setPadding(dp(12), 0, 0, 0);
         selectNew.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                for (Photo p : shown) if (!store.isPhotoImported(p)) selected.add(p.id);
+                for (int k = 0; k < shown.size(); k++) selected.addAll(idsAt(k));
                 refreshGrid();
             }
         });
@@ -996,7 +1057,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         selRow.setVisibility(View.GONE);
         head.addView(selRow, Ui.lp(Ui.MATCH, dp(48)));
 
-        title = Ui.title(this, "Your a5100");
+        title = Ui.title(this, "AlphaLink");
         LinearLayout.LayoutParams tlp = Ui.lp(Ui.MATCH, Ui.WRAP);
         tlp.topMargin = dp(18);
         head.addView(title, tlp);
@@ -1131,6 +1192,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     private void setConn(int color, String text) {
         connDot.setColor(color);
         connText.setText(text);
+        if (startDot != null) { startDot.setColor(color); startStatus.setText(text); }
     }
 
     private void toggle(Photo p) {
@@ -1166,8 +1228,66 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     void cellLongPressed(int pos) {
         if (pos < 0 || pos >= shown.size()) return;
-        if (!store.opt("tapPreview") && selected.isEmpty()) new Viewer(MainActivity.this, pos).show();
-        else toggle(shown.get(pos));
+        if (!store.opt("tapPreview") && selected.isEmpty()) { new Viewer(MainActivity.this, pos).show(); return; }
+        toggle(shown.get(pos));
+        grid.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+        grid.beginDragSelect(pos); // keep the finger down and drag to select a range
+    }
+
+    // ---------------------------------------------------------------- drag to select a range
+
+    private Set<String> dragBase;
+    private boolean dragAdding;
+    private int dragAnchor = -1, dragLast = -1;
+
+    private List<String> idsAt(int pos) {
+        List<String> out = new ArrayList<String>();
+        if (pos < 0 || pos >= shown.size()) return out;
+        List<Photo> st = stacks.get(shown.get(pos).id);
+        if (st != null) for (Photo q : st) out.add(q.id); else out.add(shown.get(pos).id);
+        return out;
+    }
+
+    void dragSelectStart(int pos) {
+        dragSelectStart(pos, false);
+    }
+
+    /** add: the S Pen always adds; a finger adds or clears depending on what the long press did. */
+    void dragSelectStart(int pos, boolean add) {
+        if (add) for (String id : idsAt(pos)) selected.add(id);
+        dragAnchor = pos;
+        dragLast = pos;
+        dragAdding = add || selected.containsAll(idsAt(pos));
+        dragBase = new HashSet<String>(selected);
+        if (add) refreshGrid();
+    }
+
+    void dragSelectTo(int pos) {
+        if (dragBase == null || pos == dragLast) return;
+        dragLast = pos;
+        Set<String> next = new HashSet<String>(dragBase);
+        for (int k = Math.min(dragAnchor, pos); k <= Math.max(dragAnchor, pos); k++)
+            for (String id : idsAt(k)) { if (dragAdding) next.add(id); else next.remove(id); }
+        selected.clear();
+        selected.addAll(next);
+        refreshGrid();
+    }
+
+    /** Pinch on the sheet: -1 bigger frames, +1 smaller. Keeps the first frame on screen in view. */
+    void changeColumns(int delta) {
+        int n = Math.max(2, Math.min(7, store.columns() + delta));
+        if (n == store.columns()) return;
+        int first = -1;
+        int row = grid.getFirstVisiblePosition();
+        for (int i = row; i < rows.size() && first < 0; i++) if (rows.get(i).head == null) first = rows.get(i).from;
+        store.setColumns(n);
+        refreshGrid();
+        grid.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+        if (first >= 0)
+            for (int i = 0; i < rows.size(); i++) {
+                Row r = rows.get(i);
+                if (r.head == null && first >= r.from && first < r.to) { grid.setSelection(i > 0 && rows.get(i - 1).head != null ? i - 1 : i); break; }
+            }
     }
 
     /** S Pen button held while tapping: select, never open. */
@@ -1227,7 +1347,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     // ---------------------------------------------------------------- filters
 
-    static final String[] FILTERS = { "Picks", "Hide rejects", "RAW+JPG", "JPG only", "RAW only", "Turned by you", "Bursts", "With a place" };
+    static final String[] FILTERS = { "Picks", "Hide rejects", "RAW+JPG", "JPG only", "RAW only", "Turned by you", "Bursts", "With a place", "Edited" };
 
     Set<String> filters() {
         Set<String> f = new HashSet<String>();
@@ -1261,6 +1381,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         }
         if (f.contains("Turned by you") && store.rotation(p.id) == 0) return false;
         if (f.contains("With a place") && store.gps(p.id) == null) return false;
+        if (f.contains("Edited") && store.str("edit:" + p.id) == null && store.str("edited:" + p.id) == null) return false;
         boolean anyCam = false, camOk = false;
         for (String k : f) if (k.startsWith("cam:")) { anyCam = true; camOk |= k.substring(4).equals(p.cam); }
         return !anyCam || camOk;
@@ -1421,6 +1542,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             groupBursts();
         }
         buildRows();
+        buildSections();
         adapter.notifyDataSetChanged();
         sortChip.setText(store.sort() + "  ▾");
         filterChip.setText(f.isEmpty() ? "Filter" : "Filter " + f.size());
@@ -1449,7 +1571,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             title.setText(live + (live == 1 ? " shot on " : " shots on ") + cameraLabel());
             sub.setText(live == 0 ? "The card is empty" : notOnPhone == 0 ? "All on your phone" : notOnPhone + " not on your phone yet");
         } else if (all.isEmpty()) {
-            title.setText(store.ssid() == null ? "AlphaLink" : "Your " + cameraLabel());
+            title.setText(store.ssid() == null ? "AlphaLink" : cameraLabel());
             sub.setText(store.ssid() == null ? "Tap your phone on the camera's N mark" : "Open AlphaLink on the camera, then tap Connect");
         } else if (!all.isEmpty()) {
             title.setText("Library");
@@ -1480,7 +1602,44 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         }
     }
 
-    private class Adapter extends BaseAdapter {
+    private final List<String> sectionLabels = new ArrayList<String>();
+    private final List<Integer> sectionFirstRow = new ArrayList<Integer>();
+    private int[] rowSection = new int[0];
+
+    /** Labels for the fast scroller's bubble: month and year in date order, else first letter or size. */
+    private void buildSections() {
+        sectionLabels.clear();
+        sectionFirstRow.clear();
+        rowSection = new int[rows.size()];
+        java.text.SimpleDateFormat month = new java.text.SimpleDateFormat("MMM yyyy", Locale.getDefault());
+        String sort = store.sort();
+        for (int i = 0; i < rows.size(); i++) {
+            Row r = rows.get(i);
+            int idx = r.head != null ? r.head.from : r.from;
+            String label = "";
+            if (idx < shown.size()) {
+                Photo p = shown.get(idx);
+                if (dateSort()) label = month.format(new java.util.Date(p.time));
+                else if (sort.equals(Store.SORTS[3])) label = mb(p.jpg + p.raw);
+                else label = p.base.length() > 4 ? p.base.substring(p.base.length() - 4, p.base.length() - 2) + "xx" : p.base;
+            }
+            if (sectionLabels.isEmpty() || !sectionLabels.get(sectionLabels.size() - 1).equals(label)) {
+                sectionLabels.add(label);
+                sectionFirstRow.add(i);
+            }
+            rowSection[i] = sectionLabels.size() - 1;
+        }
+    }
+
+    private class Adapter extends BaseAdapter implements android.widget.SectionIndexer {
+        public Object[] getSections() { return sectionLabels.toArray(); }
+        public int getPositionForSection(int s) {
+            if (sectionFirstRow.isEmpty()) return 0;
+            return sectionFirstRow.get(Math.max(0, Math.min(s, sectionFirstRow.size() - 1)));
+        }
+        public int getSectionForPosition(int pos) {
+            return pos >= 0 && pos < rowSection.length ? rowSection[pos] : 0;
+        }
         public int getCount() { return rows.size(); }
         public Object getItem(int i) { return rows.get(i); }
         public long getItemId(int i) { return i; }
@@ -1720,7 +1879,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         all = new ArrayList<Photo>(Library.loadAll(store));
         selected.clear();
         refreshGrid();
-        if (store.ssid() == null && all.isEmpty()) show(firstRun);
+        if (store.ssid() == null && all.isEmpty()) showStart();
     }
 
     // ---------------------------------------------------------------- updates
@@ -1842,6 +2001,32 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     private void hideSnack() {
         snack.setVisibility(View.GONE);
+    }
+
+    interface Picked { void picked(Uri u, String name); }
+
+    private Picked picked;
+
+    /** Lets you choose a file (a look to import). */
+    void pickFile(Picked p) {
+        picked = p;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        try { startActivityForResult(i, 41); } catch (Exception e) { toast("No file picker on this phone"); }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != 41 || res != RESULT_OK || data == null || data.getData() == null || picked == null) return;
+        Uri u = data.getData();
+        String name = null;
+        try {
+            android.database.Cursor c = getContentResolver().query(u, new String[] { "_display_name" }, null, null, null);
+            if (c != null) { if (c.moveToFirst()) name = c.getString(0); c.close(); }
+        } catch (Exception ignored) {}
+        picked.picked(u, name == null ? u.getLastPathSegment() : name);
     }
 
     void askCredentials() {

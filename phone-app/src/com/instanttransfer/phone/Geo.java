@@ -148,6 +148,8 @@ final class Geo {
         return d + "/1," + m + "/1," + sec + "/1000";
     }
 
+    static String dmsOf(double v) { return dms(v); }
+
     private static Object exif(android.os.ParcelFileDescriptor fd) throws Exception {
         return android.media.ExifInterface.class.getConstructor(java.io.FileDescriptor.class).newInstance(fd.getFileDescriptor());
     }

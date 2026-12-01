@@ -19,6 +19,9 @@ It is two small apps that work as a pair: one runs on the camera, one on the pho
 - **Your library, even with the camera at home.** The phone remembers every card it has seen: browse it offline, with shots still on the camera shown dimmed.
 - **Shoots, filters and picks.** Shots group into shoots by time, which you can name. Mark picks and rejects, get only the picks, delete the rejects from the camera, and filter by type, pick, place or camera.
 - **Where each shot was taken.** The a5100 has no GPS, so the phone adds its own location to each shot at import, and removes it from copies you share.
+- **A photo editor built in.** Light, colour, effects, crop and straighten, with live preview on the phone's GPU. Tips read each photo and suggest the few changes that would help most; Auto edit, Auto straighten and Auto look do it in one tap. Hold the photo to compare, Undo, Revert. Edits never touch the original: Save copy writes a new JPG to `Pictures/AlphaLink/Edited`.
+- **Looks with descriptions.** 35 colour looks of AlphaLink's own (film, black and white, cinematic, warm, cool, vintage and more), each described in plain words, searchable, with the ones that suit the photo first. Import your own `.cube` or HaldCLUT files.
+- **A gallery that works like the big ones.** Pinch to change the thumbnail size, long-press and drag to select a range, a fast scroller with the month, swipe down to close a photo.
 - **Several cameras.** Each one is remembered with its own name, history and folder.
 - **S Pen.** Hover over a thumbnail for a bigger preview. Hold the pen button to select with a tap, or drag across the sheet to select many.
 - **Updates itself.** The phone app updates from this project's releases, and can send the new camera app to the camera over Wi-Fi when the camera allows it.

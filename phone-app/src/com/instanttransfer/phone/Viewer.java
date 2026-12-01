@@ -102,16 +102,13 @@ public class Viewer implements ZoomImageView.Listener {
         turn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { rotate(); }
         });
-        top.addView(turn);
         dng = Ui.link(a, "DNG", Ui.TEXT);
         dng.setPadding(dp(10), 0, dp(10), 0);
         dng.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { saveDng(photo()); }
         });
-        top.addView(dng);
         share = Ui.link(a, "Share", Ui.TEXT);
         share.setPadding(dp(10), 0, dp(10), 0);
-        top.addView(share);
         gallery = Ui.link(a, "Open in Gallery", Ui.MARKER);
         gallery.setPadding(dp(10), 0, 0, 0);
         top.addView(gallery);
@@ -159,8 +156,22 @@ public class Viewer implements ZoomImageView.Listener {
         strip.setPadding(dp(12), 0, dp(12), 0);
         stripScroll.addView(strip);
         bottom.addView(stripScroll);
+        // actions in the thumb zone, like the big gallery apps: edit, share, turn, then marks
+        HorizontalScrollView marksScroll = new HorizontalScrollView(a);
+        marksScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout marks = Ui.row(a);
-        marks.setPadding(dp(16), dp(10), dp(16), 0);
+        marks.setPadding(dp(12), dp(10), dp(12), 0);
+        marksScroll.addView(marks);
+        TextView editBtn = Ui.link(a, "Edit", Ui.MARKER);
+        editBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { Editor.open(a, photo()); }
+        });
+        for (TextView t : new TextView[] { editBtn, share, turn, dng }) {
+            t.setPadding(dp(14), 0, dp(14), 0);
+            LinearLayout.LayoutParams ml = Ui.lp(Ui.WRAP, Ui.WRAP);
+            ml.rightMargin = dp(4);
+            marks.addView(t, ml);
+        }
         pickBtn = Ui.link(a, "Pick", Ui.TEXT);
         rejectBtn = Ui.link(a, "Reject", Ui.TEXT);
         mapBtn = Ui.link(a, "Map", Ui.TEXT);
@@ -182,7 +193,7 @@ public class Viewer implements ZoomImageView.Listener {
                 if (g != null) Geo.openMap(a, g[0], g[1], photo().base);
             }
         });
-        bottom.addView(marks);
+        bottom.addView(marksScroll);
         LinearLayout actions = Ui.row(a);
         actions.setPadding(dp(16), dp(12), dp(16), 0);
         jpgToggle = toggle();
@@ -425,6 +436,10 @@ public class Viewer implements ZoomImageView.Listener {
             index = next;
             load();
         }
+    }
+
+    public void onSwipeDown() {
+        d.dismiss();
     }
 
     public void onTap() {

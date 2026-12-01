@@ -15,12 +15,13 @@ final class Cameras {
         String id, ssid, password, name, model, version;
         long lastSeen, offset; // offset: phone clock minus camera clock, ms
         int shots;
+        boolean setup; // its first-connection page was done
 
         JSONObject json() throws Exception {
             JSONObject o = new JSONObject();
             o.put("id", id); o.put("ssid", ssid); o.put("password", password); o.put("name", name);
             o.put("model", model); o.put("version", version); o.put("lastSeen", lastSeen);
-            o.put("offset", offset); o.put("shots", shots);
+            o.put("offset", offset); o.put("shots", shots); o.put("setup", setup);
             return o;
         }
 
@@ -29,6 +30,7 @@ final class Cameras {
             c.id = o.optString("id"); c.ssid = o.optString("ssid", null); c.password = o.optString("password", null);
             c.name = o.optString("name", null); c.model = o.optString("model", null); c.version = o.optString("version", null);
             c.lastSeen = o.optLong("lastSeen"); c.offset = o.optLong("offset"); c.shots = o.optInt("shots");
+            c.setup = o.optBoolean("setup");
             return c;
         }
 

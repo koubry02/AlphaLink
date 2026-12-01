@@ -268,6 +268,7 @@ final class Pages {
             box(g, "Turned by you", "Shots you rotated");
             box(g, "Bursts", "Only burst stacks");
             box(g, "With a place", "Shots with a location");
+            box(g, "Edited", "Shots you changed in the editor");
             List<Cameras.Cam> cams = Cameras.all(a.store);
             if (cams.size() > 1) {
                 g = group("Cameras");
@@ -330,6 +331,88 @@ final class Pages {
                 add(g, command("Open in Maps", String.format(Locale.US, "%.4f, %.4f", sh.lat, sh.lon), new Runnable() {
                     public void run() { Geo.openMap(a, sh.lat, sh.lon, a.shootLabel(sh)); }
                 }));
+        }
+    }
+
+    // ---------------------------------------------------------------- first connection
+
+    /** A camera's first connection: its name and the usual choices, on one page. */
+    static class Setup extends Page {
+        private final String id;
+        private String typed;
+        private boolean done;
+
+        Setup(MainActivity a, String id) {
+            super(a, "New camera");
+            this.id = id;
+            setSubtitle("Connected. Name it and set how shots come over. All of this can change later in Settings.");
+            Cameras.Cam c = Cameras.get(a.store, id);
+            typed = c == null ? "" : c.label();
+        }
+
+        @Override
+        void close() {
+            finish();
+            super.close();
+        }
+
+        private void finish() {
+            if (done) return;
+            done = true;
+            Cameras.Cam c = Cameras.get(a.store, id);
+            if (c == null) return;
+            String v = typed == null ? "" : typed.trim();
+            if (v.length() > 0 && !v.equals(c.label())) c.name = v;
+            c.setup = true;
+            Cameras.put(a.store, c);
+            a.cameraRenamed();
+            a.refreshGrid();
+        }
+
+        @Override
+        protected void build() {
+            LinearLayout g = group("Name");
+            final EditText e = field(g, "e.g. Travel camera", typed, false, null);
+            e.addTextChangedListener(new android.text.TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int a1, int b, int c) {}
+                public void onTextChanged(CharSequence s, int a1, int b, int c) {}
+                public void afterTextChanged(android.text.Editable s) { typed = s.toString(); }
+            });
+            note("Used on screen and for its folder in Pictures/AlphaLink.");
+
+            g = group("Get");
+            final String[] f = { Store.FORMAT_JPG, Store.FORMAT_RAW, Store.FORMAT_BOTH };
+            String[] fs = { "Ready to share, about 5 to 8 MB each", "For editing, about 24 MB each", "Both files of each shot" };
+            for (int i = 0; i < f.length; i++) {
+                final int k = i;
+                add(g, choice(f[i], fs[i], f[i].equals(a.store.format()), new Runnable() {
+                    public void run() { a.store.setFormat(f[k]); refresh(); }
+                }));
+            }
+
+            g = group("Save to");
+            String[] ds = { "A folder per camera and day", "JPEG and RAW folders", "Everything in one folder" };
+            for (int i = 0; i < Store.FOLDERS.length; i++) {
+                final int k = i;
+                add(g, choice(Store.FOLDERS[i], ds[i], Store.FOLDERS[i].equals(a.store.folders()), new Runnable() {
+                    public void run() { a.store.setFolders(Store.FOLDERS[k]); refresh(); }
+                }));
+            }
+
+            g = group("Each time you connect");
+            for (final String k : new String[] { "auto", "deleteAfter", "location" }) {
+                for (final String[] o : Store.OPTIONS) {
+                    if (!o[0].equals(k)) continue;
+                    add(g, toggle(o[1], o[4], a.store.opt(k), new Flip() {
+                        public void set(boolean on) {
+                            a.store.setOpt(k, on);
+                            if (k.equals("location") && on)
+                                a.requestPermissions(new String[] { "android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION" }, 2);
+                        }
+                    }));
+                }
+            }
+            primary("Done", new Runnable() { public void run() { close(); } });
         }
     }
 

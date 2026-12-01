@@ -2,6 +2,19 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.0
+
+- **Editor:** light (exposure, contrast, highlights, shadows, whites, blacks), colour (temperature, tint, vibrance, saturation), effects (clarity, sharpening, vignette, grain), crop with aspect ratios, straighten, rotate and mirror. Runs on the phone's GPU with a live preview; saving renders at full size.
+- **Tips for each photo:** what stands out (clipped highlights, dark shadows, a colour cast, flat light, a tilted horizon) and the change that fixes it, one tap each, or all at once.
+- **Auto edit, Auto straighten, Auto look.** Results are ordinary slider values you can keep adjusting.
+- **Non-destructive:** the edit is kept as numbers for the shot and comes back next time. Undo, Revert, hold to compare. Save copy writes a new JPG to Pictures/AlphaLink/Edited with the original's date, camera and place.
+- **Looks:** 35 of AlphaLink's own, in 12 categories, each with a measured description and what it suits; search by words; the ones that suit the photo come first; strength slider. Import `.cube` and HaldCLUT files.
+- **Presets:** six built in, save your own, copy and paste edits between photos.
+- **Start screen:** AlphaLink opens on the tap screen and connects quietly in the background; Library in its header goes to the gallery.
+- **New camera setup:** the first time a camera connects, name it and choose format, folders, auto-get, delete-after and location on one page.
+- **Gallery:** pinch to change columns, long-press and drag to select a range, fast scroller with month labels, Pick and Select all in the selection bar, swipe down to close a photo, an Edited filter. The viewer's actions moved to the bottom.
+- Titles say the camera's name without "Your".
+
 ## 4.1
 
 - **Every menu is a page now,** in AlphaLink's look: More, Cameras, each camera, Filter, Sort, a shoot, camera Wi-Fi. Questions (delete, forget, updates) come up as cards from the bottom instead of system dialogs.

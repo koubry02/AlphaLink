@@ -32,17 +32,25 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [x] Menus as pages in AlphaLink's look; questions as bottom cards
 - [x] Settings grouped into topic pages; About page with credits
 
-## Batch 2 (editor)
-- [ ] Switch the license to AGPL-3.0
-- [ ] Editor engine: RapidRAW (Rust) over JNI, engine only, AlphaLink's own interface
-- [ ] Editor 1: basics (exposure, contrast, highlights, shadows, whites, blacks, white balance, vibrance, saturation, crop, straighten), presets
-- [ ] Editor 2: tone curve, HSL, colour grading, sharpening, noise reduction, vignette, grain
-- [ ] Editor 3: subject and sky masks, brush and gradient masks (S Pen pressure), AI denoise
-- [ ] Editor 4: copy/paste edits, apply to a whole shoot, before/after
-- [ ] LUT library: 1000+ LUTs with categories, descriptions, tags and search; packs downloaded once, then offline
-- [ ] Auto LUT (on the phone, offline)
-- [ ] Auto edit
-- [ ] Auto straighten (moved here from batch 1: it belongs with the editor's straighten slider)
+## 5.0 (released)
+- [x] Opens on the tap screen; Library in its header; no "Your" before the camera name
+- [x] First connection of a camera: name and the usual settings on one page
+- [x] Gallery: pinch for columns, long-press drag selection, fast scroller, swipe down to close, selection actions
+- [x] Editor engine of our own (GPU shaders, MIT kept); RapidRAW dropped because its Rust engine can't be built here
+- [x] Editor basics: light, colour, crop, straighten, rotate, mirror; presets; copy/paste edits
+- [x] Effects: clarity, sharpening, vignette, grain
+- [x] Tips per photo; Auto edit; Auto straighten; Auto look (on the phone, offline)
+- [x] Looks: 35 own looks with measured descriptions, categories, search; import .cube and HaldCLUT
+- [x] Undo, Revert, hold to compare; Save copy to Pictures/AlphaLink/Edited
+
+## Editor, next
+- [ ] Tone curve, HSL, colour grading, noise reduction
+- [ ] Masks: subject and sky (ML Kit), brush and gradient with S Pen pressure
+- [ ] AI denoise
+- [ ] Apply an edit or preset to a whole shoot
+- [ ] Look packs to download (G'MIC, RawTherapee film simulations) after checking each pack's licence; aim 1000+
+- [ ] Edit from the RAW's full range instead of the developed picture
+- [ ] Auto edit that learns from your own edits
 
 ## Batch 3 (AI)
 - [ ] AI culling: blur, closed eyes, best of a burst, search by words
