@@ -8,4 +8,5 @@ public abstract class Context {
     public abstract android.content.pm.PackageManager getPackageManager();
     public abstract String getPackageName();
     public abstract int checkCallingOrSelfPermission(String permission);
+    public android.content.res.AssetManager getAssets() { return new android.content.res.AssetManager(); }
 }

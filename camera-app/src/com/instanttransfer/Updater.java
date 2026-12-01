@@ -35,10 +35,15 @@ final class Updater {
         }
     }
 
-    /** "packagemanager", "rootshell", or null when this camera can't install by itself. */
+    /** "packagemanager", "nativeroot", "rootshell", or null when this camera can't install itself. */
     static String method(Context ctx) {
         if (ctx.checkCallingOrSelfPermission("android.permission.INSTALL_PACKAGES") == PackageManager.PERMISSION_GRANTED)
             return "packagemanager";
+        // the message-bus route: no open shell needed, works even without Tweak's telnet
+        if (RootExec.available(ctx)) {
+            String out = RootExec.selfTest(ctx);
+            if (out != null && out.contains("uid=0")) return "nativeroot";
+        }
         if (rootShell("id", 1500).contains("uid=0")) return "rootshell";
         return null;
     }
@@ -56,9 +61,15 @@ final class Updater {
                     } else {
                         String dir = ctx.getFilesDir().getPath();
                         // detached: installing replaces this app, which ends this process
-                        rootShell("(sleep 2; pm install -r " + apk.getPath() + " > " + dir + "/update.log 2>&1; "
-                                + "am start -n " + ctx.getPackageName() + "/com.instanttransfer.MainActivity) </dev/null >/dev/null 2>&1 &", 1500);
-                        Log.i("Update started through the root shell");
+                        String cmd = "(sleep 2; pm install -r " + apk.getPath() + " > " + dir + "/update.log 2>&1; "
+                                + "am start -n " + ctx.getPackageName() + "/com.instanttransfer.MainActivity) </dev/null >/dev/null 2>&1 &";
+                        if (how.equals("nativeroot")) {
+                            RootExec.run(ctx, cmd);
+                            Log.i("Update started through the message bus");
+                        } else {
+                            rootShell(cmd, 1500);
+                            Log.i("Update started through the root shell");
+                        }
                     }
                 } catch (Throwable t) {
                     Log.e("update failed", t);

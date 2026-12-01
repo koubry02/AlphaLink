@@ -11,7 +11,7 @@ CAM=${CAM:-../camera-app/src/com/instanttransfer}
 rm -rf out && mkdir -p out
 $JAVAC -nowarn -encoding UTF-8 -d out $(find fakes -name '*.java') \
   $CAM/CardScanner.java $CAM/PhotoServer.java $CAM/EmbeddedJpeg.java $CAM/FastSender.java \
-  $CAM/BlockReader.java $CAM/Log.java $CAM/BackgroundMain.java $CAM/Avindex.java $CAM/Updater.java \
+  $CAM/BlockReader.java $CAM/Log.java $CAM/BackgroundMain.java $CAM/Avindex.java $CAM/Updater.java $CAM/RootExec.java \
   ../phone-app/src/com/instanttransfer/phone/FastReceiver.java \
   harness/ServerMain.java harness/FastTest.java harness/ParallelTest.java harness/EmbedTest.java
 

@@ -62,6 +62,7 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
     private boolean everConnected;
     private int sentThisSession;
     private String sending;             // file being sent right now
+    private volatile String testResult; // result of the Up-key update-access self-test
     private float sendProgress = -1;
     private long lastSentAt;
     private volatile boolean groupUp = false;
@@ -485,14 +486,22 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
             finish();
             return true;
         }
-        if (sc == KEY_UP && false) { // background mode parked for now
-            if (!background) {
-                goBackground();
-            } else { // back to phone mode on the next start
-                getSharedPreferences("alphalink", 0).edit().putBoolean("background", false).commit();
-                new Thread(new Runnable() { public void run() { Background.stop(); } }).start();
-                bg(StatusScreen.WAIT, "Background stopped. Exit and open AlphaLink again for phone mode");
-            }
+        if (sc == KEY_UP) { // self-test: can the app run a command as the system (for Wi-Fi updates)?
+            testResult = "Testing update access...";
+            refresh();
+            new Thread(new Runnable() {
+                public void run() {
+                    if (!RootExec.available(MainActivity.this)) {
+                        testResult = "No update access: " + RootExec.lastError();
+                    } else {
+                        String out = RootExec.selfTest(MainActivity.this);
+                        if (out == null) testResult = "Helper loaded, but no reply. Turn telnet on once in Tweak, then retry";
+                        else if (out.contains("uid=0")) testResult = "Update access works. " + out.replace('\n', ' ');
+                        else testResult = "Ran, but not as the system: " + out.replace('\n', ' ');
+                    }
+                    refresh();
+                }
+            }).start();
             return true;
         }
         if (sc == KEY_DISP && false) { // background mode parked: pick the network, in the camera's own Wi-Fi settings (as Tweak does)
@@ -562,10 +571,12 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                 screen.setWifi(groupUp ? ssid : "", key);
                 if (phoneConnected && sending != null)
                     screen.setActivity("Sending " + sending + "   " + Math.round(Math.max(0, sendProgress) * 100) + "%", sendProgress);
+                else if (testResult != null)
+                    screen.setActivity(testResult, -1);
                 else if (sentThisSession > 0)
                     screen.setActivity("Sent " + sentThisSession + " this session. Last: " + last, -1);
                 else
-                    screen.setActivity(null, -1);
+                    screen.setActivity("Up: test Wi-Fi update access", -1);
                 screen.setFooter(scanner.getShots().size());
             }
         });
