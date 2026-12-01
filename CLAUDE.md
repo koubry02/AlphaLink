@@ -20,7 +20,8 @@ The phone app uses Sony's package name `com.sony.playmemories.mobile` so the cam
 See TODO.md. In short: everything inside AlphaLink, extras are Settings switches (`Store.OPTIONS`), camera always battery-aware, phone Battery saver setting, offline, originals never changed, plain-language labels, black-and-yellow look.
 
 ## Releases
-- Tag `vX.Y` on `main`; release named `AlphaLink X.Y`; assets `AlphaLink-camera.apk`, `AlphaLink-phone.apk`, `SHA256SUMS.txt`.
+- Build both apps locally (signed with the maintainer's keys), copy the APKs, `SHA256SUMS.txt` and `RELEASE_NOTES.md` into `release/`, set `release/VERSION`, push to `main`.
+- `.github/workflows/release.yml` then checks the checksums and publishes release `vX.Y` ("AlphaLink X.Y") with the APKs. It skips a version that's already published.
 - The phone app checks `releases/latest` of this repo for updates and can push the camera APK to the camera over Wi-Fi.
 - Bump `versionCode`/`versionName` in both manifests for every release.
 
