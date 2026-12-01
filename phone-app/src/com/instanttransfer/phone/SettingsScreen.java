@@ -130,6 +130,11 @@ public class SettingsScreen extends Page {
             add(g, info("OpenMemories and Sony-PMCA-RE", "Running apps on Sony cameras, and how OpenMemories Tweak turns on Wi-Fi"));
             add(g, info("dcraw and LibRaw", "How Sony RAW files are read, and the white-balance data inside them"));
             add(g, info("Adobe DNG specification", "The DNG files AlphaLink saves"));
+
+            g = group("Development");
+            add(g, command("Capture screens for review", "Renders AlphaLink's screens to images and shares them", new Runnable() {
+                public void run() { close(); ScreenCapture.run(a); }
+            }));
         }
     }
 }
