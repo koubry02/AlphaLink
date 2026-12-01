@@ -28,6 +28,7 @@ class Page {
     protected final Dialog d;
     protected final LinearLayout list;
     private final LinearLayout footer;
+    final LinearLayout root;
     protected String title;
     private String subtitle;
 
@@ -35,7 +36,7 @@ class Page {
         a = activity;
         this.title = title;
         d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
-        final LinearLayout root = Ui.column(a);
+        root = Ui.column(a);
         root.setBackgroundColor(Ui.BLACK);
         ScrollView scroll = new ScrollView(a);
         scroll.setFillViewport(true);
@@ -54,6 +55,27 @@ class Page {
             }
         });
         d.setContentView(root);
+    }
+
+    /**
+     * Renders this page to an image without showing it, for the design-review capture. Lays the
+     * page out at the given size (a status-bar gap at the top, since window insets don't apply
+     * off-screen) and draws it.
+     */
+    android.graphics.Bitmap snapshot(int w, int maxH) {
+        prepare();
+        refresh();
+        root.setPadding(0, dp(28), 0, 0);   // a status-bar gap, since window insets don't apply off-screen
+        // natural height, so a page taller than the screen is captured in full
+        root.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST));
+        int h = Math.max(dp(200), root.getMeasuredHeight());
+        root.layout(0, 0, w, h);
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(b);
+        c.drawColor(Ui.BLACK);
+        root.draw(c);
+        return b;
     }
 
     /** Fills the page. Called on show and on refresh(). */
