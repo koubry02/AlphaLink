@@ -2,6 +2,16 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.4
+
+- **Camera:** the Wi-Fi update path (run installs through the message bus) is confirmed working on the a5100 and is now the default. Removed the on-screen update-access self-test that was only there to prove it.
+- **Phone:** carries the screen-capture tool for design review (Settings, About).
+
+## 5.3
+
+- **Camera updates over Wi-Fi** can run with the camera's own privileges through its internal message bus, so no open telnet is needed.
+- **Phone:** capture the app's own screens to images (Settings, About), for design review.
+
 ## 5.1
 
 - **Tone curve** for all channels or red, green and blue, with the photo's histogram behind it.

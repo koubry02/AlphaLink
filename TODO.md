@@ -62,8 +62,10 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [ ] AI culling: blur, closed eyes, best of a burst, search by words
 - [ ] Stickers for WhatsApp
 
-## Later
-- [ ] Install the camera app from the phone over a USB OTG cable
+## Next
+- [ ] Install the camera app from the phone over a USB OTG cable (first-time setup without a computer; port of the Sony-PMCA-RE USB install)
+- [ ] Visual first-setup guide: illustrated steps for the first install and first connection, in the README
+- [ ] Design review: go through the captured screens and refine layout, spacing, wording and the look across the app
 
 ## Parked
 - Background mode (camera on home Wi-Fi while shooting)
