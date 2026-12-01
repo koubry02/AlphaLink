@@ -60,13 +60,22 @@ public class SettingsScreen {
         addRow(g, valueRow("Format", a.store.format(), new Click() {
             public void run(TextView value) { a.cycleFormat(); value.setText(a.store.format()); }
         }));
+        addRow(g, valueRow("Folders", a.store.folders(), new Click() {
+            public void run(TextView value) {
+                String cur = a.store.folders();
+                int i = 0;
+                for (int k = 0; k < Store.FOLDERS.length; k++) if (Store.FOLDERS[k].equals(cur)) i = k;
+                a.store.setFolders(Store.FOLDERS[(i + 1) % Store.FOLDERS.length]);
+                value.setText(a.store.folders());
+            }
+        }));
         switches(g, "Getting shots");
 
         g = group("Google Photos");
         addRow(g, actionRow("Back up with Google Photos", "Opens Photos. Turn on the JPEG folder; RAW is optional", new Runnable() {
             public void run() { a.openGooglePhotos(); }
         }));
-        addRow(g, infoRow("Saved to", Importer.JPEG_FOLDER + "\n" + Importer.RAW_FOLDER));
+        addRow(g, infoRow("Saved to", "Pictures/AlphaLink. Camera / date puts each camera's shots in a folder per day"));
 
         g = group("Gallery");
         addRow(g, valueRow("Columns", String.valueOf(a.store.columns()), new Click() {
@@ -91,12 +100,32 @@ public class SettingsScreen {
 
         g = group("Connection");
         switches(g, "Connection");
+        addRow(g, actionRow("Cameras", Cameras.all(a.store).size() + " known. Rename, disconnect or forget", new Runnable() {
+            public void run() { a.showCameras(); }
+        }));
         addRow(g, actionRow("Camera Wi-Fi", a.store.ssid() == null ? "Not set. Tap the camera's N mark" : a.store.ssid(), new Runnable() {
             public void run() { a.askCredentials(); }
         }));
 
         g = group("Feedback");
         switches(g, "Feedback");
+
+        g = group("Location");
+        switches(g, "Location");
+        addRow(g, actionRow(TrackService.running() ? "Stop recording location" : "Record location while away",
+                "For shots taken without the app open. Stops after 6 hours", new Runnable() {
+            public void run() { a.toggleTrack(); d.dismiss(); }
+        }));
+
+        g = group("Battery");
+        switches(g, "Battery");
+        addRow(g, infoRow("On the camera", "Always on: AlphaLink closes after 10 idle minutes (3 under 20%), dims while sending, and slows down when the battery is low"));
+
+        g = group("Updates");
+        switches(g, "Updates");
+        addRow(g, actionRow("Check now", "This phone has AlphaLink " + Updates.installedVersion(a), new Runnable() {
+            public void run() { a.checkForUpdates(true); }
+        }));
     }
 
     private LinearLayout group(String name) {

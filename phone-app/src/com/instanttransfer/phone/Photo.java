@@ -8,11 +8,13 @@ import java.util.List;
 
 /** One shot on the camera card: a JPG, an ARW, or both. */
 public class Photo {
-    public final String id, folder, base;
+    /** id is "camera/folder/base": two cameras can both have 100MSDCF/_DSC0001. */
+    public final String id, cam, folder, base;
     public final long time, jpg, raw;
 
-    Photo(JSONObject o) {
-        id = o.optString("id");
+    Photo(JSONObject o, String cam) {
+        this.cam = cam;
+        id = cam + "/" + o.optString("id");
         folder = o.optString("folder");
         base = o.optString("base");
         time = o.optLong("time");
@@ -33,12 +35,17 @@ public class Photo {
         return hasRaw() ? "RAW" : "JPG";
     }
 
-    static List<Photo> parseList(JSONObject root) {
+    static List<Photo> parseList(JSONObject root, String cam) {
         List<Photo> out = new ArrayList<Photo>();
         JSONArray arr = root.optJSONArray("photos");
         if (arr != null)
             for (int i = 0; i < arr.length(); i++)
-                out.add(new Photo(arr.optJSONObject(i)));
+                out.add(new Photo(arr.optJSONObject(i), cam));
         return out;
+    }
+
+    /** Folder and name on the camera's card, for camera requests: "100MSDCF/_DSC0001". */
+    public String path() {
+        return folder + "/" + base;
     }
 }

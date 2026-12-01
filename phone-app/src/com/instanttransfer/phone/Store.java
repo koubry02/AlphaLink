@@ -18,12 +18,117 @@ public class Store {
         imported = c.getSharedPreferences("imported", Context.MODE_PRIVATE);
     }
 
-    public String ssid() { return p.getString("ssid", null); }
-    public String password() { return p.getString("password", null); }
+    /** Wi-Fi of the current camera (4.0 keeps one per camera; older installs had a single pair). */
+    public String ssid() {
+        Cameras.Cam c = Cameras.current(this);
+        return c != null ? c.ssid : p.getString("ssid", null);
+    }
+
+    public String password() {
+        Cameras.Cam c = Cameras.current(this);
+        return c != null ? c.password : p.getString("password", null);
+    }
 
     public void setCamera(String ssid, String password) {
-        p.edit().putString("ssid", ssid).putString("password", password).apply();
+        Cameras.useWifi(this, ssid, password);
     }
+
+    /** The current camera's id, or null before any camera is set up. */
+    public String cameraId() {
+        Cameras.Cam c = Cameras.current(this);
+        if (c != null) return c.id;
+        String ssid = p.getString("ssid", null); // set up before 4.0: register it now
+        if (ssid == null) return null;
+        return Cameras.useWifi(this, ssid, p.getString("password", null)).id;
+    }
+
+    // ---------------------------------------------------------------- per-shot keys and cameras
+
+    private static final String[] SHOT_PREFIXES = { "rot:", "flag:", "gps:" };
+
+    /** A key from before 4.0: starts with the card folder (100MSDCF/...) instead of a camera id. */
+    private static boolean legacy(String rest) {
+        return rest.length() > 9 && rest.charAt(8) == '/' && Character.isDigit(rest.charAt(0))
+                && Character.isDigit(rest.charAt(1)) && Character.isDigit(rest.charAt(2));
+    }
+
+    /** Shots imported before 4.0 belong to the first camera set up. */
+    void adoptLegacy(String cam) {
+        if (p.getBoolean("legacyAdopted", false)) return;
+        rewrite(null, cam);
+        p.edit().putBoolean("legacyAdopted", true).apply();
+    }
+
+    /** A camera got its real id: its imports, turns, picks and places move with it. */
+    void movePrefix(String from, String to) {
+        rewrite(from, to);
+    }
+
+    /** Forgets everything AlphaLink kept about one camera. Files already saved stay in the gallery. */
+    void forgetCamera(String cam) {
+        rewrite(cam, null);
+    }
+
+    private void rewrite(String from, String to) {
+        SharedPreferences.Editor ie = imported.edit();
+        for (java.util.Map.Entry<String, ?> e : imported.getAll().entrySet()) {
+            String k = e.getKey(), n = moved(k, from, to);
+            if (n == null || n.equals(k)) continue;
+            ie.remove(k);
+            if (n.length() > 0) ie.putString(n, String.valueOf(e.getValue()));
+        }
+        ie.apply();
+        SharedPreferences.Editor pe = p.edit();
+        for (java.util.Map.Entry<String, ?> e : p.getAll().entrySet()) {
+            String k = e.getKey();
+            for (String pre : SHOT_PREFIXES) {
+                if (!k.startsWith(pre)) continue;
+                String n = moved(k.substring(pre.length()), from, to);
+                if (n == null) continue;
+                pe.remove(k);
+                Object v = e.getValue();
+                if (n.length() == 0) continue;
+                if (v instanceof Integer) pe.putInt(pre + n, (Integer) v);
+                else pe.putString(pre + n, String.valueOf(v));
+            }
+        }
+        pe.apply();
+    }
+
+    /** New key for one stored key, "" to delete it, null to leave it. */
+    private static String moved(String k, String from, String to) {
+        if (from == null) return legacy(k) ? to + "/" + k : null;
+        if (!k.startsWith(from + "/")) return null;
+        return to == null ? "" : to + k.substring(from.length());
+    }
+
+    /** 1 picked, -1 rejected, 0 neither. */
+    public int flag(String id) { return p.getInt("flag:" + id, 0); }
+    public void setFlag(String id, int f) {
+        if (f == 0) p.edit().remove("flag:" + id).apply();
+        else p.edit().putInt("flag:" + id, f).apply();
+    }
+
+    /** Where a shot was taken, {lat, lon}, or null. */
+    public double[] gps(String id) {
+        String v = p.getString("gps:" + id, null);
+        if (v == null) return null;
+        try {
+            String[] s = v.split(",");
+            return new double[] { Double.parseDouble(s[0]), Double.parseDouble(s[1]) };
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public void setGps(String id, double lat, double lon) {
+        p.edit().putString("gps:" + id, lat + "," + lon).apply();
+    }
+
+    /** How saved files are arranged under Pictures/AlphaLink. */
+    public static final String[] FOLDERS = { "Camera / date", "JPEG and RAW", "One folder" };
+    public String folders() { return p.getString("folders", FOLDERS[0]); }
+    public void setFolders(String f) { p.edit().putString("folders", f).apply(); }
 
     public String format() { return p.getString("format", FORMAT_JPG); }
     public void setFormat(String f) { p.edit().putString("format", f).apply(); }
@@ -47,7 +152,12 @@ public class Store {
             {"tapPreview", "Tap opens the photo", "1", "Gallery", "Off: tap selects"},
             {"swipe", "Swipe between photos", "1", "Gallery", ""},
             {"prefetch", "Load nearby photos ahead", "1", "Gallery", "Swiping and zooming feel instant"},
+            {"shoots", "Group shots into shoots", "1", "Gallery", "A new shoot starts after a two-hour break. Tap a heading to select it, long-press to name it"},
             {"autoConnect", "Connect when the app opens", "1", "Connection", ""},
+            {"location", "Add where each shot was taken", "1", "Location", "From this phone's location at the time. Kept on the phone"},
+            {"stripLocation", "Remove location when sharing", "1", "Location", "Shared copies leave out where the shot was taken. Your own files keep it"},
+            {"autoUpdate", "Check for updates", "1", "Updates", "Looks for a new AlphaLink on GitHub once a day, for the phone and the camera"},
+            {"batterySaver", "Battery saver", "0", "Battery", "Heavy work such as editing and AI waits until the phone charges. Location uses less power"},
             {"autoReconnect", "Reconnect if Wi-Fi drops", "1", "Connection", ""},
             {"haptic", "Vibrate when a shot is saved", "1", "Feedback", ""},
             {"screenOn", "Keep the screen on while connected", "1", "Feedback", ""},

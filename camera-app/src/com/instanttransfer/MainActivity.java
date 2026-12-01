@@ -184,6 +184,58 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
         }
     };
 
+    /** A random id made once per camera, so the phone can tell two cameras apart. */
+    private String cameraId() {
+        android.content.SharedPreferences p = getSharedPreferences("alphalink", 0);
+        String id = p.getString("cameraId", null);
+        if (id == null) {
+            byte[] b = new byte[4];
+            new java.security.SecureRandom().nextBytes(b);
+            id = String.format(Locale.US, "%02x%02x%02x%02x", b[0], b[1], b[2], b[3]);
+            p.edit().putString("cameraId", id).commit();
+        }
+        return id;
+    }
+
+    // ---------------------------------------------------------------- battery
+
+    /** Minutes without any request from the phone before AlphaLink closes and Wi-Fi goes off. */
+    private static final int IDLE_MINUTES = 10, IDLE_MINUTES_LOW = 3;
+
+    /**
+     * Auto power-off is held off while AlphaLink runs, so an idle session closes itself instead:
+     * after 10 minutes with no phone request (3 when the battery is under 20%).
+     */
+    private final Runnable idleCheck = new Runnable() {
+        public void run() {
+            int b = server.battery;
+            long limit = (b >= 0 && b < 20 ? IDLE_MINUTES_LOW : IDLE_MINUTES) * 60000L;
+            if (sending == null && System.currentTimeMillis() - server.lastRequestAt > limit) {
+                Log.i("Idle for " + limit / 60000 + " min: closing");
+                finish();
+                return;
+            }
+            ui.postDelayed(this, 30000);
+        }
+    };
+
+    private boolean dimmed;
+
+    /** The screen dims while files move (nobody watches it then) and comes back after. */
+    private void setDim(boolean on) {
+        if (on == dimmed) return;
+        dimmed = on;
+        try {
+            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = on ? 0.05f : -1f;
+            getWindow().setAttributes(lp);
+        } catch (Throwable ignored) {}
+    }
+
+    private final Runnable undim = new Runnable() {
+        public void run() { setDim(false); }
+    };
+
     /** Reads the card once; retries only if it wasn't readable yet. */
     private final Runnable scanLoop = new Runnable() {
         public void run() {
@@ -212,6 +264,13 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
         scanner = new CardScanner();
         server = new PhotoServer(scanner, this);
         fast = new FastSender(scanner, this);
+        server.ctx = getApplicationContext();
+        server.cameraId = cameraId();
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            server.appVersion = pi.versionCode;
+            server.appVersionName = pi.versionName;
+        } catch (Exception ignored) {}
 
     }
 
@@ -258,6 +317,8 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
         }
 
         ui.post(batteryTicker);
+        server.lastRequestAt = System.currentTimeMillis();
+        ui.postDelayed(idleCheck, 60000);
 
         scanThread = new HandlerThread("card-scan");
         scanThread.start();
@@ -276,6 +337,9 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
         }
         ui.removeCallbacks(groupWatchdog);
         ui.removeCallbacks(batteryTicker);
+        ui.removeCallbacks(idleCheck);
+        ui.removeCallbacks(undim);
+        setDim(false);
         scanHandler.removeCallbacks(scanLoop);
         scanThread.quit();
         server.stop();
@@ -458,6 +522,10 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
     }
 
     public void onSending(String name, long sent, long total) {
+        server.lastRequestAt = System.currentTimeMillis();
+        ui.removeCallbacks(undim);
+        if (!dimmed) ui.post(new Runnable() { public void run() { setDim(true); } });
+        ui.postDelayed(undim, 4000);
         sending = name;
         sendProgress = total > 0 ? sent / (float) total : -1;
         refresh();

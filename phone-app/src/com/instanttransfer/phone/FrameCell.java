@@ -31,6 +31,11 @@ public class FrameCell extends FrameLayout {
     private boolean onPhone, queued;
     private ValueAnimator anim;
     private String boundId;
+    private int flag;
+    private final Paint flagInk = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** Index in the gallery's list, and the shot shown (for taps and the S Pen). */
+    public int position = -1;
+    public Photo photo;
 
     public FrameCell(Context c) {
         super(c);
@@ -56,6 +61,16 @@ public class FrameCell extends FrameLayout {
         tickInk.setStrokeJoin(Paint.Join.ROUND);
         tickInk.setColor(0xFF000000);
         queuedInk.setColor(Ui.MARKER);
+        flagInk.setColor(Ui.MARKER);
+        setOnHoverListener(new OnHoverListener() { // S Pen hover: bigger preview
+            public boolean onHover(android.view.View v, android.view.MotionEvent e) {
+                if (e.getToolType(0) != android.view.MotionEvent.TOOL_TYPE_STYLUS || !(getContext() instanceof MainActivity)) return false;
+                int act = e.getActionMasked();
+                if (act == android.view.MotionEvent.ACTION_HOVER_ENTER) ((MainActivity) getContext()).penHover(FrameCell.this, true);
+                else if (act == android.view.MotionEvent.ACTION_HOVER_EXIT) ((MainActivity) getContext()).penHover(FrameCell.this, false);
+                return false;
+            }
+        });
     }
 
     @Override
@@ -63,7 +78,13 @@ public class FrameCell extends FrameLayout {
         super.onMeasure(w, w); // square
     }
 
-    public void bind(String id, String badge, boolean showBadge, boolean sel, boolean onPhone, boolean queued) {
+    /**
+     * @param flag 1 picked (a yellow mark), -1 rejected (dimmed), 0 neither
+     * @param away only on a camera that isn't connected (dimmed)
+     */
+    public void bind(String id, String badge, boolean showBadge, boolean sel, boolean onPhone, boolean queued, int flag, boolean away) {
+        this.flag = flag;
+        image.setAlpha(flag == -1 ? 0.3f : away ? 0.45f : 1f);
         boolean sameItem = id.equals(boundId);
         boundId = id;
         label.setText(badge);
@@ -130,6 +151,21 @@ public class FrameCell extends FrameLayout {
         } else if (queued) {
             float r = 4 * d;
             c.drawCircle(getWidth() - 6 * d - r, 6 * d + r, r, queuedInk);
+        }
+        if (flag == 1) { // a pick: a marker dot with a dark star cut, top left
+            float r = 7 * d, cx = 4 * d + r, cy = 4 * d + r;
+            c.drawCircle(cx, cy, r, flagInk);
+            Path st = new Path();
+            for (int k = 0; k < 10; k++) {
+                double ang = Math.PI / 2 + k * Math.PI / 5;
+                float rr = (k % 2 == 0 ? 4.6f : 2f) * d;
+                float px = cx + (float) Math.cos(ang) * rr, py = cy - (float) Math.sin(ang) * rr;
+                if (k == 0) st.moveTo(px, py); else st.lineTo(px, py);
+            }
+            st.close();
+            Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+            ink.setColor(Ui.ON_MARKER);
+            c.drawPath(st, ink);
         }
         if (drawn > 0 && measure != null) {
             partial.reset();

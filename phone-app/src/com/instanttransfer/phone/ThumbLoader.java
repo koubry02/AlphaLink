@@ -66,10 +66,6 @@ public class ThumbLoader {
         }
     }
 
-    private static String idOf(String path) {
-        int s = path.indexOf('/', 1);
-        return s < 0 ? path : path.substring(s + 1); // "/thumb/100MSDCF/_DSC1" -> "100MSDCF/_DSC1"
-    }
     private final java.util.Set<String> inflight = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
 
     private final Store store;
@@ -87,62 +83,87 @@ public class ThumbLoader {
         };
     }
 
+    /** True when this shot's camera is the one connected now, so it can be asked for files. */
+    public boolean live(Photo p) {
+        return link.isUp() && p.cam.equals(Hub.liveCam);
+    }
+
+    private static String key(Photo p, String kind, int maxSide) {
+        return p.id + "#" + kind + "@" + maxSide;
+    }
+
     /** Grid thumbnail: the 160 px embedded thumbnail, or the embedded preview scaled down when big = true. */
     public void thumb(final Photo p, final ImageView view, boolean big) {
-        if (big)
-            load("/preview/" + p.folder + "/" + p.base, view, 480);
-        else
-            load("/thumb/" + p.folder + "/" + p.base, view, 1);
+        if (big) load(p, "preview", view, 480);
+        else load(p, "thumb", view, 1);
     }
 
-    /** Preview for the full-screen viewer, decoded to about the screen size. */
+    /** Preview for the full-screen viewer or the S Pen hover card, decoded to about maxSide. */
     public void preview(final Photo p, final ImageView view, int maxSide) {
-        load("/preview/" + p.folder + "/" + p.base, view, maxSide);
+        load(p, "preview", view, maxSide);
     }
 
-    private void load(final String path, final ImageView view, final int maxSide) {
-        final String key = path + "@" + maxSide;
+    private void load(final Photo p, final String kind, final ImageView view, final int maxSide) {
+        final String key = key(p, kind, maxSide);
         view.setTag(key);
         Bitmap hit = cache.get(key);
-        Integer known = exifDeg.get(idOf(path));
-        view.setRotation(((known == null ? 0 : known) + store.rotation(idOf(path))) % 360); // square cells: turning the view is enough
+        if (!exifDeg.containsKey(p.id)) {
+            int o = Library.readOrient(p);
+            if (o > 0) exifDeg.put(p.id, degrees(o));
+        }
+        view.setRotation(rotation(p)); // square cells: turning the view is enough
         if (hit != null) {
             view.setImageBitmap(hit);
             return;
         }
         view.setImageDrawable(null);
-        load(path, view, maxSide, key, 0);
+        load(p, kind, view, maxSide, key, 0);
     }
 
-    private void load(final String path, final ImageView view, final int maxSide, final String key, final int attempt) {
+    /**
+     * Where an image comes from, cheapest first: the thumbnail kept on the phone, the camera when
+     * it's connected, the phone's own copy of the JPG. Null when none is at hand.
+     */
+    private Bitmap fetch(Photo p, String kind, int maxSide) throws Exception {
+        boolean thumb = kind.equals("thumb");
+        if (thumb) {
+            byte[] kept = Library.readThumb(p);
+            if (kept != null) return BitmapFactory.decodeByteArray(kept, 0, kept.length);
+        }
+        if (live(p)) {
+            int[] orient = { 1 };
+            byte[] data = link.get("/" + kind + "/" + p.path(), 20000, orient);
+            exifDeg.put(p.id, degrees(orient[0]));
+            if (thumb) { Library.saveThumb(p, data); Library.saveOrient(p, orient[0]); }
+            return maxSide > 1 ? decode(data, maxSide, Bitmap.Config.ARGB_8888) : BitmapFactory.decodeByteArray(data, 0, data.length);
+        }
+        Uri local = p.hasJpg() ? localJpeg(p) : null;
+        if (local != null) {
+            Bitmap b = decodeLocal(local, thumb ? 320 : maxSide);
+            if (b != null) exifDeg.put(p.id, degrees(localOrientation(local)));
+            return b;
+        }
+        if (!thumb) {
+            byte[] kept = Library.readThumb(p);
+            if (kept != null) return BitmapFactory.decodeByteArray(kept, 0, kept.length);
+        }
+        return null;
+    }
+
+    private void load(final Photo p, final String kind, final ImageView view, final int maxSide, final String key, final int attempt) {
         pool.execute(new Runnable() {
             public void run() {
                 if (!key.equals(view.getTag()))
                     return; // view was recycled for another photo
                 try {
-                    int[] orient = { 1 };
-                    byte[] data = link.get(path, 20000, orient);
-                    final String id = idOf(path);
-                    exifDeg.put(id, degrees(orient[0]));
-                    BitmapFactory.Options o = new BitmapFactory.Options();
-                    if (maxSide > 1) {
-                        o.inJustDecodeBounds = true;
-                        BitmapFactory.decodeByteArray(data, 0, data.length, o);
-                        int side = Math.max(o.outWidth, o.outHeight);
-                        int sample = 1;
-                        while (side / (sample * 2) >= maxSide)
-                            sample *= 2;
-                        o = new BitmapFactory.Options();
-                        o.inSampleSize = sample;
-                    }
-                    final Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length, o);
+                    final Bitmap b = fetch(p, kind, maxSide);
                     if (b == null)
                         return;
                     cache.put(key, b);
                     main.post(new Runnable() {
                         public void run() {
                             if (key.equals(view.getTag())) {
-                                view.setRotation((exifDeg.get(id) + store.rotation(id)) % 360);
+                                view.setRotation(rotation(p));
                                 view.setImageBitmap(b);
                             }
                         }
@@ -152,7 +173,7 @@ public class ThumbLoader {
                     if (attempt < 3 && key.equals(view.getTag()))
                         main.postDelayed(new Runnable() {
                             public void run() {
-                                if (key.equals(view.getTag())) load(path, view, maxSide, key, attempt + 1);
+                                if (key.equals(view.getTag())) load(p, kind, view, maxSide, key, attempt + 1);
                             }
                         }, 800L * (attempt + 1));
                 }
@@ -162,8 +183,8 @@ public class ThumbLoader {
 
     /** Any thumbnail of this shot already in memory (the large grid one first), for an instant placeholder. */
     public Bitmap cachedThumb(Photo p) {
-        Bitmap b = cache.get("/preview/" + p.folder + "/" + p.base + "@480");
-        return b != null ? b : cache.get("/thumb/" + p.folder + "/" + p.base + "@1");
+        Bitmap b = cache.get(key(p, "preview", 480));
+        return b != null ? b : cache.get(key(p, "thumb", 1));
     }
 
     public interface BitmapCallback {
@@ -176,8 +197,8 @@ public class ThumbLoader {
      * own copy when the shot is imported (no Wi-Fi), else the camera's 1920x1080 embedded preview.
      */
     public void fetchPreview(final Photo p, final int maxSide, final BitmapCallback cb) {
-        final String path = "/preview/" + p.folder + "/" + p.base;
-        final String key = path + "@" + maxSide;
+        final String path = "/preview/" + p.path();
+        final String key = key(p, "preview", maxSide);
         Bitmap hit = cache.get(key);
         if (hit != null) {
             cb.onBitmap(hit, 0);
@@ -191,7 +212,7 @@ public class ThumbLoader {
                     b = decodeLocal(local, maxSide);
                     if (b != null) exifDeg.put(p.id, degrees(localOrientation(local)));
                 }
-                for (int attempt = 0; b == null && attempt < 3; attempt++) {
+                for (int attempt = 0; b == null && live(p) && attempt < 3; attempt++) {
                     try {
                         int[] orient = { 1 };
                         byte[] data = link.get(path, 20000, orient);
@@ -201,7 +222,14 @@ public class ThumbLoader {
                         try { Thread.sleep(700L * (attempt + 1)); } catch (InterruptedException ie) { return; }
                     }
                 }
-                if (b == null) return;
+                if (b == null) { // not connected and not on the phone: the kept thumbnail is all there is
+                    byte[] kept = Library.readThumb(p);
+                    if (kept != null) b = BitmapFactory.decodeByteArray(kept, 0, kept.length);
+                    if (b == null) return;
+                    final Bitmap small = b;
+                    main.post(new Runnable() { public void run() { cb.onBitmap(small, 0); } });
+                    return;
+                }
                 cache.put(key, b);
                 final Bitmap fb = b;
                 main.post(new Runnable() { public void run() { cb.onBitmap(fb, 0); } });
@@ -264,9 +292,9 @@ public class ThumbLoader {
 
     /** Loads a preview into the cache ahead of time, so swiping to it shows it at once. */
     public void prefetchPreview(final Photo p, final int maxSide) {
-        final String path = "/preview/" + p.folder + "/" + p.base;
-        final String key = path + "@" + maxSide;
-        if (cache.get(key) != null || !inflight.add(key)) return;
+        final String path = "/preview/" + p.path();
+        final String key = key(p, "preview", maxSide);
+        if (!live(p) || cache.get(key) != null || !inflight.add(key)) return;
         pool.execute(new Runnable() {
             public void run() {
                 try {
@@ -332,8 +360,8 @@ public class ThumbLoader {
                         in = context.getContentResolver().openInputStream(local);
                         try { b = BitmapFactory.decodeStream(in, null, d); } finally { in.close(); }
                     }
-                    if (b == null) {
-                        byte[] data = link.get("/file/" + p.folder + "/" + p.base + ".JPG", 60000);
+                    if (b == null && live(p)) {
+                        byte[] data = link.get("/file/" + p.path() + ".JPG", 60000);
                         BitmapFactory.Options o = new BitmapFactory.Options();
                         o.inJustDecodeBounds = true;
                         BitmapFactory.decodeByteArray(data, 0, data.length, o);

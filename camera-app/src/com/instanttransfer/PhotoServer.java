@@ -34,6 +34,9 @@ import java.util.zip.DeflaterOutputStream;
  *   GET /api/photos                   all shots, newest first, with the list generation
  *   GET /api/wait?gen=N               long poll: answers when the list differs from N (max 25 s)
  *   GET /api/delete?file=F/NAME.EXT   deletes one file from the card
+ *   GET /api/delete?shot=F/BASE        deletes a whole shot through the camera's image database
+ *   GET /api/dbprobe                  what the camera's image database offers (diagnostics)
+ *   POST /api/update                  body: a new AlphaLink camera APK; installs it if the camera allows
  *   GET /api/stop                     background mode: stop and turn Wi-Fi off
  *   GET /thumb/FOLDER/BASE            small JPEG (embedded thumbnail)
  *   GET /preview/FOLDER/BASE          ~1616x1080 JPEG (embedded preview, falls back to full JPG)
@@ -57,6 +60,12 @@ public class PhotoServer {
     public volatile Runnable onStopRequest;
     /** Last time a phone asked for anything, for the background idle timer. */
     public volatile long lastRequestAt = System.currentTimeMillis();
+    /** For the image database and updates; null in the background service. */
+    public volatile android.content.Context ctx;
+    /** Stable id of this camera, so the phone can tell cameras apart. */
+    public volatile String cameraId;
+    public volatile int appVersion;
+    public volatile String appVersionName = "";
     private static final int SAMPLE = 512 * 1024;
     private static final double MIN_SAVING = 0.05; // compress only if it saves at least 5%
     private static final int BUF = 64 * 1024;
@@ -147,7 +156,7 @@ public class PhotoServer {
                 String conn = req.headers.get("connection");
                 k[0] = req.version11 ? (conn == null || !conn.equalsIgnoreCase("close")) : (conn != null && conn.equalsIgnoreCase("keep-alive"));
                 k[1] = false;
-                route(req, out);
+                route(req, in, out);
                 out.flush();
                 if (!k[0] || k[1])
                     return;
@@ -205,7 +214,12 @@ public class PhotoServer {
         return (c < 0 && sb.length() == 0) ? null : sb.toString();
     }
 
-    private void route(Request req, OutputStream out) throws IOException, JSONException {
+    private void route(Request req, InputStream in, OutputStream out) throws IOException, JSONException {
+        if (req.method.equals("POST") && req.path.equals("/api/update")) {
+            lastRequestAt = System.currentTimeMillis();
+            receiveUpdate(req, in, out);
+            return;
+        }
         if (!req.method.equals("GET") && !req.method.equals("HEAD")) {
             text(out, 405, "Method Not Allowed");
             return;
@@ -220,6 +234,10 @@ public class PhotoServer {
             o.put("mode", mode);
             o.put("gen", scanner.getGeneration());
             if (battery >= 0) o.put("battery", battery);
+            if (cameraId != null) o.put("id", cameraId);
+            o.put("time", System.currentTimeMillis());
+            o.put("version", appVersion);
+            o.put("versionName", appVersionName);
             try {
                 android.os.StatFs st = new android.os.StatFs(scanner.getDcim().getParent());
                 o.put("cardFree", (long) st.getAvailableBlocks() * st.getBlockSize());
@@ -240,7 +258,10 @@ public class PhotoServer {
             final Runnable r = onStopRequest;
             if (r != null) new Thread(r, "stop").start();
         } else if (p.equals("/api/delete")) {
-            deleteFile(out, req.query.get("file"));
+            if (req.query.get("shot") != null) deleteShot(out, req.query.get("shot"));
+            else deleteFile(out, req.query.get("file"));
+        } else if (p.equals("/api/dbprobe")) {
+            json(out, Avindex.probe(ctx));
         } else if (p.startsWith("/thumb/") || p.startsWith("/preview/")) {
             boolean thumb = p.startsWith("/thumb/");
             String[] seg = p.substring(thumb ? 7 : 9).split("/");
@@ -290,16 +311,110 @@ public class PhotoServer {
         String ext = seg[1].substring(dot + 1).toUpperCase(Locale.US);
         CardScanner.Shot s = scanner.find(seg[0], seg[1].substring(0, dot));
         File f = s == null ? null : ext.equals("JPG") ? s.jpg : ext.equals("ARW") ? s.raw : null;
-        if (f == null) {
-            text(out, 404, "Not found");
+        JSONObject o = new JSONObject();
+        if (f == null || !f.exists()) { // already gone (a database delete removes RAW and JPG together)
+            if (f == null && s != null) { text(out, 404, "Not found"); return; }
+            if (f != null) scanner.forget(seg[0], f.getName());
+            o.put("deleted", true);
+            o.put("via", "gone");
+            json(out, o);
             return;
         }
-        boolean ok = f.delete();
+        boolean alone = (s.jpg == null) != (s.raw == null); // the only file of this shot
+        String via = "file", dbError = null;
+        boolean ok = false;
+        if (alone) {
+            try {
+                ok = Avindex.delete(ctx, s) && !f.exists();
+                if (ok) via = "database";
+            } catch (Throwable t) {
+                dbError = String.valueOf(t);
+            }
+        }
+        if (!ok) ok = f.delete();
         if (ok) scanner.forget(seg[0], f.getName());
-        Log.i("Delete " + file + ": " + (ok ? "done" : "failed"));
-        JSONObject o = new JSONObject();
+        Log.i("Delete " + file + ": " + (ok ? "done via " + via : "failed") + (dbError != null ? " (" + dbError + ")" : ""));
         o.put("deleted", ok);
+        o.put("via", via);
+        if (dbError != null) o.put("dbError", dbError);
         json(out, o);
+    }
+
+    /**
+     * Deletes a whole shot (RAW and JPG). First through the camera's own image database, so its
+     * playback stays in step; files the database didn't remove are then deleted directly.
+     */
+    private void deleteShot(OutputStream out, String shot) throws IOException, JSONException {
+        String[] seg = shot == null ? new String[0] : shot.split("/");
+        if (seg.length != 2 || !safe(seg[0]) || !safe(seg[1])) {
+            text(out, 400, "Bad shot");
+            return;
+        }
+        JSONObject o = new JSONObject();
+        CardScanner.Shot s = scanner.find(seg[0], seg[1]);
+        if (s == null) {
+            o.put("deleted", true);
+            o.put("via", "gone");
+            json(out, o);
+            return;
+        }
+        String via = "file", dbError = null;
+        try {
+            if (Avindex.delete(ctx, s)) via = "database";
+        } catch (Throwable t) {
+            dbError = String.valueOf(t);
+        }
+        boolean ok = true;
+        for (File f : new File[] { s.jpg, s.raw }) {
+            if (f == null) continue;
+            if (f.exists() && !f.delete()) ok = false;
+            else scanner.forget(seg[0], f.getName());
+        }
+        if (via.equals("database") && !ok) via = "file";
+        Log.i("Delete shot " + shot + ": " + (ok ? "done via " + via : "failed") + (dbError != null ? " (" + dbError + ")" : ""));
+        o.put("deleted", ok);
+        o.put("via", via);
+        if (dbError != null) o.put("dbError", dbError);
+        json(out, o);
+    }
+
+    /** Saves an uploaded APK, then hands it to Updater. The answer goes out before any install starts. */
+    private void receiveUpdate(Request req, InputStream in, OutputStream out) throws IOException, JSONException {
+        long len = parseLong(req.headers.get("content-length"), -1);
+        JSONObject o = new JSONObject();
+        if (ctx == null || len <= 0 || len > 32L * 1024 * 1024) {
+            KEEP.get()[1] = true;
+            text(out, 400, "Bad update");
+            return;
+        }
+        File apk = new File(ctx.getFilesDir(), "update.apk");
+        OutputStream fo = ctx.openFileOutput("update.apk", android.content.Context.MODE_WORLD_READABLE);
+        try {
+            copy(in, fo, len);
+        } finally {
+            fo.close();
+        }
+        if (apk.length() != len) {
+            KEEP.get()[1] = true;
+            text(out, 400, "Update incomplete");
+            return;
+        }
+        String r = Updater.check(ctx, apk);
+        if (r != null) { // not an AlphaLink APK, or not newer
+            o.put("ok", false);
+            o.put("message", r);
+            json(out, o);
+            return;
+        }
+        String how = Updater.method(ctx);
+        o.put("ok", how != null);
+        o.put("via", how == null ? "none" : how);
+        o.put("message", how != null ? "Installing. AlphaLink on the camera restarts in about 30 seconds"
+                : "This camera can't install over Wi-Fi. Install with a computer or the cable for now");
+        KEEP.get()[1] = true;
+        json(out, o);
+        out.flush();
+        if (how != null) Updater.install(ctx, apk, how);
     }
 
     private JSONObject photoList() throws JSONException {
@@ -541,7 +656,7 @@ public class PhotoServer {
         byte[] buf = new byte[BUF];
         long total = 0;
         int n;
-        while (total < max && (n = in.read(buf)) > 0) {
+        while (total < max && (n = in.read(buf, 0, (int) Math.min(buf.length, max - total))) > 0) {
             out.write(buf, 0, n);
             total += n;
         }

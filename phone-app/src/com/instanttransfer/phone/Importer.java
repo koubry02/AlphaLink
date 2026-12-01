@@ -42,11 +42,15 @@ public class Importer {
     public static final String RAW_FOLDER = FOLDER + "RAW/";
 
     public static class Job {
-        public final String id, folder, base, ext;
+        public final String id, cam, folder, base, ext;
         public final long size, time;
+        public final boolean hasJpg, hasRaw;
 
         public Job(Photo p, String ext) {
             this.id = p.id;
+            this.cam = p.cam;
+            this.hasJpg = p.hasJpg();
+            this.hasRaw = p.hasRaw();
             this.folder = p.folder;
             this.base = p.base;
             this.ext = ext;
@@ -192,8 +196,10 @@ public class Importer {
             Job job;
             try {
                 // the second worker only takes files when "Two files at once" is on
-                while (index > 0 && !store.opt("parallel") && running)
+                while (index > 0 && (!store.opt("parallel") || Hub.lowBattery()) && running)
                     Thread.sleep(1000);
+                while (Hub.criticalBattery() && running) // camera under 10%: finish nothing new until told to go on
+                    Thread.sleep(1500);
                 job = queue.takeFirst();
             } catch (InterruptedException e) {
                 return;
@@ -251,7 +257,7 @@ public class Importer {
     }
 
     private File download(Job job) throws IOException {
-        File part = new File(context.getCacheDir(), job.folder + "_" + job.fileName() + ".part");
+        File part = new File(context.getCacheDir(), job.id.replace('/', '_') + "." + job.ext + ".part");
         File marker = new File(part.getPath() + ".fast");
         if (!store.opt("resume") || marker.exists()) { // an interrupted fast transfer has holes: start over
             part.delete();
@@ -405,7 +411,23 @@ public class Importer {
     private Uri save(Job job, File part) throws IOException {
         boolean raw = job.ext.equals("ARW");
         return saveToGallery(context, part, job.fileName(), raw ? "image/x-sony-arw" : "image/jpeg",
-                raw ? RAW_FOLDER : JPEG_FOLDER, job.time);
+                folderFor(store, job.cam, job.time, raw), job.time);
+    }
+
+    /**
+     * Where a file goes, by the Folders setting: Pictures/AlphaLink/CAMERA/DATE/ (default),
+     * Pictures/AlphaLink/JPEG and /RAW, or all in Pictures/AlphaLink.
+     */
+    static String folderFor(Store store, String cam, long time, boolean raw) {
+        String f = store.folders();
+        if (f.equals(Store.FOLDERS[1])) return raw ? RAW_FOLDER : JPEG_FOLDER;
+        if (f.equals(Store.FOLDERS[2])) return FOLDER;
+        Cameras.Cam c = Cameras.get(store, cam);
+        String name = (c == null ? "Camera" : c.label()).replaceAll("[^A-Za-z0-9 ._()\\-α]", "").trim();
+        if (name.length() == 0) name = "Camera";
+        long t = time + (c == null ? 0 : c.offset);
+        String day = new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new java.util.Date(t));
+        return FOLDER + name + "/" + day + "/";
     }
 
     /** Copies a finished file into Pictures/AlphaLink/... through MediaStore. */

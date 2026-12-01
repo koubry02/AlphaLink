@@ -14,13 +14,26 @@ final class Hub {
     static CameraLink link;
     static Importer importer;
     static ThumbLoader thumbs;
+    /** Id of the camera connected right now (null when none). */
+    static volatile String liveCam;
+    /** The connected camera's battery, -1 when unknown. */
+    static volatile int cameraBattery = -1;
+    /** The user chose to go on below 10%. */
+    static volatile boolean ignoreLowBattery;
+
+    /** Under 20%: one file at a time, nothing loaded ahead. */
+    static boolean lowBattery() { return cameraBattery >= 0 && cameraBattery < 20; }
+    /** Under 10%: the file in flight finishes, nothing new starts unless the user says so. */
+    static boolean criticalBattery() { return cameraBattery >= 0 && cameraBattery < 10 && !ignoreLowBattery; }
+
     private static final CopyOnWriteArrayList<Importer.Listener> listeners = new CopyOnWriteArrayList<Importer.Listener>();
 
     private Hub() {}
 
     static synchronized void init(Context c) {
         if (store != null) return;
-        Context app = c.getApplicationContext();
+        final Context app = c.getApplicationContext();
+        Library.ctx = app;
         store = new Store(app);
         link = new CameraLink(app);
         thumbs = new ThumbLoader(app, link, store);
@@ -35,7 +48,12 @@ final class Hub {
                     final int deg = thumbs.rotation(job.id);
                     new Thread(new Runnable() { public void run() { thumbs.writeOrientation(u, deg); } }, "orient").start();
                 }
-                if (store.opt("deleteAfter")) deleteOnCamera(job.folder + "/" + job.fileName());
+                if (store.opt("location")) {
+                    final Importer.Job j = job;
+                    final Uri u = uri;
+                    new Thread(new Runnable() { public void run() { Geo.tag(app, j, u); } }, "geotag").start();
+                }
+                if (store.opt("deleteAfter")) deleteAfter(job);
                 for (Importer.Listener l : listeners) l.onImported(job, uri);
             }
 
@@ -53,6 +71,23 @@ final class Hub {
     static void unlisten(Importer.Listener l) { listeners.remove(l); }
 
     /**
+     * "Delete from the camera after saving": once every file of the shot that the chosen format
+     * takes is on the phone, the shot goes, through the camera's image database where it can.
+     * A file the format leaves behind (the RAW with JPG only) stays on the card.
+     */
+    static void deleteAfter(Importer.Job job) {
+        String other = job.ext.equals("JPG") ? "ARW" : "JPG";
+        boolean otherExists = other.equals("ARW") ? job.hasRaw : job.hasJpg;
+        String f = store.format();
+        boolean formatTakesOther = f.equals(Store.FORMAT_BOTH) || (other.equals("ARW") ? f.equals(Store.FORMAT_RAW) : f.equals(Store.FORMAT_JPG));
+        if (!otherExists || store.isImported(job.id + "." + other)) {
+            deleteOnCamera("shot=" + job.folder + "/" + job.base);
+        } else if (!formatTakesOther) {
+            deleteOnCamera("file=" + job.folder + "/" + job.fileName());
+        } // else: the other file is still coming; its import deletes the shot
+    }
+
+    /**
      * Deletes one file on the camera. Runs only after the importer has saved a checked copy
      * (checksum for fast transfer, full length for HTTP).
      */
@@ -60,7 +95,7 @@ final class Hub {
         new Thread(new Runnable() {
             public void run() {
                 try {
-                    link.get("/api/delete?file=" + file, 10000);
+                    link.get("/api/delete?" + file, 10000);
                 } catch (Exception e) {
                     android.util.Log.w("AlphaLink", "delete on camera failed for " + file + ": " + e);
                 }

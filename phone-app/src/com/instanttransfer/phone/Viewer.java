@@ -30,7 +30,7 @@ public class Viewer implements ZoomImageView.Listener {
     private final Dialog d;
     private final ZoomImageView img;
     private final TextView name, when, zoomNote, share, gallery, primary, fitBtn, dng;
-    private final TextView jpgToggle, rawToggle;
+    private final TextView jpgToggle, rawToggle, pickBtn, rejectBtn, mapBtn;
     private final LinearLayout top, bottom, strip;
     private final View back;
     private FrameLayout.LayoutParams fitLp;
@@ -58,7 +58,29 @@ public class Viewer implements ZoomImageView.Listener {
         rawOn = f.equals(Store.FORMAT_RAW) || f.equals(Store.FORMAT_BOTH);
 
         d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
-        FrameLayout root = new FrameLayout(a);
+        FrameLayout root = new FrameLayout(a) {
+            private boolean penDown;
+            private float px, py;
+
+            /** S Pen button held and tapped anywhere on the photo: pick or un-pick it. */
+            @Override
+            public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+                boolean pen = e.getToolType(0) == android.view.MotionEvent.TOOL_TYPE_STYLUS
+                        && (e.getButtonState() & (android.view.MotionEvent.BUTTON_STYLUS_PRIMARY | android.view.MotionEvent.BUTTON_SECONDARY)) != 0;
+                int act = e.getActionMasked();
+                if (act == android.view.MotionEvent.ACTION_DOWN && pen) { penDown = true; px = e.getX(); py = e.getY(); return true; }
+                if (penDown) {
+                    if (act == android.view.MotionEvent.ACTION_UP) {
+                        penDown = false;
+                        if (Math.hypot(e.getX() - px, e.getY() - py) < dp(24)) setFlag(a.store.flag(photo().id) == 1 ? 0 : 1);
+                    } else if (act == android.view.MotionEvent.ACTION_CANCEL) {
+                        penDown = false;
+                    }
+                    return true;
+                }
+                return super.dispatchTouchEvent(e);
+            }
+        };
         root.setBackgroundColor(Ui.BLACK);
         img = new ZoomImageView(a);
         img.setListener(this);
@@ -137,6 +159,30 @@ public class Viewer implements ZoomImageView.Listener {
         strip.setPadding(dp(12), 0, dp(12), 0);
         stripScroll.addView(strip);
         bottom.addView(stripScroll);
+        LinearLayout marks = Ui.row(a);
+        marks.setPadding(dp(16), dp(10), dp(16), 0);
+        pickBtn = Ui.link(a, "Pick", Ui.TEXT);
+        rejectBtn = Ui.link(a, "Reject", Ui.TEXT);
+        mapBtn = Ui.link(a, "Map", Ui.TEXT);
+        for (TextView t : new TextView[] { pickBtn, rejectBtn, mapBtn }) {
+            t.setPadding(dp(14), 0, dp(14), 0);
+            LinearLayout.LayoutParams ml = Ui.lp(Ui.WRAP, Ui.WRAP);
+            ml.rightMargin = dp(8);
+            marks.addView(t, ml);
+        }
+        pickBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { setFlag(a.store.flag(photo().id) == 1 ? 0 : 1); }
+        });
+        rejectBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { setFlag(a.store.flag(photo().id) == -1 ? 0 : -1); }
+        });
+        mapBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                double[] g = a.store.gps(photo().id);
+                if (g != null) Geo.openMap(a, g[0], g[1], photo().base);
+            }
+        });
+        bottom.addView(marks);
         LinearLayout actions = Ui.row(a);
         actions.setPadding(dp(16), dp(12), dp(16), 0);
         jpgToggle = toggle();
@@ -241,7 +287,7 @@ public class Viewer implements ZoomImageView.Listener {
                 }
             }
         });
-        if (a.store.opt("prefetch")) {
+        if (a.store.opt("prefetch") && !Hub.lowBattery()) {
             // the next swipe in either direction is already in memory
             for (int k : new int[] {1, -1, 2, -2}) {
                 int i = index + k;
@@ -298,9 +344,22 @@ public class Viewer implements ZoomImageView.Listener {
         });
     }
 
+    /** Pick (1), reject (-1) or clear (0) the shot on screen. */
+    private void setFlag(int f) {
+        a.store.setFlag(photo().id, f);
+        refresh();
+        a.refreshGrid();
+    }
+
     /** Updates toggles and the action button; called again when an import finishes. */
     public void refresh() {
         Photo p = photo();
+        int flag = a.store.flag(p.id);
+        pickBtn.setText(flag == 1 ? "\u2605 Picked" : "\u2606 Pick");
+        pickBtn.setTextColor(flag == 1 ? Ui.MARKER : Ui.TEXT);
+        rejectBtn.setText(flag == -1 ? "\u2715 Rejected" : "\u2715 Reject");
+        rejectBtn.setTextColor(flag == -1 ? Ui.ALERT : Ui.TEXT);
+        mapBtn.setVisibility(a.store.gps(p.id) != null ? View.VISIBLE : View.GONE);
         styleToggle(jpgToggle, "JPG", p.jpg, jpgOn, a.store.isImported(p.id + ".JPG"));
         styleToggle(rawToggle, "RAW", p.raw, rawOn, a.store.isImported(p.id + ".ARW"));
         boolean wantJ = jpgOn && p.hasJpg(), wantR = rawOn && p.hasRaw();
@@ -310,8 +369,11 @@ public class Viewer implements ZoomImageView.Listener {
         share.setVisibility(View.VISIBLE); // fetched first if it isn't on the phone yet
         dng.setVisibility(p.hasRaw() ? View.VISIBLE : View.GONE);
         gallery.setVisibility(any ? View.VISIBLE : View.GONE);
-        if (!wantJ && !wantR) {
-            primary.setText("Pick JPG or RAW");
+        if (!a.thumbs.live(p) && !((!wantJ || haveJ) && (!wantR || haveR))) {
+            primary.setText(any ? "On your phone" : "Connect to get it");
+            Ui.setPrimaryEnabled(primary, false);
+        } else if (!wantJ && !wantR) {
+            primary.setText("Choose JPG or RAW");
             Ui.setPrimaryEnabled(primary, false);
         } else if ((!wantJ || haveJ) && (!wantR || haveR)) {
             primary.setText("On your phone");
@@ -458,7 +520,7 @@ public class Viewer implements ZoomImageView.Listener {
                 try {
                     arw = localArw(p);
                     if (arw == null) {
-                        if (!a.link.isUp()) throw new java.io.IOException("Connect to the camera, or get the RAW first");
+                        if (!a.thumbs.live(p)) throw new java.io.IOException("Connect to the camera, or get the RAW first");
                         arw = RawLoader.arw(a, p, main, new RawLoader.Callback() {
                             public void progress(String text) { note(text.replace("Loading RAW", "Getting RAW"), 60000); }
                             public void done(Bitmap b, int width) {}
@@ -478,8 +540,9 @@ public class Viewer implements ZoomImageView.Listener {
                         f.close();
                     }
                     d.px = null;
-                    Importer.saveToGallery(a, out, p.base + ".DNG", "image/x-adobe-dng", Importer.RAW_FOLDER, p.time);
-                    result = "Saved " + p.base + ".DNG to Pictures/AlphaLink/RAW";
+                    String folder = Importer.folderFor(a.store, p.cam, p.time, true);
+                    Importer.saveToGallery(a, out, p.base + ".DNG", "image/x-adobe-dng", folder, p.time);
+                    result = "Saved " + p.base + ".DNG to " + folder.replaceAll("/$", "");
                 } catch (Throwable t) {
                     result = "DNG failed: " + (t.getMessage() == null ? t.toString() : t.getMessage());
                 } finally {

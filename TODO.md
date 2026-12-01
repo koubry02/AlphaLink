@@ -12,21 +12,21 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - Few taps, plain words, the same black-and-yellow look.
 - Public-ready: no personal details in the repo; open-source credits shown in the app.
 
-## Batch 1 (4.0)
-- [~] Camera: delete through Sony's image database (AvindexStore), with plain file delete as the fallback
-- [~] Camera: low battery mode, screen dims while sending, closes itself when idle
-- [~] Camera: id, clock and app version in `/api/info`
-- [~] Camera: install an update sent over Wi-Fi (when the camera allows it)
-- [~] Phone: update itself and the camera app from GitHub releases
-- [~] Phone: offline library
-- [~] Phone: several cameras, nicknames, Disconnect and Forget
-- [~] Phone: shoots (groups by time gap, titles you can edit)
-- [~] Phone: filters
-- [~] Phone: pick / reject
-- [~] Phone: folder layout setting
-- [~] Phone: location (live while connected, track mode, open in Maps, removed when sharing)
-- [~] Phone: S Pen (hover preview, button-tap select, button-drag select)
-- [~] Phone: Battery saver setting
+## Batch 1 (4.0, released)
+- [x] Camera: delete through Sony's image database (AvindexStore), with plain file delete as the fallback (to confirm on the camera)
+- [x] Camera: low battery mode, screen dims while sending, closes itself when idle
+- [x] Camera: id, clock and app version in `/api/info`
+- [x] Camera: install an update sent over Wi-Fi (when the camera allows it; to confirm on the camera)
+- [x] Phone: update itself and the camera app from GitHub releases
+- [x] Phone: offline library
+- [x] Phone: several cameras, nicknames, Disconnect and Forget
+- [x] Phone: shoots (groups by time gap, titles you can edit)
+- [x] Phone: filters
+- [x] Phone: pick / reject
+- [x] Phone: folder layout setting
+- [x] Phone: location (live while connected, track mode, open in Maps, removed when sharing)
+- [x] Phone: S Pen (hover preview, button-tap select, button-drag select)
+- [x] Phone: Battery saver setting
 
 ## Batch 2 (editor)
 - [ ] Switch the license to AGPL-3.0
@@ -38,7 +38,7 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [ ] LUT library: 1000+ LUTs with categories, descriptions, tags and search; packs downloaded once, then offline
 - [ ] Auto LUT (on the phone, offline)
 - [ ] Auto edit
-- [ ] Auto straighten
+- [ ] Auto straighten (moved here from batch 1: it belongs with the editor's straighten slider)
 
 ## Batch 3 (AI)
 - [ ] AI culling: blur, closed eyes, best of a burst, search by words

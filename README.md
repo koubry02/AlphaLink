@@ -15,14 +15,21 @@ It is two small apps that work as a pair: one runs on the camera, one on the pho
 
 - **One tap does everything.** Touching the N mark starts AlphaLink on the camera and on the phone, and tells the phone which Wi-Fi to join. No pairing, no passwords to type.
 - **The whole card at a glance.** Thumbnails load from the previews already inside each file, so browsing doesn't download full photos. Filter to what isn't on the phone yet, sort by date, name or size.
-- **JPG, RAW or both.** Saved to `Pictures/AlphaLink/JPEG` and `Pictures/AlphaLink/RAW`, where Samsung Gallery and Google Photos can find them.
+- **JPG, RAW or both.** Saved under `Pictures/AlphaLink`, in a folder per camera and day (or by type, or all in one folder), where Samsung Gallery and Google Photos can find them.
+- **Your library, even with the camera at home.** The phone remembers every card it has seen: browse it offline, with shots still on the camera shown dimmed.
+- **Shoots, filters and picks.** Shots group into shoots by time, which you can name. Mark picks and rejects, get only the picks, delete the rejects from the camera, and filter by type, pick, place or camera.
+- **Where each shot was taken.** The a5100 has no GPS, so the phone adds its own location to each shot at import, and removes it from copies you share.
+- **Several cameras.** Each one is remembered with its own name, history and folder.
+- **S Pen.** Hover over a thumbnail for a bigger preview. Hold the pen button to select with a tap, or drag across the sheet to select many.
+- **Updates itself.** The phone app updates from this project's releases, and can send the new camera app to the camera over Wi-Fi when the camera allows it.
 - **Fast and exact.** Its own Wi-Fi transfer protocol recovers lost packets without starting over and checks every file bit for bit. Two files move at once, and interrupted transfers resume.
 - **Check focus before you keep a shot.** Zoom up to 100×, at full resolution. RAW files are developed on the phone, so even RAW-only shots can be inspected.
 - **Burst stacks.** Shots fired in a row collapse into one stack. Tap it and swipe through to pick the keeper.
 - **Share straight to WhatsApp or anywhere else.** Choose JPG or RAW. If the file isn't on the phone yet, AlphaLink fetches it first.
 - **Save as DNG.** Turns a Sony RAW into a DNG for Lightroom or Snapseed, with the sensor data unchanged, the camera's white balance, crop and shooting details.
 - **Portraits the right way up,** automatically, plus a Rotate button that's remembered.
-- **Tidy the card from the phone.** Delete shots on the camera, or have AlphaLink delete each file once its copy on the phone is checked and saved.
+- **Tidy the card from the phone.** Delete shots on the camera, or have AlphaLink delete each shot once its copy on the phone is checked and saved. Deletes go through the camera's own image database where it allows that, so playback stays in step.
+- **Easy on the camera's battery.** AlphaLink on the camera closes after 10 idle minutes, dims its screen while sending, and slows down when the battery runs low.
 - **Every extra is a switch** in Settings, so you can turn off what you don't need.
 
 ## How it works
@@ -94,6 +101,7 @@ If NFC doesn't work, tap **Enter Wi-Fi details** on the phone and type what the 
 - **The camera can't shoot while AlphaLink is open on it.** Sony's camera runs one app at a time. Shoot, then open AlphaLink.
 - **The phone app replaces Imaging Edge Mobile,** for the reason under [Install](#on-the-phone).
 - **DNG files are about 48 MB** each for now, because they're stored uncompressed.
+- **Camera updates over Wi-Fi** need the camera to allow app installs (for example a root shell from OpenMemories Tweak). Otherwise install new camera versions with the computer as before.
 - **Background transfer** (shots arriving while you keep shooting) exists in the code but is switched off. It needs the camera and phone on a shared network, such as the phone's hotspot.
 
 ## Build it yourself

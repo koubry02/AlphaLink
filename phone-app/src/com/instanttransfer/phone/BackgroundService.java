@@ -178,7 +178,7 @@ public class BackgroundService extends Service implements Importer.Listener {
         try {
             JSONObject root = new JSONObject(new String(Hub.link.get("/api/photos", 20000), "UTF-8"));
             gen = root.optLong("gen", -1);
-            List<Photo> list = Photo.parseList(root);
+            List<Photo> list = Photo.parseList(root, Hub.store.cameraId());
             for (Photo p : list) known.add(p.id);
             catchUp(list);
         } catch (Exception e) {
@@ -189,7 +189,7 @@ public class BackgroundService extends Service implements Importer.Listener {
             try {
                 JSONObject root = new JSONObject(new String(Hub.link.get("/api/wait?gen=" + gen, 35000), "UTF-8"));
                 gen = root.optLong("gen", gen);
-                for (Photo p : Photo.parseList(root))
+                for (Photo p : Photo.parseList(root, Hub.store.cameraId()))
                     if (known.add(p.id)) queue(p);
                 fails = 0;
             } catch (Exception e) {

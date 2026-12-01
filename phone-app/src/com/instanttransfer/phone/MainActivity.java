@@ -69,8 +69,8 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     private TextView connText, title, sub, segAll, segNew, cancelSel, selectNew, settingsLink;
     private Ui.Dot connDot;
     private LinearLayout connRow, selRow;
-    private GridView grid;
-    private TextView formatChip, primaryBtn, sortChip;
+    private SheetList grid;
+    private TextView formatChip, primaryBtn, sortChip, filterChip;
     private final Adapter adapter = new Adapter();
 
     // overlays
@@ -82,7 +82,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     Viewer viewer;
 
-    // data
+    /** True while the gallery is on screen (the location track follows it). */
+    static volatile boolean visible;
+    static final String INSTALLED = "com.instanttransfer.INSTALLED";
+
+    // data: the connected camera's shots plus what the phone remembers of every camera
     List<Photo> all = new ArrayList<Photo>();
     final List<Photo> shown = new ArrayList<Photo>();
     final Set<String> selected = new LinkedHashSet<String>();
@@ -111,30 +115,44 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         store.setOpt("background", false); // background mode is parked for now
         BackgroundService.apply(this);
         buildUi();
-        requestPermissions(new String[] {
+        store.cameraId(); // registers a camera set up before 4.0
+        all = Library.loadAll(store);
+        everListed = !all.isEmpty();
+        java.util.List<String> perms = new java.util.ArrayList<String>(java.util.Arrays.asList(
                 "android.permission.NEARBY_WIFI_DEVICES",
                 "android.permission.ACCESS_LOCAL_NETWORK",
-                "android.permission.POST_NOTIFICATIONS"
-        }, 1);
+                "android.permission.POST_NOTIFICATIONS"));
+        if (store.opt("location")) {
+            perms.add("android.permission.ACCESS_FINE_LOCATION");
+            perms.add("android.permission.ACCESS_COARSE_LOCATION");
+        }
+        requestPermissions(perms.toArray(new String[0]), 1);
+        checkForUpdates(false);
 
         if (!handleNfc(getIntent())) {
             if (link.isLan()) { showGallery(); onLinkUp(); } // background mode already found the camera
-            else if (store.ssid() == null) show(firstRun);
-            else if (store.opt("autoConnect")) connect();
+            else if (store.ssid() == null && all.isEmpty()) show(firstRun);
+            else if (store.ssid() != null && store.opt("autoConnect")) { showGallery(); connect(); }
             else showGallery();
+            refreshGrid();
         }
     }
 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
-        for (int i = 0; i < perms.length && i < results.length; i++)
+        for (int i = 0; i < perms.length && i < results.length; i++) {
             if (results[i] != 0 && perms[i].endsWith("ACCESS_LOCAL_NETWORK"))
                 showError(false);
+            if (results[i] == 0 && perms[i].endsWith("FINE_LOCATION") && store.opt("location"))
+                Geo.start(this, store.opt("batterySaver"));
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        visible = true;
+        if (store.opt("location")) Geo.start(this, store.opt("batterySaver"));
         NfcAdapter nfc = NfcAdapter.getDefaultAdapter(this);
         if (nfc != null) {
             PendingIntent pi = PendingIntent.getActivity(this, 0,
@@ -148,6 +166,8 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     @Override
     protected void onPause() {
         super.onPause();
+        visible = false;
+        if (!TrackService.running()) Geo.stop(this);
         NfcAdapter nfc = NfcAdapter.getDefaultAdapter(this);
         if (nfc != null)
             nfc.disableForegroundDispatch(this);
@@ -157,6 +177,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (INSTALLED.equals(intent.getAction())) { installResult(intent); return; }
         handleNfc(intent);
     }
 
@@ -226,7 +247,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         joiningSub.setText(prefix ? "Any DIRECT- camera network" : store.ssid());
         if (!link.isUp() && !everListed && error.getVisibility() != View.VISIBLE)
             show(joining);
-        setConn(Ui.SECONDARY, "Joining your a5100");
+        setConn(Ui.SECONDARY, "Joining " + cameraLabel());
         link.connect(store.ssid(), store.password(), prefix, this);
     }
 
@@ -251,12 +272,59 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     private volatile long cardFree = -1;
     private volatile int cameraBattery = -1;
 
+    private volatile String cameraVersion;
+    private boolean warnedLow, warnedCritical;
+
     private void readStatus(String json) {
         try {
             JSONObject o = new JSONObject(json);
             cardFree = o.optLong("cardFree", -1);
             cameraBattery = o.optInt("battery", -1);
+            Hub.cameraBattery = cameraBattery;
+            if (o.has("versionName")) cameraVersion = o.optString("versionName");
         } catch (Exception ignored) {}
+        if (cameraBattery >= 0 && cameraBattery < 20 && !warnedLow) {
+            warnedLow = true;
+            ui.post(new Runnable() { public void run() { toast("Camera battery under 20%: one file at a time, nothing loaded ahead"); } });
+        }
+        if (Hub.criticalBattery() && !warnedCritical) {
+            warnedCritical = true;
+            ui.post(new Runnable() { public void run() { lowBatteryDialog(); } });
+        }
+    }
+
+    private void lowBatteryDialog() {
+        new AlertDialog.Builder(this).setTitle("Camera battery under 10%")
+                .setMessage("The file in progress finishes, then nothing new starts, so the camera doesn't switch off in the middle of one.")
+                .setPositiveButton("OK", null)
+                .setNegativeButton("Continue anyway", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) { Hub.ignoreLowBattery = true; }
+                }).show();
+    }
+
+    /**
+     * First answer from a camera: which camera it is (its id, or its Wi-Fi name with an app
+     * older than 4.0) and how far its clock is from the phone's.
+     */
+    private String identify(String json) {
+        try {
+            JSONObject o = new JSONObject(json);
+            Cameras.Cam cur = Cameras.current(store);
+            if (cur == null) cur = Cameras.useWifi(store, store.ssid() == null ? "camera" : store.ssid(), store.password());
+            long camNow = o.optLong("time", 0);
+            long offset = camNow > 0 ? System.currentTimeMillis() - camNow : cur.offset;
+            cur = Cameras.identify(store, cur, o.optString("id", null), o.optString("model", null),
+                    o.has("versionName") ? o.optString("versionName") : null, offset);
+            return cur.id;
+        } catch (Exception e) {
+            return store.cameraId();
+        }
+    }
+
+    /** The current camera's nickname, else its model. */
+    String cameraLabel() {
+        Cameras.Cam c = Cameras.current(store);
+        return c != null ? c.label() : "your camera";
     }
 
     /** "Connected", then camera battery, card space and the Wi-Fi link rate where known. */
@@ -279,13 +347,21 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     };
 
     public void onLinkDown(String reason) {
+        Hub.liveCam = null;
+        Hub.cameraBattery = -1;
         ui.removeCallbacks(linkTicker);
+        refreshGrid();
         stopPolling();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (userDisconnected)
             return;
+        if (attempts >= 6 && everListed) { // not around: stop trying until asked, the library stays usable
+            setConn(Ui.SECONDARY, cameraLabel() + " not found. Open AlphaLink on it, then tap Connect");
+            refreshGrid();
+            return;
+        }
         if (store.opt("autoReconnect") && store.ssid() != null) {
-            setConn(Ui.MARKER, "Reconnecting to your a5100");
+            setConn(Ui.MARKER, "Reconnecting to " + cameraLabel());
             if (!everListed && attempts >= 2)
                 showError(true);
             ui.postDelayed(new Runnable() {
@@ -314,10 +390,14 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 while (polling) {
                     try {
                         if (!listedThisLink) {
+                            String info = new String(link.get("/api/info", 8000), "UTF-8");
+                            final String cam = identify(info);
+                            readStatus(info);
                             byte[] b = link.get("/api/photos", 20000);
-                            final List<Photo> list = Photo.parseList(new JSONObject(new String(b, "UTF-8")));
+                            final List<Photo> list = Photo.parseList(new JSONObject(new String(b, "UTF-8")), cam);
+                            Library.saveList(cam, b);
+                            Hub.liveCam = cam;
                             listedThisLink = true;
-                            try { readStatus(new String(link.get("/api/info", 8000), "UTF-8")); } catch (Exception ignored) {}
                             ui.post(new Runnable() {
                                 public void run() {
                                     if (polling) onPhotos(list);
@@ -357,9 +437,16 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     }
 
     private void onPhotos(List<Photo> list) {
-        all = list;
+        // this camera's live list, plus what's remembered of the others
+        List<Photo> merged = new ArrayList<Photo>(list);
+        String cam = Hub.liveCam;
+        for (Cameras.Cam c : Cameras.all(store)) if (!c.id.equals(cam)) merged.addAll(Library.loadList(c.id));
+        all = merged;
+        Cameras.Cam c = Cameras.get(store, cam);
+        if (c != null) { c.shots = list.size(); Cameras.put(store, c); }
         everListed = true;
         if (store.auto()) catchUp(list);
+        offerCameraUpdate();
         setConn(Ui.OK, connectedText());
         showGallery();
         refreshGrid();
@@ -394,11 +481,14 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         final List<Photo> picked = new ArrayList<Photo>();
         int notOnPhone = 0;
         for (Photo p : all)
-            if (selected.contains(p.id)) {
+            if (selected.contains(p.id) && thumbs.live(p)) {
                 picked.add(p);
                 if (!store.isPhotoImported(p)) notOnPhone++;
             }
-        if (picked.isEmpty() || !link.isUp()) return;
+        if (!link.isUp() || picked.isEmpty()) {
+            toast("Connect to " + cameraLabel() + " to delete from it");
+            return;
+        }
         String msg = "The files are removed from the camera's card. This can't be undone.";
         if (notOnPhone > 0)
             msg += "\n\n" + notOnPhone + (notOnPhone == 1 ? " of them isn't" : " of them aren't") + " on this phone yet.";
@@ -419,20 +509,29 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         new Thread(new Runnable() {
             public void run() {
                 int done = 0;
+                String how = null, dbError = null;
                 for (Photo p : picked) {
-                    boolean ok = true;
-                    for (String ext : new String[] { "JPG", "ARW" }) {
-                        if (ext.equals("JPG") ? !p.hasJpg() : !p.hasRaw()) continue;
-                        try {
-                            String r = new String(link.get("/api/delete?file=" + p.folder + "/" + p.base + "." + ext, 10000), "UTF-8");
-                            ok &= r.contains("true");
-                        } catch (Exception e) {
-                            ok = false;
+                    try {
+                        JSONObject r = new JSONObject(new String(link.get("/api/delete?shot=" + p.path(), 15000), "UTF-8"));
+                        if (r.optBoolean("deleted")) done++;
+                        if (!"gone".equals(r.optString("via"))) how = r.optString("via", "file");
+                        if (r.has("dbError")) dbError = r.optString("dbError");
+                    } catch (Exception e) {
+                        // old camera app: file by file
+                        boolean ok = true;
+                        for (String ext : new String[] { "JPG", "ARW" }) {
+                            if (ext.equals("JPG") ? !p.hasJpg() : !p.hasRaw()) continue;
+                            try {
+                                ok &= new String(link.get("/api/delete?file=" + p.path() + "." + ext, 10000), "UTF-8").contains("true");
+                            } catch (Exception e2) {
+                                ok = false;
+                            }
                         }
+                        if (ok) done++;
                     }
-                    if (ok) done++;
                 }
                 final int n = done;
+                final String via = how, err = dbError;
                 listedThisLink = false; // read the card again
                 ui.post(new Runnable() {
                     public void run() {
@@ -440,9 +539,12 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                                 : "Deleted " + n + " of " + picked.size() + ". The others are still on the camera");
                         if (firstTime && n > 0) {
                             store.setStr("deletedOnce", "1");
+                            boolean db = "database".equals(via);
                             new android.app.AlertDialog.Builder(MainActivity.this)
-                                    .setTitle("First delete done")
-                                    .setMessage("Check the camera's playback once. If it shows an error or asks to recover its image database, run that on the camera and stop deleting from the phone for now.")
+                                    .setTitle(db ? "Deleted through the camera's database" : "Deleted as files")
+                                    .setMessage(db ? "The camera's own image database removed the shots, like a delete on the camera. Check playback once to be sure."
+                                            : "The camera's image database couldn't be used" + (err != null ? " (" + err + ")" : "")
+                                            + ", so the files were deleted directly. Check the camera's playback once. If it asks to recover its image database, run that on the camera.")
                                     .setPositiveButton("OK", null).show();
                         }
                     }
@@ -483,20 +585,33 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     private void primaryClicked() {
         if (!selected.isEmpty()) {
-            int n = 0;
+            int n = 0, away = 0;
             for (Photo p : all)
-                if (selected.contains(p.id)) n += enqueue(p);
+                if (selected.contains(p.id)) {
+                    if (thumbs.live(p)) n += enqueue(p);
+                    else if (!store.isPhotoImported(p)) away++;
+                }
             selected.clear();
-            if (n == 0) toast("Those shots are already on your phone");
+            if (away > 0) toast(away + (away == 1 ? " shot is" : " shots are") + " on a camera that isn't connected");
+            else if (n == 0) toast("Those shots are already on your phone");
         } else if (importer.queued() > 0) {
             sheet.show();
+        } else if (!link.isUp()) {
+            if (store.ssid() != null) connect(); else show(firstRun);
         } else {
             int n = 0;
             for (Photo p : all)
-                if (!store.isPhotoImported(p)) n += enqueue(p);
+                if (thumbs.live(p) && !store.isPhotoImported(p)) n += enqueue(p);
             if (n == 0) toast("Everything is already on your phone");
         }
         refreshGrid();
+    }
+
+    /** Shots on the connected camera that aren't on the phone yet. */
+    private int newOnCamera() {
+        int n = 0;
+        for (Photo p : all) if (thumbs.live(p) && !store.isPhotoImported(p)) n++;
+        return n;
     }
 
     public void onProgress(String name, long done, long total, double mbps, int queued, long eta) {
@@ -585,7 +700,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             share(u, ext.equals("ARW") ? "image/x-sony-arw" : "image/jpeg", p.base + "." + ext);
             return;
         }
-        if (!link.isUp()) {
+        if (!thumbs.live(p)) {
             toast("Connect to the camera to get " + p.base + "." + ext + " first");
             return;
         }
@@ -596,7 +711,39 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         toast("Getting " + p.base + "." + ext + ", then sharing");
     }
 
-    void share(Uri uri, String mime, String name) {
+    /**
+     * Shares a saved file. A JPG with a location goes as a copy without it when "Remove location
+     * when sharing" is on; the file in the gallery keeps it.
+     */
+    void share(final Uri uri, final String mime, final String name) {
+        if (!mime.equals("image/jpeg") || !store.opt("stripLocation")) { shareNow(uri, mime, name); return; }
+        new Thread(new Runnable() {
+            public void run() {
+                Uri out = uri;
+                try {
+                    java.io.File f = new java.io.File(ShareProvider.dir(MainActivity.this), name);
+                    java.io.InputStream in = getContentResolver().openInputStream(uri);
+                    java.io.OutputStream o = new java.io.FileOutputStream(f);
+                    try {
+                        byte[] b = new byte[65536];
+                        int n;
+                        while ((n = in.read(b)) > 0) o.write(b, 0, n);
+                    } finally {
+                        in.close();
+                        o.close();
+                    }
+                    Geo.strip(f);
+                    out = ShareProvider.uriFor(f);
+                } catch (Exception e) {
+                    android.util.Log.w("AlphaLink", "share copy failed: " + e);
+                }
+                final Uri u = out;
+                ui.post(new Runnable() { public void run() { shareNow(u, mime, name); } });
+            }
+        }, "share").start();
+    }
+
+    private void shareNow(Uri uri, String mime, String name) {
         Intent i = new Intent(Intent.ACTION_SEND);
         i.setType(mime);
         i.putExtra(Intent.EXTRA_STREAM, uri);
@@ -825,6 +972,12 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         connText.setPadding(dp(8), 0, 0, 0);
         connText.setText("Not connected");
         connRow.addView(connText, Ui.weight(1));
+        TextView more = Ui.link(this, "More", Ui.TEXT);
+        more.setPadding(dp(12), 0, 0, 0);
+        more.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showMore(); }
+        });
+        connRow.addView(more);
         settingsLink = Ui.link(this, "Settings", Ui.TEXT);
         settingsLink.setPadding(dp(12), 0, 0, 0);
         settingsLink.setOnClickListener(new View.OnClickListener() {
@@ -889,34 +1042,27 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         LinearLayout.LayoutParams scl = Ui.lp(Ui.WRAP, Ui.WRAP);
         scl.leftMargin = dp(8);
         filterRow.addView(sortChip, scl);
+        filterChip = Ui.chip(this, "Filter");
+        filterChip.setMinHeight(dp(48));
+        filterChip.setTextSize(13.5f);
+        filterChip.setPadding(dp(14), 0, dp(14), 0);
+        filterChip.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showFilters(); }
+        });
+        LinearLayout.LayoutParams fcl = Ui.lp(Ui.WRAP, Ui.WRAP);
+        fcl.leftMargin = dp(8);
+        filterRow.addView(filterChip, fcl);
         LinearLayout.LayoutParams sl = Ui.lp(Ui.MATCH, Ui.WRAP);
         sl.setMargins(dp(16), dp(2), dp(16), dp(10));
         col.addView(filterRow, sl);
 
-        grid = new GridView(this);
-        grid.setHorizontalSpacing(dp(3));
-        grid.setVerticalSpacing(dp(3));
-        grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        grid = new SheetList(this);
+        grid.setDivider(null);
+        grid.setDividerHeight(0);
         grid.setPadding(dp(2), 0, dp(2), dp(96));
         grid.setClipToPadding(false);
         grid.setSelector(new android.graphics.drawable.ColorDrawable(0));
         grid.setAdapter(adapter);
-        grid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            public void onItemClick(AdapterView<?> parent, View view, int pos, long id) {
-                Photo p = shown.get(pos);
-                List<Photo> stack = stacks.get(p.id);
-                if (!selected.isEmpty() || !store.opt("tapPreview")) toggle(p);
-                else if (stack != null) new Viewer(MainActivity.this, stack, 0).show(); // swipe through the burst
-                else new Viewer(MainActivity.this, pos).show();
-            }
-        });
-        grid.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
-            public boolean onItemLongClick(AdapterView<?> parent, View view, int pos, long id) {
-                if (!store.opt("tapPreview") && selected.isEmpty()) new Viewer(MainActivity.this, pos).show();
-                else toggle(shown.get(pos));
-                return true;
-            }
-        });
         col.addView(grid, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
 
         // dock: format chip + one primary action, in the thumb zone
@@ -1021,6 +1167,36 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         refreshGrid();
     }
 
+    /** Adds a shot (or a whole burst) to the selection without ever removing it: S Pen drag-select. */
+    void addToSelection(String id) {
+        List<Photo> stack = stacks.get(id);
+        boolean changed = false;
+        if (stack != null) for (Photo q : stack) changed |= selected.add(q.id);
+        else changed = selected.add(id);
+        if (changed) refreshGrid();
+    }
+
+    /** Tap on a frame: opens it, or selects while selecting (or when "Tap opens the photo" is off). */
+    void cellTapped(int pos) {
+        if (pos < 0 || pos >= shown.size()) return;
+        Photo p = shown.get(pos);
+        List<Photo> stack = stacks.get(p.id);
+        if (!selected.isEmpty() || !store.opt("tapPreview")) toggle(p);
+        else if (stack != null) new Viewer(MainActivity.this, stack, 0).show(); // swipe through the burst
+        else new Viewer(MainActivity.this, pos).show();
+    }
+
+    void cellLongPressed(int pos) {
+        if (pos < 0 || pos >= shown.size()) return;
+        if (!store.opt("tapPreview") && selected.isEmpty()) new Viewer(MainActivity.this, pos).show();
+        else toggle(shown.get(pos));
+    }
+
+    /** S Pen button held while tapping: select, never open. */
+    void cellPenTapped(int pos) {
+        if (pos >= 0 && pos < shown.size()) toggle(shown.get(pos));
+    }
+
     // ---------------------------------------------------------------- bursts
 
     /** Collapsed bursts on screen: cover id to every shot in the burst, cover first. */
@@ -1032,14 +1208,18 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         return mul == 1 ? -1 : n;
     }
 
+    private boolean dateSort() {
+        String sort = store.sort();
+        return sort.equals(Store.SORTS[0]) || sort.equals(Store.SORTS[1]);
+    }
+
     /**
      * Shots in a row (consecutive file numbers in one folder, at most 2 s apart: the camera's
      * clock steps in 2 s) collapse into one stack. Only in date order, where a row means a burst.
      */
     private void groupBursts() {
         stacks.clear();
-        String sort = store.sort();
-        if (!store.opt("bursts") || !(sort.equals(Store.SORTS[0]) || sort.equals(Store.SORTS[1]))) return;
+        if (!store.opt("bursts") || !dateSort()) return;
         List<Photo> out = new ArrayList<Photo>();
         List<Photo> run = new ArrayList<Photo>();
         for (Photo p : shown) {
@@ -1047,7 +1227,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 Photo last = run.get(run.size() - 1);
                 int a = number(last), b = number(p);
                 boolean next = a >= 0 && b >= 0 && Math.abs(a - b) == 1 && last.folder.equals(p.folder)
-                        && Math.abs(last.time - p.time) <= 2000;
+                        && last.cam.equals(p.cam) && Math.abs(last.time - p.time) <= 2000;
                 if (!next) { flushRun(run, out); run = new ArrayList<Photo>(); }
             }
             run.add(p);
@@ -1067,18 +1247,252 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         }
     }
 
+    // ---------------------------------------------------------------- filters
+
+    static final String[] FILTERS = { "Picks", "Hide rejects", "RAW+JPG", "JPG only", "RAW only", "Turned by you", "Bursts", "With a place" };
+
+    private Set<String> filters() {
+        Set<String> f = new HashSet<String>();
+        String v = store.str("filters");
+        if (v != null) for (String k : v.split("\\|")) if (k.length() > 0) f.add(k);
+        return f;
+    }
+
+    private void showFilters() {
+        final List<String> items = new ArrayList<String>(java.util.Arrays.asList(FILTERS));
+        final List<Cameras.Cam> cams = Cameras.all(store);
+        if (cams.size() > 1) for (Cameras.Cam c : cams) items.add("Camera: " + c.label());
+        final Set<String> f = filters();
+        boolean[] on = new boolean[items.size()];
+        for (int i = 0; i < items.size(); i++) on[i] = f.contains(i < FILTERS.length ? items.get(i) : "cam:" + cams.get(i - FILTERS.length).id);
+        new AlertDialog.Builder(this).setTitle("Show")
+                .setMultiChoiceItems(items.toArray(new String[0]), on, new DialogInterface.OnMultiChoiceClickListener() {
+                    public void onClick(DialogInterface d, int which, boolean checked) {
+                        String k = which < FILTERS.length ? items.get(which) : "cam:" + cams.get(which - FILTERS.length).id;
+                        if (checked) f.add(k); else f.remove(k);
+                    }
+                })
+                .setPositiveButton("Done", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) { saveFilters(f); }
+                })
+                .setNeutralButton("Clear", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) { saveFilters(new HashSet<String>()); }
+                }).show();
+    }
+
+    private void saveFilters(Set<String> f) {
+        StringBuilder b = new StringBuilder();
+        for (String k : f) b.append(k).append('|');
+        store.setStr("filters", b.toString());
+        refreshGrid();
+        grid.setSelection(0);
+    }
+
+    private boolean passes(Photo p, Set<String> f) {
+        if (f.isEmpty()) return true;
+        int flag = store.flag(p.id);
+        if (f.contains("Picks") && flag != 1) return false;
+        if (f.contains("Hide rejects") && flag == -1) return false;
+        boolean anyType = f.contains("RAW+JPG") || f.contains("JPG only") || f.contains("RAW only");
+        if (anyType) {
+            boolean both = p.hasJpg() && p.hasRaw();
+            if (!((f.contains("RAW+JPG") && both) || (f.contains("JPG only") && p.hasJpg() && !p.hasRaw())
+                    || (f.contains("RAW only") && p.hasRaw() && !p.hasJpg()))) return false;
+        }
+        if (f.contains("Turned by you") && store.rotation(p.id) == 0) return false;
+        if (f.contains("With a place") && store.gps(p.id) == null) return false;
+        boolean anyCam = false, camOk = false;
+        for (String k : f) if (k.startsWith("cam:")) { anyCam = true; camOk |= k.substring(4).equals(p.cam); }
+        return !anyCam || camOk;
+    }
+
+    // ---------------------------------------------------------------- shoots
+
+    private static final long SHOOT_GAP = 2 * 3600 * 1000L;
+
+    /** Rows of the contact sheet: a shoot heading, or up to "columns" frames. */
+    private static final class Row {
+        Shoot head;
+        int from, to; // frames shown[from..to)
+    }
+
+    static final class Shoot {
+        String key;
+        long start, end;
+        int count;
+        String cam;
+        double lat, lon;
+        boolean hasPlace;
+        int from, to;
+    }
+
+    private final List<Row> rows = new ArrayList<Row>();
+
+    private String shootTitle(Shoot s) { return store.str("shoot:" + s.key); }
+
+    /** Splits the sheet into shoots (a new one after a two-hour break) and rows of frames. */
+    private void buildRows() {
+        rows.clear();
+        int cols = Math.max(1, store.columns());
+        boolean shoots = store.opt("shoots") && dateSort() && shown.size() > 0;
+        int i = 0;
+        while (i < shown.size()) {
+            int j = i + 1;
+            if (shoots) {
+                while (j < shown.size() && Math.abs(last(shown.get(j - 1)) - first(shown.get(j))) <= SHOOT_GAP
+                        && shown.get(j).cam.equals(shown.get(i).cam)) j++;
+                Shoot sh = new Shoot();
+                sh.from = i;
+                sh.to = j;
+                sh.cam = shown.get(i).cam;
+                sh.start = Math.min(first(shown.get(i)), first(shown.get(j - 1)));
+                sh.end = Math.max(last(shown.get(i)), last(shown.get(j - 1)));
+                sh.key = sh.cam + ":" + (Math.min(first(shown.get(i)), first(shown.get(j - 1))) / 60000);
+                double la = 0, lo = 0;
+                int n = 0;
+                for (int k = i; k < j; k++) {
+                    List<Photo> st = stacks.get(shown.get(k).id);
+                    sh.count += st != null ? st.size() : 1;
+                    double[] g = store.gps(shown.get(k).id);
+                    if (g != null) { la += g[0]; lo += g[1]; n++; }
+                }
+                if (n > 0) { sh.lat = la / n; sh.lon = lo / n; sh.hasPlace = true; }
+                Row h = new Row();
+                h.head = sh;
+                rows.add(h);
+            } else {
+                j = shown.size();
+            }
+            for (int k = i; k < j; k += cols) {
+                Row r = new Row();
+                r.from = k;
+                r.to = Math.min(j, k + cols);
+                rows.add(r);
+            }
+            i = j;
+        }
+    }
+
+    /** Earliest and latest time of a frame (a burst spans its shots). */
+    private long first(Photo p) {
+        List<Photo> st = stacks.get(p.id);
+        long t = p.time;
+        if (st != null) for (Photo q : st) t = Math.min(t, q.time);
+        return t;
+    }
+
+    private long last(Photo p) {
+        List<Photo> st = stacks.get(p.id);
+        long t = p.time;
+        if (st != null) for (Photo q : st) t = Math.max(t, q.time);
+        return t;
+    }
+
+    /** Tap on a shoot heading: select the whole shoot (or clear it). */
+    private void toggleShoot(Shoot sh) {
+        boolean allIn = true;
+        List<String> ids = new ArrayList<String>();
+        for (int k = sh.from; k < sh.to && k < shown.size(); k++) {
+            List<Photo> st = stacks.get(shown.get(k).id);
+            if (st != null) for (Photo q : st) ids.add(q.id); else ids.add(shown.get(k).id);
+        }
+        for (String id : ids) allIn &= selected.contains(id);
+        for (String id : ids) if (allIn) selected.remove(id); else selected.add(id);
+        refreshGrid();
+    }
+
+    private void shootMenu(final Shoot sh) {
+        List<String> items = new ArrayList<String>();
+        items.add("Name this shoot");
+        if (sh.hasPlace) items.add("Open in Maps");
+        items.add("Select all of it");
+        final String[] arr = items.toArray(new String[0]);
+        new AlertDialog.Builder(this).setTitle(shootLabel(sh))
+                .setItems(arr, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        if (arr[w].startsWith("Name")) renameShoot(sh);
+                        else if (arr[w].startsWith("Open")) Geo.openMap(MainActivity.this, sh.lat, sh.lon, shootLabel(sh));
+                        else toggleShoot(sh);
+                    }
+                }).show();
+    }
+
+    private void renameShoot(final Shoot sh) {
+        final EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setHint("e.g. Old town, day 2");
+        String t = shootTitle(sh);
+        if (t != null) e.setText(t);
+        LinearLayout l = Ui.column(this);
+        l.setPadding(dp(24), dp(8), dp(24), 0);
+        l.addView(e);
+        new AlertDialog.Builder(this).setTitle("Name this shoot").setView(l)
+                .setPositiveButton("Save", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        String v = e.getText().toString().trim();
+                        store.setStr("shoot:" + sh.key, v.length() == 0 ? null : v);
+                        refreshGrid();
+                    }
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private String shootDate(Shoot sh) {
+        Cameras.Cam c = Cameras.get(store, sh.cam);
+        long off = c == null ? 0 : c.offset;
+        java.text.SimpleDateFormat day = new java.text.SimpleDateFormat("EEE d MMM yyyy", Locale.getDefault());
+        java.text.SimpleDateFormat hm = new java.text.SimpleDateFormat("HH:mm", Locale.getDefault());
+        return day.format(new java.util.Date(sh.start)) + ", " + hm.format(new java.util.Date(sh.start)) + "–" + hm.format(new java.util.Date(sh.end));
+    }
+
+    private String shootLabel(Shoot sh) {
+        String t = shootTitle(sh);
+        return t != null ? t : shootDate(sh);
+    }
+
+    private final Map<String, String> places = new HashMap<String, String>();
+    private final Set<String> placeAsked = new HashSet<String>();
+
+    /** Town for a shoot's place, looked up in the background once. */
+    private String place(final Shoot sh) {
+        if (!sh.hasPlace) return null;
+        final String k = String.format(Locale.US, "%.2f,%.2f", sh.lat, sh.lon);
+        if (places.containsKey(k)) return places.get(k);
+        if (placeAsked.add(k))
+            new Thread(new Runnable() {
+                public void run() {
+                    final String n = Geo.placeName(MainActivity.this, sh.lat, sh.lon);
+                    if (n != null) ui.post(new Runnable() { public void run() { places.put(k, n); adapter.notifyDataSetChanged(); } });
+                }
+            }, "place").start();
+        return null;
+    }
+
+    // ---------------------------------------------------------------- refresh
+
     void refreshGrid() {
         if (grid == null) return;
-        grid.setNumColumns(store.columns());
         shown.clear();
         boolean onlyNew = store.onlyNew();
+        Set<String> f = filters();
         for (Photo p : all)
-            if (!onlyNew || !store.isPhotoImported(p) || selected.contains(p.id))
+            if ((!onlyNew || !store.isPhotoImported(p) || selected.contains(p.id)) && passes(p, f))
                 shown.add(p);
         sortShown();
-        groupBursts();
+        if (f.contains("Bursts")) {
+            groupBursts();
+            List<Photo> keep = new ArrayList<Photo>();
+            for (Photo p : shown) if (stacks.containsKey(p.id)) keep.add(p);
+            shown.clear();
+            shown.addAll(keep);
+        } else {
+            groupBursts();
+        }
+        buildRows();
         adapter.notifyDataSetChanged();
-        sortChip.setText(store.sort() + "  \u25BE");
+        sortChip.setText(store.sort() + "  ▾");
+        filterChip.setText(f.isEmpty() ? "Filter" : "Filter " + f.size());
+        filterChip.setTextColor(f.isEmpty() ? Ui.TEXT : Ui.MARKER);
 
         segAll.setBackground(onlyNew ? null : Ui.round(Ui.LINE, dp(20)));
         segAll.setTextColor(onlyNew ? Ui.SECONDARY : Ui.TEXT);
@@ -1089,8 +1503,6 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         boolean selecting = !selected.isEmpty();
         connRow.setVisibility(selecting ? View.GONE : View.VISIBLE);
         selRow.setVisibility(selecting ? View.VISIBLE : View.GONE);
-        int notOnPhone = 0;
-        for (Photo p : all) if (!store.isPhotoImported(p)) notOnPhone++;
         if (selecting) {
             title.setText(selected.size() + " selected");
             long bytes = 0;
@@ -1098,10 +1510,19 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 if (selected.contains(p.id))
                     for (Importer.Job j : jobsFor(p, store.format())) bytes += j.size;
             sub.setText(mb(bytes) + " as " + store.format());
-        } else if (everListed) {
-            title.setText(all.size() + (all.size() == 1 ? " shot" : " shots"));
-            sub.setText(all.isEmpty() ? "The card is empty" : notOnPhone == 0 ? "All on your phone" : notOnPhone + " not on your phone yet");
+        } else if (link.isUp() && Hub.liveCam != null) {
+            int live = 0;
+            for (Photo p : all) if (thumbs.live(p)) live++;
+            int notOnPhone = newOnCamera();
+            title.setText(live + (live == 1 ? " shot on " : " shots on ") + cameraLabel());
+            sub.setText(live == 0 ? "The card is empty" : notOnPhone == 0 ? "All on your phone" : notOnPhone + " not on your phone yet");
+        } else if (!all.isEmpty()) {
+            title.setText("Library");
+            int onPhone = 0;
+            for (Photo p : all) if (store.anyImported(p)) onPhone++;
+            sub.setText(all.size() + " shots, " + onPhone + " on this phone. Connect to get the rest");
         }
+        if (!link.isUp() && pollFails == 0 && userDisconnected) setConn(Ui.SECONDARY, "Not connected");
         updateDock();
     }
 
@@ -1114,38 +1535,440 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         } else if (queued > 0) {
             primaryBtn.setText(sheet.dockLabel());
             Ui.setPrimaryEnabled(primaryBtn, true);
+        } else if (!link.isUp()) {
+            primaryBtn.setText(store.ssid() == null ? "Set up a camera" : "Connect to " + cameraLabel());
+            Ui.setPrimaryEnabled(primaryBtn, true);
         } else {
-            int n = 0;
-            for (Photo p : all) if (!store.isPhotoImported(p)) n++;
+            int n = newOnCamera();
             primaryBtn.setText(n > 0 ? "Get " + n + " new" : everListed ? "All on your phone" : "Get");
             Ui.setPrimaryEnabled(primaryBtn, n > 0);
         }
     }
 
     private class Adapter extends BaseAdapter {
-        public int getCount() { return shown.size(); }
-        public Object getItem(int i) { return shown.get(i); }
+        public int getCount() { return rows.size(); }
+        public Object getItem(int i) { return rows.get(i); }
         public long getItemId(int i) { return i; }
+        public int getViewTypeCount() { return 2; }
+        public int getItemViewType(int i) { return rows.get(i).head != null ? 0 : 1; }
+        public boolean isEnabled(int i) { return false; } // cells and headings handle their own taps
 
         public View getView(int pos, View convert, ViewGroup parent) {
-            FrameCell c = convert instanceof FrameCell ? (FrameCell) convert : new FrameCell(MainActivity.this);
-            Photo p = shown.get(pos);
-            thumbs.thumb(p, c.image, store.opt("bigThumbs"));
-            boolean queued = importer.isPending(p.id + ".JPG") || importer.isPending(p.id + ".ARW");
-            List<Photo> stack = stacks.get(p.id);
-            String badge = p.badge();
-            boolean sel = selected.contains(p.id), onPhone = store.isPhotoImported(p);
-            if (stack != null) { // a burst: count on the label, selected/on phone only when all of it is
-                badge = stack.size() + " shots  " + badge;
-                for (Photo q : stack) {
-                    sel &= selected.contains(q.id);
-                    onPhone &= store.isPhotoImported(q);
-                    queued |= importer.isPending(q.id + ".JPG") || importer.isPending(q.id + ".ARW");
+            Row r = rows.get(pos);
+            return r.head != null ? heading(r.head, convert) : frames(r, convert);
+        }
+    }
+
+    private View heading(final Shoot sh, View convert) {
+        LinearLayout v = convert instanceof LinearLayout && "head".equals(convert.getTag()) ? (LinearLayout) convert : null;
+        TextView t1, t2;
+        if (v == null) {
+            v = Ui.column(this);
+            v.setTag("head");
+            v.setPadding(dp(12), dp(18), dp(12), dp(8));
+            t1 = Ui.text(this, 15, Ui.TEXT, true);
+            t2 = Ui.text(this, 12.5f, Ui.SECONDARY, false);
+            t2.setPadding(0, dp(3), 0, 0);
+            v.addView(t1);
+            v.addView(t2);
+        } else {
+            t1 = (TextView) v.getChildAt(0);
+            t2 = (TextView) v.getChildAt(1);
+        }
+        String title = shootTitle(sh);
+        String pl = place(sh);
+        t1.setText(title != null ? title : pl != null ? pl : shootDate(sh));
+        StringBuilder b = new StringBuilder();
+        if (title != null || pl != null) b.append(shootDate(sh)).append(" · ");
+        b.append(sh.count).append(sh.count == 1 ? " shot" : " shots");
+        if (title != null && pl != null) b.append(" · ").append(pl);
+        if (Cameras.all(store).size() > 1) {
+            Cameras.Cam c = Cameras.get(store, sh.cam);
+            if (c != null) b.append(" · ").append(c.label());
+        }
+        t2.setText(b.toString());
+        v.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { toggleShoot(sh); } });
+        v.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View x) { shootMenu(sh); return true; } });
+        return v;
+    }
+
+    private View frames(Row r, View convert) {
+        int cols = Math.max(1, store.columns());
+        LinearLayout row = convert instanceof LinearLayout && "row".equals(convert.getTag()) && ((LinearLayout) convert).getChildCount() == cols
+                ? (LinearLayout) convert : null;
+        if (row == null) {
+            row = Ui.row(this);
+            row.setTag("row");
+            row.setPadding(0, 0, 0, dp(3));
+            for (int k = 0; k < cols; k++) {
+                FrameCell c = new FrameCell(this);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.WRAP, 1);
+                if (k > 0) lp.leftMargin = dp(3);
+                row.addView(c, lp);
+            }
+        }
+        for (int k = 0; k < cols; k++) {
+            FrameCell c = (FrameCell) row.getChildAt(k);
+            int pos = r.from + k;
+            if (pos >= r.to) {
+                c.setVisibility(View.INVISIBLE);
+                c.position = -1;
+                continue;
+            }
+            c.setVisibility(View.VISIBLE);
+            bindCell(c, pos);
+        }
+        return row;
+    }
+
+    private void bindCell(final FrameCell c, final int pos) {
+        Photo p = shown.get(pos);
+        c.position = pos;
+        c.photo = p;
+        thumbs.thumb(p, c.image, store.opt("bigThumbs"));
+        boolean queued = importer.isPending(p.id + ".JPG") || importer.isPending(p.id + ".ARW");
+        List<Photo> stack = stacks.get(p.id);
+        String badge = p.badge();
+        boolean sel = selected.contains(p.id), onPhone = store.isPhotoImported(p), live = thumbs.live(p);
+        if (stack != null) { // a burst: count on the label, selected/on phone only when all of it is
+            badge = stack.size() + " shots  " + badge;
+            for (Photo q : stack) {
+                sel &= selected.contains(q.id);
+                onPhone &= store.isPhotoImported(q);
+                queued |= importer.isPending(q.id + ".JPG") || importer.isPending(q.id + ".ARW");
+            }
+        }
+        boolean away = !onPhone && !live && !store.anyImported(p);
+        if (away) badge = "On camera";
+        c.bind(p.id, badge, store.opt("badges") || stack != null || away, sel, onPhone, queued, store.flag(p.id), away);
+        c.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { cellTapped(c.position); } });
+        c.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { cellLongPressed(c.position); return true; } });
+    }
+
+    // ---------------------------------------------------------------- S Pen: hover preview
+
+    private android.widget.PopupWindow hoverCard;
+    private final Runnable hoverShow = new Runnable() { public void run() { showHoverCard(); } };
+    private FrameCell hoverCell;
+
+    /** The pen hovers over a frame: after a moment a bigger preview floats beside it. */
+    void penHover(FrameCell c, boolean enter) {
+        if (enter) {
+            if (c == hoverCell) return;
+            hidePenHover();
+            hoverCell = c;
+            ui.postDelayed(hoverShow, 450);
+        } else if (c == hoverCell) {
+            hidePenHover();
+        }
+    }
+
+    void hidePenHover() {
+        ui.removeCallbacks(hoverShow);
+        hoverCell = null;
+        if (hoverCard != null) { hoverCard.dismiss(); hoverCard = null; }
+    }
+
+    private void showHoverCard() {
+        FrameCell c = hoverCell;
+        if (c == null || c.photo == null || !c.isAttachedToWindow()) return;
+        int side = Math.min(getResources().getDisplayMetrics().widthPixels * 7 / 10, dp(320));
+        FrameLayout box = new FrameLayout(this);
+        box.setBackground(Ui.round(Ui.SURFACE, dp(16)));
+        box.setPadding(dp(6), dp(6), dp(6), dp(6));
+        ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        box.addView(iv, new FrameLayout.LayoutParams(side, side * 2 / 3));
+        thumbs.preview(c.photo, iv, side);
+        hoverCard = new android.widget.PopupWindow(box, Ui.WRAP, Ui.WRAP, false);
+        hoverCard.setTouchable(false);
+        int[] at = new int[2];
+        c.getLocationOnScreen(at);
+        int w = getResources().getDisplayMetrics().widthPixels;
+        int x = Math.max(dp(8), Math.min(w - side - dp(20), at[0] + c.getWidth() / 2 - side / 2));
+        int y = at[1] - side * 2 / 3 - dp(24);
+        if (y < dp(60)) y = at[1] + c.getHeight() + dp(8);
+        hoverCard.showAtLocation(grid, Gravity.NO_GRAVITY, x, y);
+    }
+
+    // ---------------------------------------------------------------- More
+
+    private void showMore() {
+        final List<String> items = new ArrayList<String>();
+        final List<Runnable> acts = new ArrayList<Runnable>();
+        items.add("Cameras");
+        acts.add(new Runnable() { public void run() { showCameras(); } });
+        int picks = 0, rejects = 0;
+        for (Photo p : all) {
+            if (!thumbs.live(p)) continue;
+            int f = store.flag(p.id);
+            if (f == 1 && !store.isPhotoImported(p)) picks++;
+            if (f == -1) rejects++;
+        }
+        if (picks > 0) {
+            items.add("Get " + picks + (picks == 1 ? " pick" : " picks"));
+            acts.add(new Runnable() { public void run() {
+                int n = 0;
+                for (Photo p : all) if (thumbs.live(p) && store.flag(p.id) == 1 && !store.isPhotoImported(p)) n += enqueue(p);
+                if (n == 0) toast("The picks are already on your phone");
+            } });
+        }
+        if (rejects > 0) {
+            final int r = rejects;
+            items.add("Delete " + rejects + (rejects == 1 ? " reject" : " rejects") + " from the camera");
+            acts.add(new Runnable() { public void run() {
+                selected.clear();
+                for (Photo p : all) if (thumbs.live(p) && store.flag(p.id) == -1) selected.add(p.id);
+                confirmDelete();
+            } });
+        }
+        if (store.opt("location")) {
+            items.add(TrackService.running() ? "Stop recording location" : "Record location while away from the camera");
+            acts.add(new Runnable() { public void run() { toggleTrack(); } });
+        }
+        if (link.isUp() && Hub.liveCam != null) {
+            items.add("Update the camera app");
+            acts.add(new Runnable() { public void run() { updateCamera(true); } });
+            items.add("Disconnect from " + cameraLabel());
+            acts.add(new Runnable() { public void run() { disconnectCamera(); } });
+        } else if (store.ssid() != null) {
+            items.add("Connect to " + cameraLabel());
+            acts.add(new Runnable() { public void run() { attempts = 0; connect(); } });
+        }
+        items.add("Check for updates");
+        acts.add(new Runnable() { public void run() { checkForUpdates(true); } });
+        new AlertDialog.Builder(this).setItems(items.toArray(new String[0]), new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface d, int w) { acts.get(w).run(); }
+        }).show();
+    }
+
+    void toggleTrack() {
+        if (TrackService.running()) {
+            TrackService.stop(this);
+            toast("Stopped recording location");
+            return;
+        }
+        if (!Geo.allowed(this)) {
+            requestPermissions(new String[] { "android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION" }, 2);
+            toast("Allow location first, then start it again");
+            return;
+        }
+        TrackService.start(this);
+        toast("Recording location for 6 hours. Shots you take now get their place when you import them");
+    }
+
+    /** Closes AlphaLink on the camera (its Wi-Fi goes off) and lets the phone go back to its own network. */
+    void disconnectCamera() {
+        userDisconnected = true;
+        stopPolling();
+        new Thread(new Runnable() {
+            public void run() {
+                try { link.get("/api/stop", 3000); } catch (Exception ignored) {}
+                ui.post(new Runnable() {
+                    public void run() {
+                        link.disconnect();
+                        Hub.liveCam = null;
+                        setConn(Ui.SECONDARY, "Not connected");
+                        refreshGrid();
+                    }
+                });
+            }
+        }, "disconnect").start();
+    }
+
+    // ---------------------------------------------------------------- cameras
+
+    void showCameras() {
+        final List<Cameras.Cam> cams = Cameras.all(store);
+        if (cams.isEmpty()) {
+            toast("Tap your phone on a camera's N mark to add it");
+            return;
+        }
+        String[] names = new String[cams.size()];
+        java.text.DateFormat df = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM);
+        for (int i = 0; i < cams.size(); i++) {
+            Cameras.Cam c = cams.get(i);
+            boolean on = c.id.equals(Hub.liveCam) && link.isUp();
+            names[i] = c.label() + (on ? "  (connected)" : "") + "\n" + c.shots + " shots"
+                    + (c.lastSeen > 0 ? ", last seen " + df.format(new java.util.Date(c.lastSeen)) : "")
+                    + (c.version != null && c.version.length() > 0 ? ", app " + c.version : "");
+        }
+        new AlertDialog.Builder(this).setTitle("Cameras")
+                .setItems(names, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) { cameraMenu(cams.get(w)); }
+                })
+                .setPositiveButton("Add a camera", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) { toast("Tap your phone on the new camera's N mark, with AlphaLink open on it"); }
+                }).show();
+    }
+
+    private void cameraMenu(final Cameras.Cam c) {
+        final boolean on = c.id.equals(Hub.liveCam) && link.isUp();
+        final String[] items = { "Rename", on ? "Disconnect" : "Connect", "Forget this camera" };
+        new AlertDialog.Builder(this).setTitle(c.label())
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        if (w == 0) renameCamera(c);
+                        else if (w == 1) {
+                            if (on) disconnectCamera();
+                            else { link.disconnect(); store.setStr("camera", c.id); attempts = 0; connect(); }
+                        } else forgetCamera(c);
+                    }
+                }).show();
+    }
+
+    private void renameCamera(final Cameras.Cam c) {
+        final EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setText(c.name != null ? c.name : "");
+        e.setHint(c.label());
+        LinearLayout l = Ui.column(this);
+        l.setPadding(dp(24), dp(8), dp(24), 0);
+        l.addView(e);
+        new AlertDialog.Builder(this).setTitle("Name this camera").setView(l)
+                .setMessage("Used on screen and for its folder in Pictures/AlphaLink (new files only).")
+                .setPositiveButton("Save", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        Cameras.Cam fresh = Cameras.get(store, c.id);
+                        if (fresh == null) return;
+                        String v = e.getText().toString().trim();
+                        fresh.name = v.length() == 0 ? null : v;
+                        Cameras.put(store, fresh);
+                        refreshGrid();
+                        if (link.isUp()) setConn(Ui.OK, connectedText());
+                    }
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void forgetCamera(final Cameras.Cam c) {
+        new AlertDialog.Builder(this).setTitle("Forget " + c.label() + "?")
+                .setMessage("Its Wi-Fi details, shot list, picks and places go. Photos already on the phone stay in your gallery.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Forget", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        if (c.id.equals(Hub.liveCam)) disconnectCamera();
+                        store.forgetCamera(c.id);
+                        Library.forget(c.id);
+                        Cameras.remove(store, c.id);
+                        all = new ArrayList<Photo>();
+                        for (Photo p : Library.loadAll(store)) all.add(p);
+                        selected.clear();
+                        refreshGrid();
+                        if (store.ssid() == null && all.isEmpty()) show(firstRun);
+                    }
+                }).show();
+    }
+
+    // ---------------------------------------------------------------- updates
+
+    private Updates.Release release;
+
+    /** Looks for a newer AlphaLink on GitHub (once a day, or now when asked). */
+    void checkForUpdates(final boolean asked) {
+        if (!asked && (!store.opt("autoUpdate") || !Updates.due(store))) return;
+        if (asked) toast("Checking for updates");
+        new Thread(new Runnable() {
+            public void run() {
+                final Updates.Release r = Updates.latest(MainActivity.this);
+                if (r != null && r.cameraUrl != null) {
+                    java.io.File have = Updates.cameraApk(MainActivity.this);
+                    String keptFor = store.str("update.cameraApk");
+                    if (have == null || !r.version.equals(keptFor)) { // keep it here: the camera has no internet
+                        try { Updates.download(MainActivity.this, r.cameraUrl, "AlphaLink-camera.apk"); store.setStr("update.cameraApk", r.version); } catch (Exception ignored) {}
+                    }
+                }
+                ui.post(new Runnable() {
+                    public void run() {
+                        release = r;
+                        if (r == null) { if (asked) toast("Couldn't reach GitHub. Check the internet connection"); return; }
+                        boolean newer = r.phoneUrl != null && Updates.compare(r.version, Updates.installedVersion(MainActivity.this)) > 0;
+                        if (newer) offerPhoneUpdate(r);
+                        else if (asked) toast("AlphaLink " + Updates.installedVersion(MainActivity.this) + " is the latest");
+                        offerCameraUpdate();
+                    }
+                });
+            }
+        }, "updates").start();
+    }
+
+    private void offerPhoneUpdate(final Updates.Release r) {
+        String notes = r.notes == null ? "" : r.notes.replaceAll("(?s)<[^>]*>", "").replaceAll("[#*`|]", "").trim();
+        if (notes.length() > 700) notes = notes.substring(0, 700) + "…";
+        new AlertDialog.Builder(this).setTitle("AlphaLink " + r.version + " is available")
+                .setMessage(notes)
+                .setNegativeButton("Later", null)
+                .setPositiveButton("Update", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) { installPhone(r); }
+                }).show();
+    }
+
+    private void installPhone(final Updates.Release r) {
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            toast("Allow AlphaLink to install updates, then tap Update again");
+            startActivity(new Intent("android.settings.MANAGE_UNKNOWN_APP_SOURCES", Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        toast("Downloading AlphaLink " + r.version);
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    java.io.File apk = Updates.download(MainActivity.this, r.phoneUrl, "AlphaLink-phone.apk");
+                    Updates.install(MainActivity.this, apk);
+                } catch (final Exception e) {
+                    ui.post(new Runnable() { public void run() { toast("Update failed: " + e.getMessage()); } });
                 }
             }
-            c.bind(p.id, badge, store.opt("badges") || stack != null, sel, onPhone, queued);
-            return c;
+        }, "install").start();
+    }
+
+    private void installResult(Intent i) {
+        int status = i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999);
+        if (status == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (confirm != null) startActivity(confirm);
+        } else if (status != android.content.pm.PackageInstaller.STATUS_SUCCESS) {
+            String m = i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE);
+            toast("Update not installed" + (m != null ? ": " + m : ""));
         }
+    }
+
+    private boolean cameraOffered;
+
+    /** Once per connection: the camera runs an older AlphaLink than the one kept on the phone. */
+    void offerCameraUpdate() {
+        if (cameraOffered || !link.isUp() || Hub.liveCam == null) return;
+        String kept = store.str("update.cameraApk");
+        if (kept == null || Updates.cameraApk(this) == null) return;
+        String cam = cameraVersion != null ? cameraVersion : "3.2";
+        if (Updates.compare(kept, cam) <= 0) return;
+        cameraOffered = true;
+        new AlertDialog.Builder(this).setTitle("Update AlphaLink on " + cameraLabel() + "?")
+                .setMessage("The camera has " + cam + ", and " + kept + " is ready on this phone. It's sent over the camera's Wi-Fi.")
+                .setNegativeButton("Later", null)
+                .setPositiveButton("Update camera", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) { updateCamera(false); }
+                }).show();
+    }
+
+    void updateCamera(final boolean asked) {
+        final java.io.File apk = Updates.cameraApk(this);
+        if (apk == null) {
+            toast("No camera update on this phone yet. Connect the phone to the internet and check for updates");
+            if (asked) checkForUpdates(true);
+            return;
+        }
+        toast("Sending the update to the camera");
+        new Thread(new Runnable() {
+            public void run() {
+                final String m = Updates.pushToCamera(link, apk);
+                ui.post(new Runnable() {
+                    public void run() {
+                        new AlertDialog.Builder(MainActivity.this).setTitle("Camera update").setMessage(m).setPositiveButton("OK", null).show();
+                    }
+                });
+            }
+        }, "camera-update").start();
     }
 
     // ---------------------------------------------------------------- snackbar, dialogs
