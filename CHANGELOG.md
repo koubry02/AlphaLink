@@ -2,6 +2,14 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 4.1
+
+- **Every menu is a page now,** in AlphaLink's look: More, Cameras, each camera, Filter, Sort, a shoot, camera Wi-Fi. Questions (delete, forget, updates) come up as cards from the bottom instead of system dialogs.
+- **Settings are grouped into topics** (Getting shots, Gallery, Location, Cameras and connection, Battery, Updates, Google Photos, Feedback, About), each on its own page, with the current choice shown on the list.
+- Format, folders, sort and columns are picked from pages that explain each option.
+- A camera's page shows its model, app version, Wi-Fi, shot count and clock difference, and you rename it right there.
+- About page with the open-source work AlphaLink builds on.
+
 ## 4.0
 
 - **Library:** the gallery works without the camera, from what the phone remembers of each card.

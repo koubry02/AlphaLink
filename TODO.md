@@ -28,6 +28,10 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [x] Phone: S Pen (hover preview, button-tap select, button-drag select)
 - [x] Phone: Battery saver setting
 
+## 4.1 (released)
+- [x] Menus as pages in AlphaLink's look; questions as bottom cards
+- [x] Settings grouped into topic pages; About page with credits
+
 ## Batch 2 (editor)
 - [ ] Switch the license to AGPL-3.0
 - [ ] Editor engine: RapidRAW (Rust) over JNI, engine only, AlphaLink's own interface

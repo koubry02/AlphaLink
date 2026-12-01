@@ -7,27 +7,15 @@ Photos from a Sony α5100 to an Android phone: tap the N mark, pick the shots, k
 | `AlphaLink-camera.apk` | The camera, with [PMCA-RE RELOADED](https://github.com/masterflai/pmca-re-reloaded) |
 | `AlphaLink-phone.apk` | The phone (Android 12 or newer, with NFC) |
 
-Both install over 3.x and keep your settings. From now on the phone app tells you about new versions itself.
+### New in 4.1
 
-### New in 4.0
+- **Every menu is a page,** in AlphaLink's own look: More, Cameras, each camera, Filter, Sort, a shoot, camera Wi-Fi. Questions such as delete, forget and updates come up as cards from the bottom.
+- **Settings grouped into topics:** Getting shots, Gallery, Location, Cameras and connection, Battery, Updates, Google Photos, Feedback and About. Each has its own page, and the list shows what's set.
+- Format, folders, sort and columns are chosen on pages that explain each option.
+- Each camera's page shows its model, app version, Wi-Fi, shots and clock difference, and you rename it there.
 
-- **Library:** browse every card the phone has seen, with or without the camera. Shots still on a camera show dimmed.
-- **Several cameras,** each with its own name, history and folder. Disconnect or forget a camera from the phone.
-- **Shoots:** shots group by time, under headings you can name. Tap a heading to select the whole shoot.
-- **Filters** by type, pick, rotation, burst, place and camera.
-- **Pick and reject** in the viewer. Get only the picks; delete the rejects from the camera.
-- **Location:** each shot gets the phone's position from when it was taken. Open it in Maps. Shared copies leave it out. **Record location** (More) covers shots taken without the app open.
-- **Folders:** by camera and day (new default), by type as before, or one folder. Settings, Folders.
-- **S Pen:** hover a thumbnail for a bigger preview; hold the pen button and tap to select, or drag to select many.
-- **Updates:** the phone app updates from this page. It also keeps the newest camera app and sends it to the camera over Wi-Fi, if the camera allows installs.
-- **Camera:** deletes go through its own image database first. It closes itself after 10 idle minutes (3 under 20% battery) and dims while sending.
-- **Low camera battery:** under 20%, one file at a time; under 10%, transfers pause after the current file.
-- **Battery saver** setting on the phone.
+The camera app only changes its version number in 4.1. If 4.0 is already on the camera, you don't need to reinstall it.
 
-### Good to know
-
-- Install the camera app with the computer this once. Updates over Wi-Fi need 4.0 on the camera, plus a camera that allows installs.
-- After your first delete from the phone, AlphaLink says whether the camera's image database took it. Check playback once.
-- Checksums are in `SHA256SUMS.txt`.
+Everything from 4.0 (library, several cameras, shoots, filters, picks, location, S Pen, updates) is in the [4.0 notes](https://github.com/koubry02/AlphaLink/releases/tag/v4.0).
 
 AlphaLink is an independent project, not made or endorsed by Sony.
