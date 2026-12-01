@@ -495,9 +495,9 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                         testResult = "No update access: " + RootExec.lastError();
                     } else {
                         String out = RootExec.selfTest(MainActivity.this);
-                        if (out == null) testResult = "Helper loaded, but no reply. Turn telnet on once in Tweak, then retry";
-                        else if (out.contains("uid=0")) testResult = "Update access works. " + out.replace('\n', ' ');
-                        else testResult = "Ran, but not as the system: " + out.replace('\n', ' ');
+                        if (out == null) testResult = "Helper loaded, but the command didn't run. Turn telnet on once in Tweak, then retry";
+                        else if (RootExec.rootConfirmed(out)) testResult = "Update access works: " + RootExec.rootSummary(out);
+                        else testResult = "Command ran but not as the system: " + RootExec.rootSummary(out);
                     }
                     refresh();
                 }

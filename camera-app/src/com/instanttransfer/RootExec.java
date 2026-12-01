@@ -73,7 +73,9 @@ final class RootExec {
             if (out.exists() && !out.delete()) return null;
             String path = out.getPath();
             if (run(c, "true") < 0) return null; // bus not usable: don't wait
-            run(c, "(id; echo ' | '; uname -a) > " + path + " 2>&1; chmod 666 " + path);
+            // /proc/self/status always exists and its Uid line shows who the command runs as
+            // (this busybox has no "id" applet); uname is kept just to show the command ran
+            run(c, "(cat /proc/self/status; echo '==='; uname -a) > " + path + " 2>&1; chmod 666 " + path);
             for (int i = 0; i < 40; i++) {   // the bus hands it on; give it a couple of seconds
                 if (out.exists() && out.length() > 0) {
                     Thread.sleep(150);        // let the write finish
@@ -86,6 +88,30 @@ final class RootExec {
             Log.e("RootExec selfTest", t);
             return null;
         }
+    }
+
+    /** True when a self-test result shows the command ran as the system (uid 0). */
+    static boolean rootConfirmed(String out) {
+        if (out == null) return false;
+        for (String line : out.split("\n")) {
+            String l = line.trim();
+            if (l.startsWith("Uid:")) {              // "Uid:\t0\t0\t0\t0" when root
+                String[] f = l.substring(4).trim().split("\\s+");
+                return f.length > 0 && f[0].equals("0");
+            }
+            if (l.contains("uid=0")) return true;    // in case "id" is present after all
+        }
+        return false;
+    }
+
+    /** A short line about who the command ran as, for the camera screen. */
+    static String rootSummary(String out) {
+        if (out == null) return null;
+        for (String line : out.split("\n")) {
+            String l = line.trim();
+            if (l.startsWith("Uid:")) return rootConfirmed(out) ? "runs as the system (Uid 0)" : "runs as " + l;
+        }
+        return "ran (" + out.replace('\n', ' ') + ")";
     }
 
     private static String read(File f) throws Exception {
