@@ -1,0 +1,23 @@
+# build output
+build/
+out/
+*.apk
+*.dex
+
+# platform jars you download for building (see README)
+camera-app/tools/
+
+# signing keys never go in the repo
+*.keystore
+*.jks
+
+# desktop test data, made by tests/mkcard.py
+tests/card/
+
+# editors and OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
