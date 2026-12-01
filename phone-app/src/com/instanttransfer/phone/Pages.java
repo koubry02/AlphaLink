@@ -327,6 +327,9 @@ final class Pages {
             name = field(g, "e.g. Old town, day 2", a.store.str("shoot:" + sh.key), false, new Text() { public void done(String v) { save(); refresh(); } });
             g = group(null);
             add(g, command("Select the whole shoot", null, new Runnable() { public void run() { close(); a.selectShoot(sh); } }));
+            add(g, command("Edit the whole shoot", "Auto edit, paste an edit or a preset, save copies", new Runnable() {
+                public void run() { close(); a.editMany(a.shootPhotos(sh)); }
+            }));
             if (sh.hasPlace)
                 add(g, command("Open in Maps", String.format(Locale.US, "%.4f, %.4f", sh.lat, sh.lon), new Runnable() {
                     public void run() { Geo.openMap(a, sh.lat, sh.lon, a.shootLabel(sh)); }

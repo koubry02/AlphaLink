@@ -38,7 +38,7 @@ import java.util.Locale;
  */
 final class Editor {
     static final String FOLDER = "Pictures/AlphaLink/Edited/";
-    private static final String[] TABS = { "Tips", "Auto", "Light", "Colour", "Effects", "Crop", "Looks", "Presets" };
+    private static final String[] TABS = { "Tips", "Auto", "Light", "Curve", "Colour", "Mix", "Grading", "Detail", "Effects", "Masks", "Crop", "Looks", "Presets" };
 
     private final MainActivity a;
     private final Photo p;
@@ -88,51 +88,72 @@ final class Editor {
 
     // ---------------------------------------------------------------- loading
 
+    private Object full;      // what Save copy renders from: a Bitmap (JPG) or a RAW in full range
+    private boolean linear;   // editing the RAW's full range
+    private final EditParams autoBase = new EditParams(); // what Auto would do, to learn your style against
+
     private void load() {
         build();
         status.setText("Opening " + p.base);
         status.setVisibility(View.VISIBLE);
         d.show();
+        reload();
+    }
+
+    /** Uses the RAW when you chose it, or when there's no JPG to edit. */
+    private boolean wantRaw() {
+        boolean jpgAvailable = p.hasJpg() && (a.thumbs.localJpeg(p) != null || a.thumbs.live(p));
+        return p.hasRaw() && (params.raw || !jpgAvailable);
+    }
+
+    private void reload() {
+        status.setText(wantRaw() ? "Reading the RAW" : "Opening " + p.base);
+        status.setVisibility(View.VISIBLE);
+        if (wantRaw()) {
+            RawLoader.loadLinear(a, p, new RawLoader.LinearCallback() {
+                public void progress(String text) { status.setText(text); }
+                public void done(final RawDeveloper.LinearImage img) {
+                    new Thread(new Runnable() {
+                        public void run() {
+                            try {
+                                Bitmap analysis = img.preview.copy(Bitmap.Config.ARGB_8888, false); // to sRGB for measuring
+                                prepare(analysis, img.preview, img.blur, img.width, img.height, true, img);
+                            } catch (final Throwable t) { fail(t); }
+                        }
+                    }, "editor-raw").start();
+                }
+                public void failed(String why) { fail(new Exception(why)); }
+            });
+            return;
+        }
         new Thread(new Runnable() {
             public void run() {
                 try {
-                    Bitmap b = source();
+                    Bitmap b = jpeg();
                     if (b == null) throw new Exception("This shot isn't on the phone and the camera isn't connected");
-                    loaded(b);
-                } catch (final Throwable t) {
-                    ui.post(new Runnable() { public void run() { a.toast("Can't edit: " + t.getMessage()); d.dismiss(); } });
-                }
+                    float k = Math.min(1f, 2400f / Math.max(b.getWidth(), b.getHeight()));
+                    Bitmap prev = k < 1 ? Bitmap.createScaledBitmap(b, Math.round(b.getWidth() * k), Math.round(b.getHeight() * k), true) : b;
+                    float kb = 96f / Math.max(b.getWidth(), b.getHeight());
+                    Bitmap blur = Bitmap.createScaledBitmap(prev, Math.max(1, Math.round(b.getWidth() * kb)), Math.max(1, Math.round(b.getHeight() * kb)), true);
+                    prepare(prev, prev, blur, b.getWidth(), b.getHeight(), false, b);
+                } catch (Throwable t) { fail(t); }
             }
         }, "editor-load").start();
     }
 
-    /** The JPG (from the phone, else the camera); a RAW-only shot is developed first. */
-    private Bitmap source() throws Exception {
-        Uri local = p.hasJpg() ? a.thumbs.localJpeg(p) : null;
+    private void fail(final Throwable t) {
+        ui.post(new Runnable() { public void run() { a.toast("Can't edit: " + t.getMessage()); d.dismiss(); } });
+    }
+
+    private Bitmap jpeg() throws Exception {
+        Uri local = a.thumbs.localJpeg(p);
         if (local != null) {
             InputStream in = a.getContentResolver().openInputStream(local);
             try { return decode(in); } finally { in.close(); }
         }
-        if (p.hasJpg() && a.thumbs.live(p)) {
+        if (a.thumbs.live(p)) {
             byte[] data = a.link.get("/file/" + p.path() + ".JPG", 60000);
             return decode(new java.io.ByteArrayInputStream(data));
-        }
-        if (p.hasRaw()) {
-            final Bitmap[] out = { null };
-            final String[] err = { null };
-            final Object lock = new Object();
-            ui.post(new Runnable() {
-                public void run() {
-                    RawLoader.load(a, p, new RawLoader.Callback() {
-                        public void progress(String text) { status.setText(text); }
-                        public void done(Bitmap b, int width) { synchronized (lock) { out[0] = b; lock.notifyAll(); } }
-                        public void failed(String why) { synchronized (lock) { err[0] = why; lock.notifyAll(); } }
-                    });
-                }
-            });
-            synchronized (lock) { while (out[0] == null && err[0] == null) lock.wait(); }
-            if (err[0] != null) throw new Exception(err[0]);
-            return out[0].copy(Bitmap.Config.ARGB_8888, false);
         }
         return null;
     }
@@ -144,11 +165,13 @@ final class Editor {
         return BitmapFactory.decodeStream(in, null, o);
     }
 
-    private void loaded(final Bitmap b) {
-        // a small copy, turned like the photo, for tips, Auto and the look previews
+    /** Everything the editor needs once the photo is read: small copies, tips, the GPU. */
+    private void prepare(Bitmap analysis, Bitmap prev, Bitmap blur, int fw, int fh, boolean lin, Object fullSource) {
+        full = fullSource;
+        linear = lin;
         int side = 256;
-        float k = side / (float) Math.max(b.getWidth(), b.getHeight());
-        Bitmap s = Bitmap.createScaledBitmap(b, Math.max(1, Math.round(b.getWidth() * k)), Math.max(1, Math.round(b.getHeight() * k)), true);
+        float k = side / (float) Math.max(analysis.getWidth(), analysis.getHeight());
+        Bitmap s = Bitmap.createScaledBitmap(analysis, Math.max(1, Math.round(analysis.getWidth() * k)), Math.max(1, Math.round(analysis.getHeight() * k)), true);
         smallW = s.getWidth();
         smallH = s.getHeight();
         small = new int[smallW * smallH];
@@ -156,16 +179,23 @@ final class Editor {
         android.graphics.Matrix m = new android.graphics.Matrix();
         m.postRotate(baseQuarter * 90);
         thumbBase = Bitmap.createBitmap(s, 0, 0, smallW, smallH, m, true);
+        synchronized (lookThumbs) { lookThumbs.clear(); }
+        AutoEdit.apply(autoBase, small);
         tips = tipsFor();
-        engine.setSource(b, new EditEngine.Ready() {
+        int[] ms = MaskPainter.size(fw, fh);
+        mw = ms[0];
+        mh = ms[1];
+        engine.setSource(prev, blur, fw, fh, lin, new EditEngine.Ready() {
             public void onReady() { ui.post(new Runnable() { public void run() { status.setVisibility(View.GONE); showTab(tab); } }); }
             public void onFailed(final String why) { ui.post(new Runnable() { public void run() { a.toast("The editor couldn't start: " + why); d.dismiss(); } }); }
         });
         ui.post(new Runnable() {
             public void run() {
                 applyLook();
+                applyCurve();
+                repaintMasks();
                 push();
-                remember();
+                if (history.isEmpty()) remember();
                 gl.queueEvent(new Runnable() { public void run() { engine.onSurfaceCreatedLate(); } });
                 gl.requestRender();
             }
@@ -266,6 +296,7 @@ final class Editor {
         };
 
         public boolean onTouch(View v, MotionEvent e) {
+            if (maskTouch(e)) return true;
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     lx = e.getX(); ly = e.getY();
@@ -316,8 +347,13 @@ final class Editor {
         if (history.size() < 2) return;
         history.remove(history.size() - 1);
         params = history.get(history.size() - 1).copy();
+        boolean srcChanged = params.raw != linear && p.hasRaw() && p.hasJpg();
         applyLook();
+        applyCurve();
+        if (activeMask >= params.masks.size()) activeMask = -1;
+        repaintMasks();
         push();
+        if (srcChanged) reload();
         showTab(tab);
         refreshTop();
     }
@@ -328,8 +364,12 @@ final class Editor {
                 params = new EditParams();
                 params.quarter = baseQuarter;
                 a.store.setStr("edit:" + p.id, null);
+                activeMask = -1;
                 applyLook();
+                applyCurve();
+                repaintMasks();
                 push();
+                if (linear && p.hasJpg()) reload();
                 remember();
                 showTab(tab);
             }
@@ -343,6 +383,13 @@ final class Editor {
     private void applyLook() {
         Looks.Look l = Looks.get(a, params.look);
         engine.setLut(l == null ? null : l.rgba);
+        if (l != null) { // keep the last few looks used at hand
+            String r = a.store.str("recentLooks");
+            StringBuilder b = new StringBuilder(l.name);
+            int k = 1;
+            if (r != null) for (String n : r.split("\\|")) if (!n.equals(l.name) && n.length() > 0 && k++ < 8) b.append('|').append(n);
+            a.store.setStr("recentLooks", b.toString());
+        }
     }
 
     /** Keeps the edit for this shot (the numbers only), so it comes back next time. */
@@ -357,6 +404,7 @@ final class Editor {
 
     private void close() {
         keep();
+        if (small != null && history.size() > 1) AutoEdit.learn(a.store, small, autoBase, params);
         d.dismiss();
         a.refreshGrid();
     }
@@ -371,7 +419,7 @@ final class Editor {
             public void run() {
                 final Bitmap out;
                 Bitmap o = null;
-                try { o = engine.export(); } catch (Throwable ignored) {}
+                try { o = engine.export(full, params.copy()); } catch (Throwable ignored) {}
                 out = o;
                 new Thread(new Runnable() {
                     public void run() { write(out); }
@@ -383,6 +431,17 @@ final class Editor {
     private void write(Bitmap out) {
         String msg;
         try {
+            msg = "Saved " + saveCopy(a, p, out) + " to " + FOLDER.replaceAll("/$", "");
+        } catch (Throwable t) {
+            msg = "Couldn't save the copy: " + t.getMessage();
+        }
+        final String m = msg;
+        ui.post(new Runnable() { public void run() { status.setVisibility(View.GONE); a.toast(m); a.refreshGrid(); } });
+    }
+
+    /** Writes an edited picture as a new JPG in Pictures/AlphaLink/Edited. Returns its name. */
+    static String saveCopy(MainActivity a, Photo p, Bitmap out) throws Exception {
+        {
             if (out == null) throw new Exception("The phone's graphics couldn't render it at full size");
             int n = 1;
             try { n = Integer.parseInt(a.store.str("editCount:" + p.id)) + 1; } catch (Exception ignored) {}
@@ -391,22 +450,18 @@ final class Editor {
             FileOutputStream fo = new FileOutputStream(f);
             try { out.compress(Bitmap.CompressFormat.JPEG, 95, fo); } finally { fo.close(); }
             out.recycle();
-            copyExif(f);
+            copyExif(a, p, f);
             Cameras.Cam c = Cameras.get(a.store, p.cam);
             Uri u = Importer.saveToGallery(a, f, name, "image/jpeg", FOLDER, p.time + (c == null ? 0 : c.offset));
             f.delete();
             a.store.setStr("editCount:" + p.id, String.valueOf(n));
             a.store.setStr("edited:" + p.id, u == null ? "1" : u.toString());
-            msg = "Saved " + name + " to " + FOLDER.replaceAll("/$", "");
-        } catch (Throwable t) {
-            msg = "Couldn't save the copy: " + t.getMessage();
+            return name;
         }
-        final String m = msg;
-        ui.post(new Runnable() { public void run() { status.setVisibility(View.GONE); a.toast(m); a.refreshGrid(); } });
     }
 
     /** The copy keeps when and with what it was taken, and where if that's known. */
-    private void copyExif(File f) {
+    private static void copyExif(MainActivity a, Photo p, File f) {
         try {
             android.media.ExifInterface e = new android.media.ExifInterface(f.getPath());
             Uri local = p.hasJpg() ? a.thumbs.localJpeg(p) : null;
@@ -441,7 +496,9 @@ final class Editor {
     // ---------------------------------------------------------------- tabs
 
     private void showTab(String t) {
+        boolean wasMasks = "Masks".equals(tab);
         tab = t;
+        if (wasMasks != t.equals("Masks") && !params.masks.isEmpty()) { repaintMasks(); push(); }
         for (int i = 0; i < tabRow.getChildCount(); i++) {
             TextView c = (TextView) tabRow.getChildAt(i);
             boolean on = t.equals(c.getTag());
@@ -457,6 +514,7 @@ final class Editor {
         if (t.equals("Tips")) tipsPanel(col);
         else if (t.equals("Auto")) autoPanel(col);
         else if (t.equals("Light")) {
+            sourceRow(col);
             slider(col, "Exposure", -3, 3, 0, "ev", new Get() { public float get() { return params.exposure; } public void set(float v) { params.exposure = v; } });
             slider(col, "Contrast", -1, 1, 0, "%", new Get() { public float get() { return params.contrast; } public void set(float v) { params.contrast = v; } });
             slider(col, "Highlights", -1, 1, 0, "%", new Get() { public float get() { return params.highlights; } public void set(float v) { params.highlights = v; } });
@@ -468,9 +526,17 @@ final class Editor {
             slider(col, "Tint", -1, 1, 0, "%", new Get() { public float get() { return params.tint; } public void set(float v) { params.tint = v; } });
             slider(col, "Vibrance", -1, 1, 0, "%", new Get() { public float get() { return params.vibrance; } public void set(float v) { params.vibrance = v; } });
             slider(col, "Saturation", -1, 1, 0, "%", new Get() { public float get() { return params.saturation; } public void set(float v) { params.saturation = v; } });
+        } else if (t.equals("Curve")) curvePanel(col);
+        else if (t.equals("Mix")) mixPanel(col);
+        else if (t.equals("Grading")) gradingPanel(col);
+        else if (t.equals("Masks")) masksPanel(col);
+        else if (t.equals("Detail")) {
+            slider(col, "Sharpening", 0, 1, 0, "%", new Get() { public float get() { return params.sharpen; } public void set(float v) { params.sharpen = v; } });
+            slider(col, "Noise reduction", 0, 1, 0, "%", new Get() { public float get() { return params.nrLum; } public void set(float v) { params.nrLum = v; } });
+            slider(col, "Colour noise", 0, 1, 0, "%", new Get() { public float get() { return params.nrColor; } public void set(float v) { params.nrColor = v; } });
+            note(col, "Sharpening and noise reduction show best at 100%: Save copy applies them at full size.");
         } else if (t.equals("Effects")) {
             slider(col, "Clarity", -1, 1, 0, "%", new Get() { public float get() { return params.clarity; } public void set(float v) { params.clarity = v; } });
-            slider(col, "Sharpening", 0, 1, 0, "%", new Get() { public float get() { return params.sharpen; } public void set(float v) { params.sharpen = v; } });
             slider(col, "Vignette", -1, 1, 0, "%", new Get() { public float get() { return params.vignette; } public void set(float v) { params.vignette = v; } });
             slider(col, "Grain", 0, 1, 0, "%", new Get() { public float get() { return params.grain; } public void set(float v) { params.grain = v; } });
         } else if (t.equals("Crop")) cropPanel(col);
@@ -628,11 +694,16 @@ final class Editor {
 
     private void autoPanel(LinearLayout col) {
         TextView h = Ui.text(a, 13, Ui.SECONDARY, false);
-        h.setText("Sets light and colour from this photo's own histogram. Everything stays adjustable.");
+        h.setText("Sets light and colour from this photo's own histogram, then the way you usually change photos like it. Everything stays adjustable.");
         h.setLineSpacing(0, 1.25f);
         col.addView(h);
         button(actions(col), "Auto edit", true, new Runnable() {
-            public void run() { AutoEdit.apply(params, small); push(); remember(); a.toast("Auto edit applied. Adjust anything from here"); }
+            public void run() {
+                AutoEdit.apply(params, small);
+                int n = AutoEdit.applyLearned(a.store, params, small);
+                push(); remember();
+                a.toast(n > 0 ? "Auto edit, adjusted to how you edit similar photos" : "Auto edit applied. It learns from your edits as you go");
+            }
         });
         LinearLayout r = actions(col);
         button(r, "Auto straighten", false, new Runnable() {
@@ -703,14 +774,18 @@ final class Editor {
         strip.setPadding(0, dp(8), 0, dp(4));
         hs.addView(strip);
         col.addView(hs);
+        // suggestions, then recently used, then AlphaLink's own and yours; packs are in Browse all
         List<Looks.Look> order = new ArrayList<Looks.Look>();
         if (small != null) order.addAll(Looks.suggest(a, small, smallW, smallH, 3));
-        for (Looks.Look l : Looks.all(a)) if (!order.contains(l)) order.add(l);
+        String recent = a.store.str("recentLooks");
+        if (recent != null) for (String n : recent.split("\\|")) { Looks.Look l = Looks.get(a, n); if (l != null && !order.contains(l)) order.add(l); }
+        for (Looks.Look l : Looks.all(a)) if (l.pack == null && !order.contains(l)) order.add(l);
         strip.addView(lookCard(null));
         for (Looks.Look l : order) strip.addView(lookCard(l));
         if (cur != null)
             slider(col, "Strength", 0, 1, 1, "%", new Get() { public float get() { return params.lookMix; } public void set(float v) { params.lookMix = v; } });
         LinearLayout r = actions(col);
+        button(r, "Make from a picture", false, new Runnable() { public void run() { lookFromPicture(); } });
         button(r, "Browse all looks", false, new Runnable() {
             public void run() {
                 new LooksPage(a, params.look, new LooksPage.Chosen() {
@@ -779,7 +854,7 @@ final class Editor {
 
     // ---------------------------------------------------------------- presets
 
-    private static final String[][] BUILT_IN = {
+    static final String[][] BUILT_IN = {
             { "Natural", "{\"contrast\":0.1,\"vibrance\":0.15,\"clarity\":0.05}" },
             { "Punchy", "{\"contrast\":0.35,\"vibrance\":0.3,\"clarity\":0.25,\"blacks\":0.1}" },
             { "Soft", "{\"contrast\":-0.15,\"highlights\":-0.3,\"shadows\":0.3,\"clarity\":-0.2}" },
@@ -872,6 +947,391 @@ final class Editor {
         } catch (Exception ignored) {}
     }
 
+    private void note(LinearLayout col, String text) {
+        TextView h = Ui.text(a, 12, Ui.SECONDARY, false);
+        h.setText(text);
+        h.setLineSpacing(0, 1.25f);
+        h.setPadding(dp(2), dp(8), 0, 0);
+        col.addView(h);
+    }
+
+    private TextView chipIn(LinearLayout row, String label, boolean on, final Runnable r) {
+        TextView c = Ui.chip(a, label);
+        c.setMinHeight(dp(40));
+        c.setTextSize(13);
+        if (on) { c.setBackground(Ui.round(Ui.MARKER, dp(26))); c.setTextColor(Ui.ON_MARKER); }
+        c.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
+        LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
+        lp.rightMargin = dp(8);
+        row.addView(c, lp);
+        return c;
+    }
+
+    private LinearLayout chipRow(LinearLayout col) {
+        HorizontalScrollView hs = new HorizontalScrollView(a);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = Ui.row(a);
+        row.setPadding(0, dp(2), 0, dp(6));
+        hs.addView(row);
+        col.addView(hs);
+        return row;
+    }
+
+    /** JPG or the RAW's full range, for shots that have both. */
+    private void sourceRow(LinearLayout col) {
+        if (!(p.hasRaw() && p.hasJpg())) {
+            if (linear) note(col, "Editing the RAW: highlights the JPG would clip can be brought back with Highlights and Exposure.");
+            return;
+        }
+        LinearLayout row = chipRow(col);
+        chipIn(row, "From the JPG", !linear, new Runnable() {
+            public void run() { if (linear) { params.raw = false; remember(); reload(); } }
+        });
+        chipIn(row, "From the RAW (more range)", linear, new Runnable() {
+            public void run() { if (!linear) { params.raw = true; remember(); reload(); } }
+        });
+    }
+
+    // ---------------------------------------------------------------- curve
+
+    private int curveChannel;
+
+    private void applyCurve() {
+        engine.setCurve(params.hasCurve() ? Curves.rgba(params.curves) : null);
+    }
+
+    private void curvePanel(LinearLayout col) {
+        LinearLayout row = chipRow(col);
+        String[] names = { "All", "Red", "Green", "Blue" };
+        for (int i = 0; i < 4; i++) {
+            final int k = i;
+            chipIn(row, names[i], curveChannel == i, new Runnable() { public void run() { curveChannel = k; showTab("Curve"); } });
+        }
+        chipIn(row, "Reset", false, new Runnable() {
+            public void run() { params.curves[curveChannel] = new float[0]; applyCurve(); push(); remember(); showTab("Curve"); }
+        });
+        col.addView(new CurveView(), Ui.lp(Ui.MATCH, dp(150)));
+    }
+
+    /** The curve: tap to add a point, drag to move it, double-tap a point to remove it. */
+    private final class CurveView extends View {
+        private final Paint grid = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG), dot = new Paint(Paint.ANTI_ALIAS_FLAG), hist = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int dragging = -1;
+        private long lastTap;
+        private final float[] histo = new float[64];
+
+        CurveView() {
+            super(a);
+            grid.setColor(Ui.LINE);
+            grid.setStrokeWidth(1);
+            int[] colors = { Ui.TEXT, 0xFFFF6A5C, Ui.OK, 0xFF5C9DFF };
+            line.setColor(colors[curveChannel]);
+            line.setStrokeWidth(dp(2));
+            line.setStyle(Paint.Style.STROKE);
+            dot.setColor(Ui.MARKER);
+            hist.setColor(0xFF26272A);
+            if (small != null) {
+                for (int q : small) {
+                    int r = q >> 16 & 0xFF, g = q >> 8 & 0xFF, b = q & 0xFF;
+                    int v = curveChannel == 1 ? r : curveChannel == 2 ? g : curveChannel == 3 ? b : (int) (0.2126f * r + 0.7152f * g + 0.0722f * b);
+                    histo[Math.min(63, v / 4)]++;
+                }
+                float mx = 1;
+                for (float h : histo) mx = Math.max(mx, h);
+                for (int i = 0; i < 64; i++) histo[i] /= mx;
+            }
+        }
+
+        private float pad() { return dp(12); }
+        private float px(float x) { return pad() + x * (getWidth() - 2 * pad()); }
+        private float py(float y) { return getHeight() - pad() - y * (getHeight() - 2 * pad()); }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth() - 2 * pad(), h = getHeight() - 2 * pad();
+            for (int i = 0; i < 64; i++) c.drawRect(px(i / 64f), py(histo[i] * 0.9f), px((i + 1) / 64f), py(0), hist);
+            for (int i = 0; i <= 4; i++) {
+                c.drawLine(px(i / 4f), py(0), px(i / 4f), py(1), grid);
+                c.drawLine(px(0), py(i / 4f), px(1), py(i / 4f), grid);
+            }
+            float[] t = Curves.table(params.curves[curveChannel]);
+            android.graphics.Path path = new android.graphics.Path();
+            for (int i = 0; i < 256; i++) {
+                float x = px(i / 255f), y = py(t[i]);
+                if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
+            }
+            c.drawPath(path, line);
+            float[] pts = params.curves[curveChannel];
+            for (int i = 0; i + 1 < pts.length; i += 2) c.drawCircle(px(pts[i]), py(pts[i + 1]), dp(i / 2 == dragging ? 8 : 6), dot);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            float x = Math.max(0, Math.min(1, (e.getX() - pad()) / (getWidth() - 2 * pad())));
+            float y = Math.max(0, Math.min(1, (getHeight() - pad() - e.getY()) / (getHeight() - 2 * pad())));
+            float[] pts = params.curves[curveChannel];
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: {
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    int near = -1;
+                    float best = dp(24);
+                    for (int i = 0; i + 1 < pts.length; i += 2) {
+                        float d = (float) Math.hypot(px(pts[i]) - e.getX(), py(pts[i + 1]) - e.getY());
+                        if (d < best) { best = d; near = i / 2; }
+                    }
+                    long now = System.currentTimeMillis();
+                    if (near >= 0 && now - lastTap < 300) { // double-tap: remove the point
+                        float[] n = new float[pts.length - 2];
+                        for (int i = 0, j = 0; i < pts.length; i += 2) if (i / 2 != near) { n[j++] = pts[i]; n[j++] = pts[i + 1]; }
+                        params.curves[curveChannel] = n;
+                        dragging = -1;
+                        applyCurve(); push(); invalidate();
+                        return true;
+                    }
+                    lastTap = now;
+                    if (near < 0) { // a new point on the curve where you touched
+                        float[] n = java.util.Arrays.copyOf(pts, pts.length + 2);
+                        n[pts.length] = x;
+                        n[pts.length + 1] = y;
+                        params.curves[curveChannel] = n;
+                        near = pts.length / 2;
+                    }
+                    dragging = near;
+                    applyCurve(); push(); invalidate();
+                    return true;
+                }
+                case MotionEvent.ACTION_MOVE:
+                    if (dragging >= 0 && dragging * 2 + 1 < pts.length) {
+                        pts[dragging * 2] = x;
+                        pts[dragging * 2 + 1] = y;
+                        applyCurve(); push(); invalidate();
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    dragging = -1;
+                    remember();
+                    invalidate();
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    // ---------------------------------------------------------------- mix (HSL) and grading
+
+    private int band = 0, zone = 0;
+
+    private void mixPanel(LinearLayout col) {
+        LinearLayout row = chipRow(col);
+        int[] dots = { 0xFFE5483B, 0xFFF08A24, 0xFFF2D13A, 0xFF4CC15A, 0xFF3CC8C8, 0xFF3E7BF0, 0xFF8C5CF0, 0xFFE05CC0 };
+        for (int i = 0; i < 8; i++) {
+            final int k = i;
+            TextView c = chipIn(row, EditParams.BANDS[i], band == i, new Runnable() { public void run() { band = k; showTab("Mix"); } });
+            if (band != i) c.setTextColor(dots[i]);
+        }
+        final int b = band;
+        slider(col, "Hue", -1, 1, 0, "%", new Get() { public float get() { return params.hsl[b * 3]; } public void set(float v) { params.hsl[b * 3] = v; } });
+        slider(col, "Saturation", -1, 1, 0, "%", new Get() { public float get() { return params.hsl[b * 3 + 1]; } public void set(float v) { params.hsl[b * 3 + 1] = v; } });
+        slider(col, "Luminance", -1, 1, 0, "%", new Get() { public float get() { return params.hsl[b * 3 + 2]; } public void set(float v) { params.hsl[b * 3 + 2] = v; } });
+    }
+
+    private void gradingPanel(LinearLayout col) {
+        LinearLayout row = chipRow(col);
+        String[] z = { "Shadows", "Midtones", "Highlights" };
+        for (int i = 0; i < 3; i++) {
+            final int k = i;
+            chipIn(row, z[i], zone == i, new Runnable() { public void run() { zone = k; showTab("Grading"); } });
+        }
+        final int k = zone;
+        slider(col, "Hue", 0, 360, 0, "hue", new Get() { public float get() { return params.grade[k * 2]; } public void set(float v) { params.grade[k * 2] = v; } });
+        slider(col, "Amount", 0, 1, 0, "%", new Get() { public float get() { return params.grade[k * 2 + 1]; } public void set(float v) { params.grade[k * 2 + 1] = v; } });
+        slider(col, "Balance", -1, 1, 0, "%", new Get() { public float get() { return params.balance; } public void set(float v) { params.balance = v; } });
+    }
+
+    // ---------------------------------------------------------------- masks
+
+    private int mw, mh, activeMask = -1;
+    private boolean showMaskOverlay = true, erase;
+    private float brushSize = 0.05f;
+    private float[] sky;
+
+    private void repaintMasks() {
+        if (params.masks.isEmpty()) { engine.setMask(null, 1, 1, -1); return; }
+        for (EditParams.Mask m : params.masks) if (m.type.equals("Sky") && sky == null && small != null) {
+            int[] sideOfTop = { 0, 3, 2, 1 };
+            sky = MaskPainter.findSky(small, smallW, smallH, sideOfTop[((params.quarter % 4) + 4) % 4]);
+        }
+        byte[] img = MaskPainter.paint(params, mw, mh, sky, smallW, smallH);
+        engine.setMask(img, mw, mh, tab.equals("Masks") && showMaskOverlay ? activeMask : -1);
+    }
+
+    private void masksPanel(LinearLayout col) {
+        LinearLayout row = chipRow(col);
+        for (int i = 0; i < params.masks.size(); i++) {
+            final int k = i;
+            chipIn(row, (i + 1) + ". " + label(params.masks.get(i).type), activeMask == i, new Runnable() { public void run() { activeMask = k; repaintMasks(); push(); showTab("Masks"); } });
+        }
+        if (params.masks.size() < 4)
+            chipIn(row, "+ Add", false, new Runnable() {
+                public void run() {
+                    final String[] types = { "Brush", "Linear", "Radial", "Sky" };
+                    Page.choose(a, "Add a mask", new String[] { "Brush", "Linear gradient", "Radial", "Sky" },
+                            new String[] { "Paint where it applies. The S Pen's pressure sets the strength", "Fades across the photo: drag on it to place", "An oval: drag from its centre outwards", "Found from the photo itself" },
+                            new Page.Pick() {
+                                public void picked(int w) {
+                                    EditParams.Mask m = new EditParams.Mask();
+                                    m.type = types[w];
+                                    if (m.type.equals("Radial")) { m.x0 = 0.5f; m.y0 = 0.5f; m.x1 = 0.25f; m.y1 = 0.25f * mw / Math.max(1f, mh); }
+                                    params.masks.add(m);
+                                    activeMask = params.masks.size() - 1;
+                                    showMaskOverlay = true;
+                                    repaintMasks(); push(); remember(); showTab("Masks");
+                                }
+                            });
+                }
+            });
+        if (activeMask < 0 || activeMask >= params.masks.size()) {
+            note(col, params.masks.isEmpty() ? "Masks change one part of the photo: a sky, a face, a corner. Add one to start." : "Choose a mask to change it.");
+            return;
+        }
+        final EditParams.Mask m = params.masks.get(activeMask);
+        LinearLayout opts = chipRow(col);
+        chipIn(opts, showMaskOverlay ? "Hide overlay" : "Show overlay", false, new Runnable() { public void run() { showMaskOverlay = !showMaskOverlay; repaintMasks(); push(); showTab("Masks"); } });
+        chipIn(opts, "Invert", m.invert, new Runnable() { public void run() { m.invert = !m.invert; repaintMasks(); push(); remember(); showTab("Masks"); } });
+        if (m.type.equals("Brush")) {
+            chipIn(opts, "Erase", erase, new Runnable() { public void run() { erase = !erase; showTab("Masks"); } });
+            chipIn(opts, "Clear", false, new Runnable() { public void run() { m.dabs = new float[0]; repaintMasks(); push(); remember(); } });
+        }
+        chipIn(opts, "Delete", false, new Runnable() {
+            public void run() { params.masks.remove(m); activeMask = -1; repaintMasks(); push(); remember(); showTab("Masks"); }
+        });
+        note(col, m.type.equals("Brush") ? "Paint on the photo." : m.type.equals("Linear") ? "Drag on the photo from where it's full to where it ends." : m.type.equals("Radial") ? "Drag from the centre of the oval outwards." : "The sky is found from the photo.");
+        if (m.type.equals("Brush"))
+            slider(col, "Brush size", 0.01f, 0.2f, 0.05f, "%", new Get() { public float get() { return brushSize; } public void set(float v) { brushSize = v; } });
+        if (m.type.equals("Radial") || m.type.equals("Linear"))
+            slider(col, "Feather", 0.05f, 1, 0.5f, "%", new Get() { public float get() { return m.feather; } public void set(float v) { m.feather = v; repaintMasks(); } });
+        slider(col, "Exposure", -2, 2, 0, "ev", new Get() { public float get() { return m.exposure; } public void set(float v) { m.exposure = v; } });
+        slider(col, "Contrast", -1, 1, 0, "%", new Get() { public float get() { return m.contrast; } public void set(float v) { m.contrast = v; } });
+        slider(col, "Highlights", -1, 1, 0, "%", new Get() { public float get() { return m.highlights; } public void set(float v) { m.highlights = v; } });
+        slider(col, "Shadows", -1, 1, 0, "%", new Get() { public float get() { return m.shadows; } public void set(float v) { m.shadows = v; } });
+        slider(col, "Temperature", -1, 1, 0, "%", new Get() { public float get() { return m.temp; } public void set(float v) { m.temp = v; } });
+        slider(col, "Tint", -1, 1, 0, "%", new Get() { public float get() { return m.tint; } public void set(float v) { m.tint = v; } });
+        slider(col, "Saturation", -1, 1, 0, "%", new Get() { public float get() { return m.saturation; } public void set(float v) { m.saturation = v; } });
+        slider(col, "Clarity", -1, 1, 0, "%", new Get() { public float get() { return m.clarity; } public void set(float v) { m.clarity = v; } });
+    }
+
+    private static String label(String type) {
+        return type.equals("Linear") ? "Linear" : type;
+    }
+
+    /** A point on screen to the photo as stored (0..1), through crop and turns. */
+    private float[] toSource(float x, float y) {
+        int sw = engine.sourceWidth(), sh = engine.sourceHeight();
+        float[] g = params.geometry(sw, sh);
+        float vw = gl.getWidth(), vh = gl.getHeight();
+        float aspect = g[0] / g[1], viewAspect = vw / Math.max(1f, vh);
+        float sx = aspect > viewAspect ? 1 : aspect / viewAspect, sy = aspect > viewAspect ? viewAspect / aspect : 1;
+        float qw = vw * sx, qh = vh * sy;
+        float ux = (x - (vw - qw) / 2) / qw, uy = (y - (vh - qh) / 2) / qh;
+        float ox = (ux - 0.5f) * g[0], oy = (uy - 0.5f) * g[1];
+        float spx = g[2] * ox + g[3] * oy + g[6], spy = g[4] * ox + g[5] * oy + g[7];
+        return new float[] { spx / sw, spy / sh, qw / g[0] }; // [2]: screen pixels per source pixel
+    }
+
+    private float[] downAt;
+
+    /** Brush, gradient or oval from a touch on the photo, in Masks. */
+    private boolean maskTouch(MotionEvent e) {
+        if (!tab.equals("Masks") || activeMask < 0 || activeMask >= params.masks.size()) return false;
+        EditParams.Mask m = params.masks.get(activeMask);
+        if (m.type.equals("Sky")) return false;
+        float[] s = toSource(e.getX(), e.getY());
+        int act = e.getActionMasked();
+        if (m.type.equals("Brush")) {
+            if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
+                boolean pen = e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS;
+                float pressure = pen ? Math.max(0.15f, Math.min(1f, e.getPressure())) : 0.8f;
+                int n = e.getHistorySize();
+                float[] add = new float[(n + 1) * 4];
+                for (int i = 0; i <= n; i++) {
+                    float[] q = i < n ? toSource(e.getHistoricalX(i), e.getHistoricalY(i)) : s;
+                    add[i * 4] = q[0]; add[i * 4 + 1] = q[1];
+                    add[i * 4 + 2] = brushSize * (pen ? 0.5f + 0.5f * pressure : 1f);
+                    add[i * 4 + 3] = (erase ? -1 : 1) * (0.35f + 0.65f * pressure);
+                }
+                float[] d = java.util.Arrays.copyOf(m.dabs, m.dabs.length + add.length);
+                System.arraycopy(add, 0, d, m.dabs.length, add.length);
+                m.dabs = d;
+                repaintMasks();
+                push();
+            } else if (act == MotionEvent.ACTION_UP) {
+                remember();
+            }
+            return true;
+        }
+        if (act == MotionEvent.ACTION_DOWN) { downAt = s; return true; }
+        if (downAt == null) return true;
+        if (act == MotionEvent.ACTION_MOVE || act == MotionEvent.ACTION_UP) {
+            if (m.type.equals("Linear")) { m.x0 = downAt[0]; m.y0 = downAt[1]; m.x1 = s[0]; m.y1 = s[1]; }
+            else {
+                float dxp = (s[0] - downAt[0]) * engine.sourceWidth(), dyp = (s[1] - downAt[1]) * engine.sourceHeight();
+                float r = (float) Math.hypot(dxp, dyp);
+                m.x0 = downAt[0]; m.y0 = downAt[1];
+                m.x1 = Math.max(0.02f, r / engine.sourceWidth()); m.y1 = Math.max(0.02f, r / engine.sourceHeight());
+            }
+            repaintMasks();
+            push();
+            if (act == MotionEvent.ACTION_UP) { downAt = null; remember(); }
+        }
+        return true;
+    }
+
+    // ---------------------------------------------------------------- a look from a picture
+
+    private void lookFromPicture() {
+        a.pickFile(new MainActivity.Picked() {
+            public void picked(final Uri u, final String name) {
+                status.setText("Making a look from " + (name == null ? "the picture" : name));
+                status.setVisibility(View.VISIBLE);
+                new Thread(new Runnable() {
+                    public void run() {
+                        try {
+                            BitmapFactory.Options o = new BitmapFactory.Options();
+                            o.inJustDecodeBounds = true;
+                            InputStream in = a.getContentResolver().openInputStream(u);
+                            try { BitmapFactory.decodeStream(in, null, o); } finally { in.close(); }
+                            int sample = 1;
+                            while (Math.max(o.outWidth, o.outHeight) / (sample * 2) >= 256) sample *= 2;
+                            BitmapFactory.Options d2 = new BitmapFactory.Options();
+                            d2.inSampleSize = sample;
+                            in = a.getContentResolver().openInputStream(u);
+                            Bitmap ref;
+                            try { ref = BitmapFactory.decodeStream(in, null, d2); } finally { in.close(); }
+                            if (ref == null) throw new Exception("That file isn't a picture AlphaLink can read");
+                            int[] rp = new int[ref.getWidth() * ref.getHeight()];
+                            ref.getPixels(rp, 0, ref.getWidth(), 0, 0, ref.getWidth(), ref.getHeight());
+                            byte[] table = Looks.fromPicture(small, rp);
+                            String base = name == null ? "picture" : name.replaceAll("\\.[A-Za-z0-9]+$", "");
+                            final Looks.Look l = Looks.addMade(a, "Look from " + base, table);
+                            ui.post(new Runnable() {
+                                public void run() {
+                                    status.setVisibility(View.GONE);
+                                    params.look = l.name;
+                                    params.lookMix = 0.8f;
+                                    applyLook(); push(); remember(); showTab("Looks");
+                                    Page.tell(a, "Made " + l.name, l.description + " It's in your looks now, for any photo. Strength is at 80%.");
+                                }
+                            });
+                        } catch (final Exception e) {
+                            ui.post(new Runnable() { public void run() { status.setVisibility(View.GONE); Page.tell(a, "Couldn't make a look", String.valueOf(e.getMessage())); } });
+                        }
+                    }
+                }, "look-from-picture").start();
+            }
+        });
+    }
+
     // ---------------------------------------------------------------- slider
 
     /** A slider in AlphaLink's look: name and value above, a track with the centre marked. Double-tap resets. */
@@ -904,6 +1364,7 @@ final class Editor {
             if (unit.equals("ev")) return String.format(Locale.US, "%+.1f", value);
             if (unit.equals("°")) return String.format(Locale.US, "%+.1f°", value);
             if (unit.equals("×")) return String.format(Locale.US, "%.1f×", value);
+            if (unit.equals("hue")) return Math.round(value) + "°";
             int pct = Math.round(value * 100);
             return min < 0 ? String.format(Locale.US, "%+d", pct) : String.valueOf(pct);
         }
@@ -917,7 +1378,13 @@ final class Editor {
             val.setColor(Math.abs(value - def) > 1e-3 ? Ui.MARKER : Ui.SECONDARY);
             c.drawText(shown(), w - p, 20 * d, val);
             float y = 42 * d, x0 = p, x1 = w - p;
-            c.drawLine(x0, y, x1, y, track);
+            if (unit.equals("hue")) {
+                int[] cols = new int[13];
+                for (int i = 0; i <= 12; i++) cols[i] = android.graphics.Color.HSVToColor(new float[] { i * 30f, 0.8f, 0.9f });
+                Paint rb = new Paint(track);
+                rb.setShader(new android.graphics.LinearGradient(x0, 0, x1, 0, cols, null, android.graphics.Shader.TileMode.CLAMP));
+                c.drawLine(x0, y, x1, y, rb);
+            } else c.drawLine(x0, y, x1, y, track);
             float zero = x0 + (x1 - x0) * (def - min) / (max - min);
             float at = x0 + (x1 - x0) * (value - min) / (max - min);
             c.drawLine(zero, y - 6 * d, zero, y + 6 * d, track);
@@ -926,7 +1393,7 @@ final class Editor {
         }
 
         private void set(float v, boolean done) {
-            float step = unit.equals("ev") ? 0.05f : unit.equals("°") ? 0.1f : 0.01f;
+            float step = unit.equals("ev") ? 0.05f : unit.equals("°") ? 0.1f : unit.equals("hue") ? 1f : 0.01f;
             v = Math.round(v / step) * step;
             v = v < min ? min : v > max ? max : v;
             float near = (max - min) * 0.02f; // a gentle stop at the middle

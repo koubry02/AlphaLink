@@ -48,7 +48,7 @@ final class Updates {
     }
 
     /** The internet network, not the camera's Wi-Fi the app is bound to. */
-    private static HttpURLConnection open(Context c, String url) throws Exception {
+    static HttpURLConnection open(Context c, String url) throws Exception {
         ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
         Network n = cm.getActiveNetwork();
         Network bound = cm.getBoundNetworkForProcess();

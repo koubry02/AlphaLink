@@ -19,8 +19,11 @@ It is two small apps that work as a pair: one runs on the camera, one on the pho
 - **Your library, even with the camera at home.** The phone remembers every card it has seen: browse it offline, with shots still on the camera shown dimmed.
 - **Shoots, filters and picks.** Shots group into shoots by time, which you can name. Mark picks and rejects, get only the picks, delete the rejects from the camera, and filter by type, pick, place or camera.
 - **Where each shot was taken.** The a5100 has no GPS, so the phone adds its own location to each shot at import, and removes it from copies you share.
-- **A photo editor built in.** Light, colour, effects, crop and straighten, with live preview on the phone's GPU. Tips read each photo and suggest the few changes that would help most; Auto edit, Auto straighten and Auto look do it in one tap. Hold the photo to compare, Undo, Revert. Edits never touch the original: Save copy writes a new JPG to `Pictures/AlphaLink/Edited`.
-- **Looks with descriptions.** 35 colour looks of AlphaLink's own (film, black and white, cinematic, warm, cool, vintage and more), each described in plain words, searchable, with the ones that suit the photo first. Import your own `.cube` or HaldCLUT files.
+- **A photo editor built in.** Light, tone curve, colour, colour mix (HSL), colour grading, detail (sharpening and noise reduction), effects, masks, crop and straighten, with a live preview on the phone's GPU. RAW files are edited from their full range, so highlights the JPG clipped come back. Edits never touch the original: Save copy writes a new JPG to `Pictures/AlphaLink/Edited`.
+- **Tips and one-tap fixes.** The editor reads each photo and suggests the few changes that would help most. Auto edit learns from how you edit, Auto straighten levels horizons, Auto look picks a look that suits the photo.
+- **Masks.** Brush (with S Pen pressure), linear and radial gradients, and sky, each with its own exposure, contrast, colour and clarity.
+- **Looks.** 35 of AlphaLink's own and over 1,100 more in downloadable packs, each described in plain words and searchable. Make a look from any picture, or import `.cube` and HaldCLUT files.
+- **Many photos at once.** Auto edit a selection or a whole shoot, paste an edit or a preset onto them, and save all the copies in one go.
 - **A gallery that works like the big ones.** Pinch to change the thumbnail size, long-press and drag to select a range, a fast scroller with the month, swipe down to close a photo.
 - **Several cameras.** Each one is remembered with its own name, history and folder.
 - **S Pen.** Hover over a thumbnail for a bigger preview. Hold the pen button to select with a tap, or drag across the sheet to select many.

@@ -32,6 +32,7 @@ final class Looks {
         String[] goodFor = new String[0];
         List<String> tags = new ArrayList<String>();
         boolean imported;
+        String pack; // downloaded pack it came from, or null
         byte[] rgba; // N*N*N*4, red fastest
         int size = N;
     }
@@ -215,7 +216,10 @@ final class Looks {
     static synchronized void ensure(Context c, Look l) {
         if (l.rgba == null) {
             if (l.imported) {
-                try { l.rgba = read(new File(dir(c), safe(l.name) + ".lut")); } catch (Exception e) { l.rgba = identity(); }
+                try {
+                    File z = new File(dir(c), safe(l.name) + ".lutz");
+                    l.rgba = z.exists() ? gunzip(read(z)) : read(new File(dir(c), safe(l.name) + ".lut"));
+                } catch (Exception e) { l.rgba = identity(); }
             } else {
                 l.rgba = table(RECIPES.get(l.name));
             }
@@ -400,6 +404,12 @@ final class Looks {
                 l.name = o.getString("name");
                 l.category = o.optString("category", "Imported");
                 l.imported = true;
+                l.pack = o.has("pack") ? o.optString("pack") : null;
+                if (o.has("description")) {
+                    l.description = o.optString("description");
+                    org.json.JSONArray tg = o.optJSONArray("tags");
+                    if (tg != null) for (int k = 0; k < tg.length(); k++) l.tags.add(tg.optString(k));
+                }
                 cache.put(l.name, l);
             }
         } catch (Exception ignored) {}
@@ -412,6 +422,13 @@ final class Looks {
             JSONObject o = new JSONObject();
             o.put("name", l.name);
             o.put("category", l.category);
+            if (l.pack != null) o.put("pack", l.pack);
+            if (l.description != null) {
+                o.put("description", l.description);
+                org.json.JSONArray tg = new org.json.JSONArray();
+                for (String t : l.tags) tg.put(t);
+                o.put("tags", tg);
+            }
             a.put(o);
         }
         FileOutputStream f = new FileOutputStream(new File(dir(c), "index.json"));
@@ -449,7 +466,64 @@ final class Looks {
         if (l == null || !l.imported) return;
         cache.remove(name);
         new File(dir(c), safe(name) + ".lut").delete();
+        new File(dir(c), safe(name) + ".lutz").delete();
         try { saveIndex(c); } catch (Exception ignored) {}
+    }
+
+    /** Adds a look from a downloaded pack: compressed on disk, described once, then offline. */
+    static synchronized Look addFromPack(Context c, String name, byte[] table, String category, String pack, boolean save) throws Exception {
+        all(c);
+        if (cache.containsKey(name)) name = name + " (" + pack + ")";
+        Look l = new Look();
+        l.name = name;
+        l.imported = true;
+        l.pack = pack;
+        l.category = category;
+        l.rgba = table;
+        describe(l);
+        if (category != null) l.category = category;
+        FileOutputStream f = new FileOutputStream(new File(dir(c), safe(name) + ".lutz"));
+        try {
+            java.util.zip.GZIPOutputStream z = new java.util.zip.GZIPOutputStream(f);
+            z.write(table);
+            z.finish();
+        } finally { f.close(); }
+        l.rgba = null; // read again when used
+        cache.put(name, l);
+        if (save) saveIndex(c);
+        return l;
+    }
+
+    static synchronized void saveIndexNow(Context c) {
+        try { saveIndex(c); } catch (Exception ignored) {}
+    }
+
+    /** Removes every look of a pack. */
+    static synchronized int removePack(Context c, String pack) {
+        all(c);
+        java.util.List<String> names = new ArrayList<String>();
+        for (Look l : cache.values()) if (pack.equals(l.pack)) names.add(l.name);
+        for (String n : names) {
+            cache.remove(n);
+            new File(dir(c), safe(n) + ".lutz").delete();
+        }
+        try { saveIndex(c); } catch (Exception ignored) {}
+        return names.size();
+    }
+
+    static synchronized int countPack(Context c, String pack) {
+        int n = 0;
+        for (Look l : all(c)) if (pack.equals(l.pack)) n++;
+        return n;
+    }
+
+    private static byte[] gunzip(byte[] b) throws Exception {
+        java.util.zip.GZIPInputStream z = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(b));
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(N * N * N * 4);
+        byte[] buf = new byte[65536];
+        int n;
+        while ((n = z.read(buf)) > 0) o.write(buf, 0, n);
+        return o.toByteArray();
     }
 
     /** .cube: LUT_3D_SIZE n, then n³ lines of r g b with red changing fastest. */
@@ -542,5 +616,111 @@ final class Looks {
             out[i] = 0xFF000000 | Math.round(c[0] * 255) << 16 | Math.round(c[1] * 255) << 8 | Math.round(c[2] * 255);
         }
         return out;
+    }
+
+    // ---------------------------------------------------------------- a look from a picture
+
+    /**
+     * Builds a look that gives the photo (src) the tones and colours of a reference picture: the
+     * brightness spread is matched curve to curve, and the colour of the shadows, midtones and
+     * highlights is moved to the reference's, with its colourfulness. Plain statistics, on the
+     * phone; the result is an ordinary look that works on any photo.
+     */
+    static byte[] fromPicture(int[] src, int[] ref) {
+        float[][] a = stats(src), b = stats(ref);
+        // brightness: map src's histogram onto ref's (CDF matching), softened
+        float[] cdfA = a[0], cdfB = b[0];
+        final float[] curve = new float[256];
+        int j = 0;
+        for (int i = 0; i < 256; i++) {
+            while (j < 255 && cdfB[j] < cdfA[i]) j++;
+            curve[i] = (i * 0.45f + j * 0.55f) / 255f;
+        }
+        for (int pass = 0; pass < 3; pass++) { // smooth the mapping so it can't band
+            float[] t = curve.clone();
+            for (int i = 2; i < 254; i++) curve[i] = (t[i - 2] + t[i - 1] * 2 + t[i] * 3 + t[i + 1] * 2 + t[i + 2]) / 9f;
+        }
+        for (int i = 1; i < 256; i++) curve[i] = Math.max(curve[i], curve[i - 1]); // never reverses
+        // colour per zone (shadows, midtones, highlights): mean opponent colour and spread
+        final float[] meanA = a[1], meanB = b[1], spreadA = a[2], spreadB = b[2];
+        byte[] t = new byte[N * N * N * 4];
+        int k = 0;
+        for (int bz = 0; bz < N; bz++)
+            for (int gy = 0; gy < N; gy++)
+                for (int rx = 0; rx < N; rx++) {
+                    float r = rx / (N - 1f), g = gy / (N - 1f), bl = bz / (N - 1f);
+                    float y = 0.2126f * r + 0.7152f * g + 0.0722f * bl;
+                    float cb = bl - y, cr = r - y;
+                    float ny = Curves.at(curve, y);
+                    float[] w = zones(y);
+                    float ncb = 0, ncr = 0;
+                    for (int z = 0; z < 3; z++) {
+                        float sc = Math.max(0.5f, Math.min(2f, spreadB[z] / Math.max(0.01f, spreadA[z])));
+                        ncb += w[z] * ((cb - meanA[z * 2]) * sc + meanB[z * 2]);
+                        ncr += w[z] * ((cr - meanA[z * 2 + 1]) * sc + meanB[z * 2 + 1]);
+                    }
+                    // back from luma and two opponent channels to RGB
+                    float R = ny + ncr, B = ny + ncb, G = (ny - 0.2126f * R - 0.0722f * B) / 0.7152f;
+                    t[k++] = (byte) Math.round(clamp(R) * 255);
+                    t[k++] = (byte) Math.round(clamp(G) * 255);
+                    t[k++] = (byte) Math.round(clamp(B) * 255);
+                    t[k++] = (byte) 255;
+                }
+        return t;
+    }
+
+    private static float[] zones(float y) {
+        float s = 1 - smooth(0.15f, 0.5f, y), h = smooth(0.5f, 0.85f, y), m = Math.max(0, 1 - s - h);
+        return new float[] { s, m, h };
+    }
+
+    private static float smooth(float e0, float e1, float x) {
+        float t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+        return t * t * (3 - 2 * t);
+    }
+
+    /** {brightness CDF[256], zone means {cb,cr}x3, zone colour spreads x3} */
+    private static float[][] stats(int[] px) {
+        float[] hist = new float[256], mean = new float[6], spread = new float[3], wsum = new float[3];
+        for (int q : px) {
+            float r = (q >> 16 & 0xFF) / 255f, g = (q >> 8 & 0xFF) / 255f, b = (q & 0xFF) / 255f;
+            float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+            hist[Math.min(255, (int) (y * 255))]++;
+            float[] w = zones(y);
+            for (int z = 0; z < 3; z++) { mean[z * 2] += w[z] * (b - y); mean[z * 2 + 1] += w[z] * (r - y); wsum[z] += w[z]; }
+        }
+        for (int z = 0; z < 3; z++) { mean[z * 2] /= Math.max(1, wsum[z]); mean[z * 2 + 1] /= Math.max(1, wsum[z]); }
+        for (int q : px) {
+            float r = (q >> 16 & 0xFF) / 255f, g = (q >> 8 & 0xFF) / 255f, b = (q & 0xFF) / 255f;
+            float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+            float[] w = zones(y);
+            for (int z = 0; z < 3; z++) {
+                float dcb = (b - y) - mean[z * 2], dcr = (r - y) - mean[z * 2 + 1];
+                spread[z] += w[z] * (float) Math.sqrt(dcb * dcb + dcr * dcr);
+            }
+        }
+        for (int z = 0; z < 3; z++) spread[z] /= Math.max(1, wsum[z]);
+        float[] cdf = new float[256];
+        float acc = 0;
+        for (int i = 0; i < 256; i++) { acc += hist[i]; cdf[i] = acc / px.length; }
+        return new float[][] { cdf, mean, spread };
+    }
+
+    /** Saves a made look like an imported one. */
+    static synchronized Look addMade(Context c, String name, byte[] table) throws Exception {
+        all(c);
+        String base = name;
+        for (int k = 2; cache.containsKey(name); k++) name = base + " " + k;
+        Look l = new Look();
+        l.name = name;
+        l.imported = true;
+        l.category = "Imported";
+        l.rgba = table;
+        describe(l);
+        FileOutputStream f = new FileOutputStream(new File(dir(c), safe(name) + ".lut"));
+        try { f.write(table); } finally { f.close(); }
+        cache.put(name, l);
+        saveIndex(c);
+        return l;
     }
 }

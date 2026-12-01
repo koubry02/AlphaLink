@@ -2,6 +2,19 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.1
+
+- **Tone curve** for all channels or red, green and blue, with the photo's histogram behind it.
+- **Colour mix (HSL)** for eight colours, and **colour grading** of shadows, midtones and highlights.
+- **Detail:** noise reduction for brightness and for colour, next to sharpening.
+- **Masks:** brush (S Pen pressure sets the strength), linear gradient, radial and sky, up to four per photo, each with exposure, contrast, highlights, shadows, temperature, tint, saturation and clarity.
+- **RAW in full range:** a RAW is developed linearly from the sensor data (camera white balance and colour matrix), so highlights the JPG clipped can be recovered. Shots with both files can switch between JPG and RAW.
+- **Make a look from a picture:** any image becomes a look with its tones and colours.
+- **Look packs:** over 1,100 looks from the G'MIC project's collection, downloaded per pack on request, kept compressed, described and searchable offline.
+- **Many photos at once:** Edit in the selection bar and on a shoot's page: Auto edit each, paste the copied edit, apply a preset, save copies of all edited shots (rendered off-screen one by one), clear edits.
+- **Auto edit learns your style** from the photos you edit (on the phone).
+- The editor previews from a screen-sized copy and renders the full size only when saving, so it opens faster and uses less memory.
+
 ## 5.0
 
 - **Editor:** light (exposure, contrast, highlights, shadows, whites, blacks), colour (temperature, tint, vibrance, saturation), effects (clarity, sharpening, vignette, grain), crop with aspect ratios, straighten, rotate and mirror. Runs on the phone's GPU with a live preview; saving renders at full size.

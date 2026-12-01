@@ -28,52 +28,140 @@ final class EditEngine implements GLSurfaceView.Renderer {
             "precision highp float;\n" +
             "precision mediump sampler3D;\n" +
             "in vec2 vUv; out vec4 o;\n" +
-            "uniform sampler2D uSrc; uniform sampler3D uLut;\n" +
+            "uniform sampler2D uSrc, uBlur, uCurve, uMask;\n" +
+            "uniform sampler3D uLut;\n" +
             "uniform vec2 uSrcSize, uCrop, uCenter; uniform mat2 uM;\n" +
             "uniform float uExposure, uContrast, uHigh, uShadow, uWhites, uBlacks, uTemp, uTint, uVib, uSat;\n" +
-            "uniform float uClarity, uSharpen, uVignette, uGrain, uLutMix, uOriginal, uPixel, uLod, uAspect;\n" +
+            "uniform float uClarity, uSharpen, uVignette, uGrain, uLutMix, uPixel, uAspect;\n" +
+            "uniform float uLinear, uNrLum, uNrCol, uCurveOn, uHslOn, uBalance;\n" +
+            "uniform vec3 uHsl[8];\n" +
+            "uniform vec3 uGradeS, uGradeM, uGradeH;\n" +
+            "uniform int uMasks, uShowMask;\n" +
+            "uniform vec4 uMaskA[4], uMaskB[4];\n" +
+            "const float CENTERS[8] = float[8](0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 270.0, 300.0);\n" +
+            "const float WIDTHS[8] = float[8](30.0, 30.0, 45.0, 60.0, 60.0, 45.0, 30.0, 45.0);\n" +
             "vec3 toLin(vec3 c){ return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }\n" +
             "vec3 toSrgb(vec3 c){ c = max(c, 0.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }\n" +
             "float luma(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }\n" +
+            "vec3 fetch(vec2 uv){ vec3 c = texture(uSrc, uv).rgb; return uLinear > 0.5 ? c : toLin(c); }\n" +
+            "vec3 blurAt(vec2 uv){ vec3 c = texture(uBlur, uv).rgb; return uLinear > 0.5 ? c : toLin(c); }\n" +
+            "float maskW(vec4 m, int i){ return i == 0 ? m.r : i == 1 ? m.g : i == 2 ? m.b : m.a; }\n" +
+            "vec3 rgb2hsv(vec3 c){\n" +
+            "  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);\n" +
+            "  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));\n" +
+            "  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));\n" +
+            "  float d = q.x - min(q.w, q.y); float e = 1.0e-10;\n" +
+            "  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);\n" +
+            "}\n" +
+            "vec3 hsv2rgb(vec3 c){\n" +
+            "  vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);\n" +
+            "  vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);\n" +
+            "  return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);\n" +
+            "}\n" +
             "void main(){\n" +
             "  vec2 op = (vUv - 0.5) * uCrop;\n" +
             "  vec2 sp = uM * op + uCenter;\n" +
             "  vec2 uv = sp / uSrcSize;\n" +
             "  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) { o = vec4(0.0, 0.0, 0.0, 1.0); return; }\n" +
-            "  vec3 c = texture(uSrc, uv).rgb;\n" +
-            "  if (uOriginal > 0.5) { o = vec4(c, 1.0); return; }\n" +
-            "  if (uSharpen > 0.0) {\n" +
-            "    vec2 d = uPixel / uSrcSize;\n" +
-            "    vec3 b = (texture(uSrc, uv + vec2(d.x, 0.0)).rgb + texture(uSrc, uv - vec2(d.x, 0.0)).rgb\n" +
-            "            + texture(uSrc, uv + vec2(0.0, d.y)).rgb + texture(uSrc, uv - vec2(0.0, d.y)).rgb) * 0.25;\n" +
-            "    c = clamp(c + (c - b) * uSharpen * 1.5, 0.0, 1.0);\n" +
+            "  vec3 l = fetch(uv);\n" +
+            "  vec2 d = uPixel / uSrcSize;\n" +
+            "  // noise reduction: brightness by an edge-keeping average, colour over a wider area\n" +
+            "  if (uNrLum > 0.0) {\n" +
+            "    float y0 = pow(luma(l) + 1e-6, 1.0 / 2.2);\n" +
+            "    float sig = 0.015 + uNrLum * 0.1;\n" +
+            "    vec3 sum = l; float ws = 1.0;\n" +
+            "    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {\n" +
+            "      if (i == 0 && j == 0) continue;\n" +
+            "      vec3 s = fetch(uv + vec2(float(i), float(j)) * d * 1.5);\n" +
+            "      float dy = pow(luma(s) + 1e-6, 1.0 / 2.2) - y0;\n" +
+            "      float w = exp(-dy * dy / (2.0 * sig * sig));\n" +
+            "      sum += s * w; ws += w;\n" +
+            "    }\n" +
+            "    l = mix(l, sum / ws, uNrLum);\n" +
             "  }\n" +
-            "  vec3 l = toLin(c);\n" +
+            "  if (uNrCol > 0.0) {\n" +
+            "    vec3 cs = vec3(0.0);\n" +
+            "    for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {\n" +
+            "      vec3 s = fetch(uv + vec2(float(i), float(j)) * d * 3.0);\n" +
+            "      cs += s / max(luma(s), 1e-4);\n" +
+            "    }\n" +
+            "    l = mix(l, luma(l) * cs / 25.0, uNrCol);\n" +
+            "  }\n" +
+            "  if (uSharpen > 0.0) {\n" +
+            "    vec3 b = (fetch(uv + vec2(d.x, 0.0)) + fetch(uv - vec2(d.x, 0.0)) + fetch(uv + vec2(0.0, d.y)) + fetch(uv - vec2(0.0, d.y))) * 0.25;\n" +
+            "    l = max(l + (l - b) * uSharpen * 1.5, 0.0);\n" +
+            "  }\n" +
             "  vec3 wb = vec3(exp(0.35 * uTemp), exp(-0.25 * uTint), exp(-0.35 * uTemp));\n" +
             "  l *= wb / luma(wb);\n" +
             "  l *= exp2(uExposure);\n" +
+            "  // local adjustments from up to four masks\n" +
+            "  float mC = 0.0, mS = 0.0, mSh = 0.0, mHi = 0.0, mCl = 0.0, shown = 0.0;\n" +
+            "  if (uMasks > 0) {\n" +
+            "    vec4 mk = texture(uMask, uv);\n" +
+            "    for (int i = 0; i < 4; i++) {\n" +
+            "      if (i >= uMasks) break;\n" +
+            "      float w = maskW(mk, i);\n" +
+            "      if (i == uShowMask) shown = w;\n" +
+            "      if (w <= 0.0) continue;\n" +
+            "      vec4 A = uMaskA[i], B = uMaskB[i];\n" +
+            "      vec3 g2 = vec3(exp(0.35 * A.z), exp(-0.25 * A.w), exp(-0.35 * A.z));\n" +
+            "      g2 /= luma(g2);\n" +
+            "      l *= mix(vec3(1.0), g2 * exp2(A.x), w);\n" +
+            "      mC += A.y * w; mS += B.x * w; mCl += B.y * w; mHi += B.z * w; mSh += B.w * w;\n" +
+            "    }\n" +
+            "  }\n" +
             "  float L = luma(l);\n" +
             "  float y = pow(max(L, 0.0), 1.0 / 2.2);\n" +
-            "  float ws = 1.0 - smoothstep(0.0, 0.55, y), wh = smoothstep(0.45, 1.0, y);\n" +
-            "  y += uShadow * 0.3 * ws * (1.0 - 0.5 * ws);\n" +
-            "  y += uHigh * 0.3 * wh;\n" +
+            "  float wsd = 1.0 - smoothstep(0.0, 0.55, y), whi = smoothstep(0.45, 1.0, y);\n" +
+            "  y += (uShadow + mSh) * 0.3 * wsd * (1.0 - 0.5 * wsd);\n" +
+            "  y += (uHigh + mHi) * 0.3 * whi;\n" +
             "  float b0 = -uBlacks * 0.12, w0 = 1.0 - uWhites * 0.18;\n" +
             "  y = (y - b0) / max(0.05, w0 - b0);\n" +
-            "  if (uClarity != 0.0) {\n" +
-            "    float yb = pow(max(luma(toLin(textureLod(uSrc, uv, uLod).rgb)) * exp2(uExposure), 0.0), 1.0 / 2.2);\n" +
-            "    y += (y - yb) * uClarity * 0.9 * clamp(y * (1.0 - y) * 4.0, 0.0, 1.0);\n" +
+            "  float cl = uClarity + mCl;\n" +
+            "  if (cl != 0.0) {\n" +
+            "    float yb = pow(max(luma(blurAt(uv)) * exp2(uExposure), 0.0), 1.0 / 2.2);\n" +
+            "    y += (y - yb) * cl * 0.9 * clamp(y * (1.0 - y) * 4.0, 0.0, 1.0);\n" +
             "  }\n" +
-            "  y = clamp(y, 0.0, 1.5);\n" +
-            "  if (uContrast > 0.0) { float yc = clamp(y, 0.0, 1.0); y = mix(y, yc * yc * (3.0 - 2.0 * yc), uContrast); }\n" +
-            "  else y = 0.5 + (y - 0.5) * (1.0 + 0.6 * uContrast);\n" +
+            "  // a soft shoulder keeps detail in the brightest parts (the RAW's extra range)\n" +
+            "  float k = uLinear > 0.5 ? 0.78 : 1.0;\n" +
+            "  if (y > k) y = k + (y - k) / (1.0 + (y - k) / max(1.0 - k, 0.02));\n" +
+            "  y = clamp(y, 0.0, 1.0);\n" +
+            "  float cc = uContrast + mC + (uLinear > 0.5 ? 0.2 : 0.0);\n" +
+            "  if (cc > 0.0) y = mix(y, y * y * (3.0 - 2.0 * y), min(cc, 1.0));\n" +
+            "  else y = 0.5 + (y - 0.5) * (1.0 + 0.6 * cc);\n" +
             "  float Ln = pow(max(y, 0.0), 2.2);\n" +
             "  l *= min(Ln / max(L, 1e-5), 16.0);\n" +
             "  float g = luma(l);\n" +
             "  float mx = max(l.r, max(l.g, l.b)), mn = min(l.r, min(l.g, l.b));\n" +
             "  float s0 = mx > 0.0 ? (mx - mn) / mx : 0.0;\n" +
-            "  float s = (1.0 + uSat) * (1.0 + uVib * (1.0 - s0) * 0.9);\n" +
-            "  l = g + (l - g) * s;\n" +
-            "  c = clamp(toSrgb(l), 0.0, 1.0);\n" +
+            "  float sat = (1.0 + uSat) * (1.0 + mS) * (1.0 + uVib * (1.0 - s0) * 0.9);\n" +
+            "  l = g + (l - g) * sat;\n" +
+            "  vec3 c = clamp(toSrgb(l), 0.0, 1.0);\n" +
+            "  if (uHslOn > 0.5) {\n" +
+            "    vec3 h = rgb2hsv(c);\n" +
+            "    float hue = h.x * 360.0, shift = 0.0, sm = 0.0, lm = 0.0;\n" +
+            "    for (int i = 0; i < 8; i++) {\n" +
+            "      float dh = mod(hue - CENTERS[i] + 540.0, 360.0) - 180.0;\n" +
+            "      float w = max(0.0, 1.0 - abs(dh) / WIDTHS[i]);\n" +
+            "      shift += w * uHsl[i].x * 30.0; sm += w * uHsl[i].y; lm += w * uHsl[i].z;\n" +
+            "    }\n" +
+            "    float s1 = h.y;\n" +
+            "    h.x = fract((hue + shift) / 360.0);\n" +
+            "    h.y = clamp(h.y * (1.0 + sm), 0.0, 1.0);\n" +
+            "    c = hsv2rgb(h);\n" +
+            "    c = clamp(c * (1.0 + lm * 0.5 * s1), 0.0, 1.0);\n" +
+            "  }\n" +
+            "  {\n" +
+            "    float y2 = luma(c), bal = uBalance * 0.3;\n" +
+            "    float ws2 = 1.0 - smoothstep(0.0, 0.5 + bal, y2), wh2 = smoothstep(0.5 + bal, 1.0, y2);\n" +
+            "    float wm2 = clamp(1.0 - ws2 - wh2, 0.0, 1.0);\n" +
+            "    vec3 off = ws2 * uGradeS + wm2 * uGradeM + wh2 * uGradeH;\n" +
+            "    c = clamp(c + off - luma(off), 0.0, 1.0);\n" +
+            "  }\n" +
+            "  if (uCurveOn > 0.5) {\n" +
+            "    vec3 t = c * (255.0 / 256.0) + 0.5 / 256.0;\n" +
+            "    c = vec3(texture(uCurve, vec2(t.r, 0.5)).r, texture(uCurve, vec2(t.g, 0.5)).g, texture(uCurve, vec2(t.b, 0.5)).b);\n" +
+            "  }\n" +
             "  if (uLutMix > 0.0) {\n" +
             "    float n = 33.0;\n" +
             "    vec3 lc = texture(uLut, c * ((n - 1.0) / n) + 0.5 / n).rgb;\n" +
@@ -88,93 +176,145 @@ final class EditEngine implements GLSurfaceView.Renderer {
             "    float nz = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;\n" +
             "    c += nz * uGrain * 0.12 * (1.0 - abs(c - 0.5));\n" +
             "  }\n" +
-            "  o = vec4(clamp(c, 0.0, 1.0), 1.0);\n" +
-            "}\n";
+            "  c = clamp(c, 0.0, 1.0);\n" +
+            "  if (uShowMask >= 0) c = mix(c, vec3(1.0, 0.25, 0.2), shown * 0.55);\n" +
+            "  o = vec4(c, 1.0);\n" +
+            "}\n" +
+            "\n";
 
     interface Ready { void onReady(); void onFailed(String why); }
 
-    private int prog, srcTex, lutTex, vbo;
-    private int srcW, srcH;
-    private Bitmap pending;
+    private int prog, srcTex, blurTex, lutTex, curveTex, maskTex, vbo;
+    private int srcW, srcH; // full-size source dimensions (geometry is computed on these)
+    private Bitmap preview, blur;
     private volatile EditParams params = new EditParams();
     private volatile boolean original;
+    private volatile boolean linear;
     private byte[] lutData, lutUploaded;
+    private volatile byte[] curveData, maskData;
+    private byte[] curveUploaded, maskUploaded;
+    private volatile int maskW, maskH, showMask = -1;
     private int viewW, viewH;
     private Ready ready;
+    private boolean uploaded;
 
-    void setSource(Bitmap b, Ready r) {
-        pending = b;
+    /**
+     * The photo: a screen-sized copy for editing, a tiny blurred one for clarity, and the full
+     * size it will be saved at. linear: the pixels are linear light with values above 1 (RAW).
+     */
+    void setSource(Bitmap previewCopy, Bitmap blurCopy, int fullW, int fullH, boolean linearLight, Ready r) {
+        preview = previewCopy;
+        blur = blurCopy;
+        srcW = fullW;
+        srcH = fullH;
+        linear = linearLight;
         ready = r;
-        srcW = b.getWidth();
-        srcH = b.getHeight();
+        uploaded = false;
     }
 
     void setParams(EditParams p) { params = p; }
     void setOriginal(boolean on) { original = on; }
     void setLut(byte[] rgba) { lutData = rgba; }
+    /** 256 entries of RGBA: the tone curve per channel, or null for none. */
+    void setCurve(byte[] rgba) { curveData = rgba; }
+    /** Masks as an RGBA image over the source (one mask per channel), or null. */
+    void setMask(byte[] rgba, int w, int h, int show) { maskData = rgba; maskW = w; maskH = h; showMask = show; maskDirty = true; }
+    private volatile boolean maskDirty;
     int sourceWidth() { return srcW; }
     int sourceHeight() { return srcH; }
 
     @Override
     public void onSurfaceCreated(GL10 unused, EGLConfig cfg) {
+        if (!initGl()) return;
+        if (preview != null) uploadSource();
+    }
+
+    /** Compiles the shader and makes the buffers. False (and the reason reported) on failure. */
+    boolean initGl() {
         try {
             prog = program(VS, FS);
         } catch (RuntimeException e) {
             prog = 0;
             if (ready != null) ready.onFailed(e.getMessage());
-            return;
+            return false;
         }
-        int[] t = new int[3];
-        GLES30.glGenTextures(2, t, 0);
-        srcTex = t[0];
-        lutTex = t[1];
-        GLES30.glGenBuffers(1, t, 2);
-        vbo = t[2];
+        int[] t = new int[6];
+        GLES30.glGenTextures(5, t, 0);
+        srcTex = t[0]; blurTex = t[1]; lutTex = t[2]; curveTex = t[3]; maskTex = t[4];
+        GLES30.glGenBuffers(1, t, 5);
+        vbo = t[5];
         // x, y, u, v: the top of the photo (v = 0) at the top of the screen
         float[] quad = { -1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0 };
         FloatBuffer fb = ByteBuffer.allocateDirect(quad.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
         fb.put(quad).position(0);
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo);
         GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, quad.length * 4, fb, GLES30.GL_STATIC_DRAW);
-        lutUploaded = null;
+        lutUploaded = curveUploaded = maskUploaded = null;
         uploaded = false;
-        if (pending != null) { upload(); uploaded = true; }
+        return true;
     }
-
-    private boolean uploaded;
 
     /** The photo arrived after the surface was made: upload it now (GL thread). */
     void onSurfaceCreatedLate() {
-        if (pending != null && !uploaded && prog != 0) { upload(); uploaded = true; }
+        if (preview != null && !uploaded && prog != 0) uploadSource();
     }
 
-    private void upload() {
+    private static void params2d(int filter) {
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, filter);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, filter);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
+    }
+
+    private void uploadSource() {
         try {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, srcTex);
-            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, pending, 0);
-            GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D);
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR);
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR);
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE);
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, preview, 0);
+            params2d(GLES30.GL_LINEAR);
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, blurTex);
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, blur, 0);
+            params2d(GLES30.GL_LINEAR);
+            uploaded = true;
             if (ready != null) ready.onReady();
         } catch (Throwable t) {
             if (ready != null) ready.onFailed(String.valueOf(t.getMessage()));
         }
     }
 
-    private void uploadLut() {
-        if (lutData == null || lutData == lutUploaded) return;
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lutTex);
-        ByteBuffer bb = ByteBuffer.allocateDirect(lutData.length).order(ByteOrder.nativeOrder());
-        bb.put(lutData).position(0);
-        GLES30.glTexImage3D(GLES30.GL_TEXTURE_3D, 0, GLES30.GL_RGBA8, Looks.N, Looks.N, Looks.N, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bb);
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR);
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR);
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE);
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_R, GLES30.GL_CLAMP_TO_EDGE);
-        lutUploaded = lutData;
+    private void uploadExtras() {
+        byte[] lut = lutData;
+        if (lut != null && lut != lutUploaded) {
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lutTex);
+            ByteBuffer bb = ByteBuffer.allocateDirect(lut.length).order(ByteOrder.nativeOrder());
+            bb.put(lut).position(0);
+            GLES30.glTexImage3D(GLES30.GL_TEXTURE_3D, 0, GLES30.GL_RGBA8, Looks.N, Looks.N, Looks.N, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bb);
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR);
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR);
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE);
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_R, GLES30.GL_CLAMP_TO_EDGE);
+            lutUploaded = lut;
+        }
+        byte[] cv = curveData;
+        if (cv != null && cv != curveUploaded) {
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, curveTex);
+            ByteBuffer bb = ByteBuffer.allocateDirect(cv.length).order(ByteOrder.nativeOrder());
+            bb.put(cv).position(0);
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, 256, 1, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bb);
+            params2d(GLES30.GL_LINEAR);
+            curveUploaded = cv;
+        }
+        byte[] mk = maskData;
+        if (mk != null && (mk != maskUploaded || maskDirty)) {
+            maskDirty = false;
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTex);
+            ByteBuffer bb = ByteBuffer.allocateDirect(mk.length).order(ByteOrder.nativeOrder());
+            bb.put(mk).position(0);
+            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1);
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, maskW, maskH, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bb);
+            params2d(GLES30.GL_LINEAR);
+            maskUploaded = mk;
+        }
     }
 
     @Override
@@ -194,12 +334,20 @@ final class EditEngine implements GLSurfaceView.Renderer {
         float[] g = p.geometry(srcW, srcH);
         float aspect = g[0] / g[1], viewAspect = viewW / (float) Math.max(1, viewH);
         float sx = aspect > viewAspect ? 1 : aspect / viewAspect, sy = aspect > viewAspect ? viewAspect / aspect : 1;
-        float shown = Math.max(1f, g[0] / (viewW * sx)); // source pixels per screen pixel
-        draw(p, g, sx, sy, 1, shown, original);
+        // texels of the screen copy per screen pixel (for sharpening and noise reduction)
+        float pixel = Math.max(1f, (g[0] * preview.getWidth() / (float) srcW) / (viewW * sx));
+        draw(original ? neutral(p) : p, g, sx, sy, 1, pixel, preview.getWidth(), preview.getHeight(), original ? -1 : showMask);
     }
 
-    private void draw(EditParams p, float[] g, float sx, float sy, float flipY, float pixel, boolean orig) {
-        uploadLut();
+    /** The same crop and turn, nothing else: what "hold to compare" shows. */
+    private static EditParams neutral(EditParams p) {
+        EditParams n = new EditParams();
+        n.angle = p.angle; n.quarter = p.quarter; n.flip = p.flip; n.zoom = p.zoom; n.panX = p.panX; n.panY = p.panY; n.aspect = p.aspect;
+        return n;
+    }
+
+    private void draw(EditParams p, float[] g, float sx, float sy, float flipY, float pixel, int texW, int texH, int show) {
+        uploadExtras();
         GLES30.glUseProgram(prog);
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo);
         int aPos = GLES30.glGetAttribLocation(prog, "aPos"), aUv = GLES30.glGetAttribLocation(prog, "aUv");
@@ -207,20 +355,19 @@ final class EditEngine implements GLSurfaceView.Renderer {
         GLES30.glVertexAttribPointer(aPos, 2, GLES30.GL_FLOAT, false, 16, 0);
         GLES30.glEnableVertexAttribArray(aUv);
         GLES30.glVertexAttribPointer(aUv, 2, GLES30.GL_FLOAT, false, 16, 8);
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, srcTex);
-        GLES30.glUniform1i(u("uSrc"), 0);
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE1);
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lutTex);
-        GLES30.glUniform1i(u("uLut"), 1);
+        bind(0, GLES30.GL_TEXTURE_2D, srcTex, "uSrc");
+        bind(1, GLES30.GL_TEXTURE_3D, lutTex, "uLut");
+        bind(2, GLES30.GL_TEXTURE_2D, blurTex, "uBlur");
+        bind(3, GLES30.GL_TEXTURE_2D, curveTex, "uCurve");
+        bind(4, GLES30.GL_TEXTURE_2D, maskTex, "uMask");
         GLES30.glUniform2f(u("uScale"), sx, sy);
         GLES30.glUniform1f(u("uFlipY"), flipY);
+        // geometry works in full-size pixels; the texture is sampled in 0..1, whatever its size
         GLES30.glUniform2f(u("uSrcSize"), srcW, srcH);
         GLES30.glUniform2f(u("uCrop"), g[0], g[1]);
         GLES30.glUniform2f(u("uCenter"), g[6], g[7]);
-        // GLSL matrices are column-major: columns (m00, m10) and (m01, m11)
         GLES30.glUniformMatrix2fv(u("uM"), 1, false, new float[] { g[2], g[4], g[3], g[5] }, 0);
-        GLES30.glUniform1f(u("uExposure"), p.exposure);
+        GLES30.glUniform1f(u("uExposure"), p.exposure + (linear ? 0.5f : 0f));
         GLES30.glUniform1f(u("uContrast"), p.contrast);
         GLES30.glUniform1f(u("uHigh"), p.highlights);
         GLES30.glUniform1f(u("uShadow"), p.shadows);
@@ -235,21 +382,59 @@ final class EditEngine implements GLSurfaceView.Renderer {
         GLES30.glUniform1f(u("uVignette"), p.vignette);
         GLES30.glUniform1f(u("uGrain"), p.grain);
         GLES30.glUniform1f(u("uLutMix"), p.look != null && lutData != null ? p.lookMix : 0);
-        GLES30.glUniform1f(u("uOriginal"), orig ? 1 : 0);
-        GLES30.glUniform1f(u("uPixel"), pixel);
-        GLES30.glUniform1f(u("uLod"), (float) (Math.log(Math.max(srcW, srcH) / 90.0) / Math.log(2)));
+        // sharpening and noise reduction step in texels of the texture being sampled
+        GLES30.glUniform1f(u("uPixel"), pixel * srcW / (float) texW);
         GLES30.glUniform1f(u("uAspect"), g[0] / g[1]);
+        GLES30.glUniform1f(u("uLinear"), linear ? 1 : 0);
+        GLES30.glUniform1f(u("uNrLum"), p.nrLum);
+        GLES30.glUniform1f(u("uNrCol"), p.nrColor);
+        GLES30.glUniform1f(u("uCurveOn"), p.hasCurve() && curveData != null ? 1 : 0);
+        GLES30.glUniform1f(u("uHslOn"), EditParams.allZero(p.hsl) ? 0 : 1);
+        float[] h = new float[24];
+        System.arraycopy(p.hsl, 0, h, 0, 24);
+        GLES30.glUniform3fv(u("uHsl"), 8, h, 0);
+        GLES30.glUniform1f(u("uBalance"), p.balance);
+        float[] gs = grade(p.grade[0], p.grade[1]), gm = grade(p.grade[2], p.grade[3]), gh = grade(p.grade[4], p.grade[5]);
+        GLES30.glUniform3f(u("uGradeS"), gs[0], gs[1], gs[2]);
+        GLES30.glUniform3f(u("uGradeM"), gm[0], gm[1], gm[2]);
+        GLES30.glUniform3f(u("uGradeH"), gh[0], gh[1], gh[2]);
+        int n = maskData == null ? 0 : Math.min(4, p.masks.size());
+        GLES30.glUniform1i(u("uMasks"), n);
+        GLES30.glUniform1i(u("uShowMask"), show);
+        float[] ma = new float[16], mb = new float[16];
+        for (int i = 0; i < n; i++) {
+            EditParams.Mask m = p.masks.get(i);
+            ma[i * 4] = m.exposure; ma[i * 4 + 1] = m.contrast; ma[i * 4 + 2] = m.temp; ma[i * 4 + 3] = m.tint;
+            mb[i * 4] = m.saturation; mb[i * 4 + 1] = m.clarity; mb[i * 4 + 2] = m.highlights; mb[i * 4 + 3] = m.shadows;
+        }
+        GLES30.glUniform4fv(u("uMaskA"), 4, ma, 0);
+        GLES30.glUniform4fv(u("uMaskB"), 4, mb, 0);
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4);
+    }
+
+    /** A colour-grading wheel as an RGB push: hue in degrees, amount 0..1. */
+    static float[] grade(float hue, float amount) {
+        if (amount <= 0) return new float[3];
+        double h = Math.toRadians(hue);
+        // a colour of that hue around grey, then scaled
+        float r = (float) Math.cos(h), g = (float) Math.cos(h - 2 * Math.PI / 3), b = (float) Math.cos(h + 2 * Math.PI / 3);
+        float k = amount * 0.12f;
+        return new float[] { r * k, g * k, b * k };
+    }
+
+    private void bind(int unit, int target, int tex, String name) {
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit);
+        GLES30.glBindTexture(target, tex);
+        GLES30.glUniform1i(u(name), unit);
     }
 
     private int u(String n) { return GLES30.glGetUniformLocation(prog, n); }
 
     /**
-     * Renders the edit at full size into an off-screen buffer and reads it back. Runs on the GL
-     * thread. Returns null if the GPU can't hold it.
+     * Renders the edit at full size from the full-size photo into an off-screen buffer and reads
+     * it back. GL thread. Null if the GPU can't hold it.
      */
-    Bitmap export() {
-        EditParams p = params;
+    Bitmap export(Object full, EditParams p) {
         float[] g = p.geometry(srcW, srcH);
         int w = Math.round(g[0]), h = Math.round(g[1]);
         int[] max = new int[1];
@@ -259,34 +444,60 @@ final class EditEngine implements GLSurfaceView.Renderer {
             w = (int) (w * k);
             h = (int) (h * k);
         }
-        int[] fbo = new int[1], tex = new int[1];
+        int[] fbo = new int[1], tex = new int[2];
         GLES30.glGenFramebuffers(1, fbo, 0);
-        GLES30.glGenTextures(1, tex, 0);
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0]);
-        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, w, h, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null);
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo[0]);
-        GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, tex[0], 0);
+        GLES30.glGenTextures(2, tex, 0);
+        int keep = srcTex;
         Bitmap out = null;
         try {
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[1]);
+            int fw, fh;
+            if (full instanceof Bitmap) {
+                GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, (Bitmap) full, 0);
+                fw = ((Bitmap) full).getWidth();
+                fh = ((Bitmap) full).getHeight();
+            } else { // a RAW in full range: half floats straight to the GPU
+                RawDeveloper.LinearImage li = (RawDeveloper.LinearImage) full;
+                li.full.position(0);
+                GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F, li.width, li.height, 0, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, li.full);
+                fw = li.width;
+                fh = li.height;
+            }
+            params2d(GLES30.GL_LINEAR);
+            srcTex = tex[1];
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0]);
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, w, h, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null);
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo[0]);
+            GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, tex[0], 0);
             if (GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) != GLES30.GL_FRAMEBUFFER_COMPLETE) return null;
             GLES30.glViewport(0, 0, w, h);
             // flipped: the first row read back is the top of the photo
-            draw(p, g, 1, 1, -1, Math.max(1f, g[0] / w), false);
+            draw(p, g, 1, 1, -1, Math.max(1f, g[0] / w), fw, fh, -1);
             ByteBuffer bb = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder());
             GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bb);
             bb.position(0);
             out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             out.copyPixelsFromBuffer(bb);
         } finally {
+            srcTex = keep;
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
             GLES30.glDeleteFramebuffers(1, fbo, 0);
-            GLES30.glDeleteTextures(1, tex, 0);
+            GLES30.glDeleteTextures(2, tex, 0);
         }
         return out;
     }
 
-    /** Frees the photo on the GPU side's copy in memory once it's uploaded. */
-    Bitmap source() { return pending; }
+    /** For off-screen use (saving many at once): the copies to draw from, without a view. */
+    void useOffscreen(Bitmap blurCopy, int fullW, int fullH, boolean linearLight) {
+        blur = blurCopy;
+        srcW = fullW;
+        srcH = fullH;
+        linear = linearLight;
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, blurTex);
+        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, blur, 0);
+        params2d(GLES30.GL_LINEAR);
+        uploaded = true;
+    }
 
     private static int program(String vs, String fs) {
         int v = shader(GLES30.GL_VERTEX_SHADER, vs), f = shader(GLES30.GL_FRAGMENT_SHADER, fs);

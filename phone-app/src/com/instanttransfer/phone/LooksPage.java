@@ -35,6 +35,11 @@ final class LooksPage extends Page {
             public void afterTextChanged(Editable s) { query = s.toString(); fill(); }
         });
         LinearLayout imp = group(null);
+        int packs = 0;
+        for (String[] pk : LookPacks.PACKS) packs += Looks.countPack(a, pk[1]);
+        add(imp, action("Look packs", packs > 0 ? packs + " downloaded looks. Get more" : "Over 1,100 more looks to download", new Runnable() {
+            public void run() { new PacksPage(a).show(); }
+        }));
         add(imp, command("Import a look", ".cube files and HaldCLUT images. They stay on this phone", new Runnable() {
             public void run() {
                 a.pickFile(new MainActivity.Picked() {
@@ -70,13 +75,14 @@ final class LooksPage extends Page {
         if (results == null) return;
         results.removeAllViews();
         List<Looks.Look> all = Looks.all(a);
-        for (Looks.Look l : all) Looks.ensure(a, l);
+        for (Looks.Look l : all) if (l.description == null) Looks.ensure(a, l);
         int shown = 0;
+        final int LIMIT = 300;
         // groups go into the results container: swap the page list for a moment
         for (String cat : Looks.CATEGORIES) {
             LinearLayout card = null;
             for (final Looks.Look l : all) {
-                if (!cat.equals(l.category) || !matches(l)) continue;
+                if (!cat.equals(l.category) || !matches(l) || shown >= LIMIT) continue;
                 if (card == null) card = section(cat);
                 View row = choice(l.name, l.description, l.name.equals(current), new Runnable() {
                     public void run() { chosen.chose(l.name); close(); }
@@ -91,6 +97,10 @@ final class LooksPage extends Page {
                 add(card, row);
                 shown++;
             }
+        }
+        if (shown >= LIMIT) {
+            LinearLayout card = section(null);
+            add(card, info("Showing the first " + LIMIT, "Search to narrow it down: a film name, warm, faded, moody, black and white"));
         }
         if (shown == 0) {
             LinearLayout card = section(null);

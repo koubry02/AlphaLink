@@ -17,7 +17,7 @@ import java.util.List;
  */
 final class DngWriter {
     /** XYZ to camera, D65 (Adobe's matrix for the ILCE-5100, as in dcraw and LibRaw), x10000. */
-    private static final int[] COLOR_MATRIX = { 5991, -1456, -455, -4764, 12135, 2980, -707, 1425, 6701 };
+    static final int[] COLOR_MATRIX = { 5991, -1456, -455, -4764, 12135, 2980, -707, 1425, 6701 };
 
     private static final class Tag {
         final int tag, type, count;

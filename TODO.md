@@ -43,14 +43,20 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [x] Looks: 35 own looks with measured descriptions, categories, search; import .cube and HaldCLUT
 - [x] Undo, Revert, hold to compare; Save copy to Pictures/AlphaLink/Edited
 
-## Editor, next
-- [ ] Tone curve, HSL, colour grading, noise reduction
-- [ ] Masks: subject and sky (ML Kit), brush and gradient with S Pen pressure
-- [ ] AI denoise
-- [ ] Apply an edit or preset to a whole shoot
-- [ ] Look packs to download (G'MIC, RawTherapee film simulations) after checking each pack's licence; aim 1000+
-- [ ] Edit from the RAW's full range instead of the developed picture
-- [ ] Auto edit that learns from your own edits
+## 5.1 (released): the rest of the editor batch
+- [x] Tone curve, HSL, colour grading, noise reduction
+- [x] Masks: brush with S Pen pressure, linear, radial, sky
+- [x] RAW edited from its full range (linear, camera matrix)
+- [x] Apply an edit or preset to a selection or a whole shoot; save copies of many at once
+- [x] Look packs to download: 26 packs, 1,100+ looks, offline after download
+- [x] Make a look from a picture
+- [x] Auto edit that learns from your edits
+
+## Editor, later
+- [ ] Subject and people masks (needs an on-device segmentation model)
+- [ ] AI denoise (needs a trained model; the classic noise reduction is in)
+- [ ] Lens distortion correction for RAW edits
+- [ ] Zoom in the editor to check sharpening and noise at 100%
 
 ## Batch 3 (AI)
 - [ ] AI culling: blur, closed eyes, best of a burst, search by words

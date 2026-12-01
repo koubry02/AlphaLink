@@ -107,6 +107,95 @@ public class RawLoader {
         }, "raw-develop").start();
     }
 
+    public interface LinearCallback {
+        void progress(String text);
+        void done(RawDeveloper.LinearImage img);
+        void failed(String why);
+    }
+
+    /** The same, on the calling thread (saving many shots at once). */
+    static RawDeveloper.LinearImage linearNow(MainActivity a, Photo p) throws Exception {
+        Handler main = new Handler(Looper.getMainLooper());
+        Callback quiet = new Callback() {
+            public void progress(String t) {}
+            public void done(Bitmap b, int w) {}
+            public void failed(String w) {}
+        };
+        ParcelFileDescriptor pfd = null;
+        FileInputStream in = null;
+        try {
+            Uri imported = a.store.importedUri(p.id + ".ARW");
+            if (imported != null) {
+                pfd = a.getContentResolver().openFileDescriptor(imported, "r");
+                in = new FileInputStream(pfd.getFileDescriptor());
+            } else {
+                in = new FileInputStream(fetch(a, p, main, quiet));
+            }
+            FileChannel ch = in.getChannel();
+            ByteBuffer buf;
+            try {
+                buf = ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size());
+            } catch (IOException mapFailed) {
+                buf = ByteBuffer.allocate((int) ch.size());
+                ch.position(0);
+                while (buf.hasRemaining() && ch.read(buf) > 0) {}
+                buf.flip();
+            }
+            RawDeveloper.LinearImage img = RawDeveloper.developLinear(buf, DngWriter.COLOR_MATRIX, null);
+            img.makeBitmaps();
+            return img;
+        } finally {
+            try { if (in != null) in.close(); } catch (IOException ignored) {}
+            try { if (pfd != null) pfd.close(); } catch (IOException ignored) {}
+        }
+    }
+
+    /** The RAW in full range for the editor (linear light, highlights kept). */
+    public static void loadLinear(final MainActivity a, final Photo p, final LinearCallback cb) {
+        final Handler main = new Handler(Looper.getMainLooper());
+        final Callback relay = new Callback() {
+            public void progress(String t) { cb.progress(t); }
+            public void done(Bitmap b, int w) {}
+            public void failed(String w) { cb.failed(w); }
+        };
+        new Thread(new Runnable() {
+            public void run() {
+                ParcelFileDescriptor pfd = null;
+                FileInputStream in = null;
+                try {
+                    Uri imported = a.store.importedUri(p.id + ".ARW");
+                    if (imported != null) {
+                        pfd = a.getContentResolver().openFileDescriptor(imported, "r");
+                        in = new FileInputStream(pfd.getFileDescriptor());
+                    } else {
+                        in = new FileInputStream(fetch(a, p, main, relay));
+                    }
+                    FileChannel ch = in.getChannel();
+                    ByteBuffer buf;
+                    try {
+                        buf = ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size());
+                    } catch (IOException mapFailed) {
+                        buf = ByteBuffer.allocate((int) ch.size());
+                        ch.position(0);
+                        while (buf.hasRemaining() && ch.read(buf) > 0) {}
+                        buf.flip();
+                    }
+                    final RawDeveloper.LinearImage img = RawDeveloper.developLinear(buf, DngWriter.COLOR_MATRIX, new RawDeveloper.Progress() {
+                        public void at(int pct) { post(main, relay, "Reading the RAW " + pct + "%"); }
+                    });
+                    img.makeBitmaps();
+                    main.post(new Runnable() { public void run() { cb.done(img); } });
+                } catch (final Throwable t) {
+                    final String why = t instanceof OutOfMemoryError ? "not enough memory" : t.getMessage() == null ? t.toString() : t.getMessage();
+                    main.post(new Runnable() { public void run() { cb.failed(why); } });
+                } finally {
+                    try { if (in != null) in.close(); } catch (IOException ignored) {}
+                    try { if (pfd != null) pfd.close(); } catch (IOException ignored) {}
+                }
+            }
+        }, "raw-linear").start();
+    }
+
     private static void post(Handler main, final Callback cb, final String s) {
         main.post(new Runnable() { public void run() { cb.progress(s); } });
     }

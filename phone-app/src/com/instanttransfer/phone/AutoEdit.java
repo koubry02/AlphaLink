@@ -116,4 +116,85 @@ final class AutoEdit {
         if (strength < 4) return new double[] { 0, 0 };
         return new double[] { at / 10.0 - 12, strength };
     }
+
+    // ---------------------------------------------------------------- learning your style
+
+    private static float[] features(int[] px) {
+        int[] hist = new int[256];
+        float sat = 0;
+        for (int q : px) {
+            int r = q >> 16 & 0xFF, g = q >> 8 & 0xFF, b = q & 0xFF;
+            hist[Math.min(255, (int) (0.2126f * r + 0.7152f * g + 0.0722f * b))]++;
+            int mx = Math.max(r, Math.max(g, b)), mn = Math.min(r, Math.min(g, b));
+            sat += mx > 0 ? (mx - mn) / (float) mx : 0;
+        }
+        EditParams a = new EditParams();
+        apply(a, px);
+        return new float[] { pct(hist, px.length, 0.5f) / 255f, pct(hist, px.length, 0.05f) / 255f, pct(hist, px.length, 0.95f) / 255f,
+                sat / px.length, a.temp, a.tint };
+    }
+
+    private static float[] sliders(EditParams p) {
+        return new float[] { p.exposure, p.contrast, p.highlights, p.shadows, p.whites, p.blacks, p.temp, p.tint, p.vibrance, p.saturation, p.clarity };
+    }
+
+    /** Remembers how you changed Auto's choice on this photo (kept on the phone, last 200 photos). */
+    static void learn(Store s, int[] px, EditParams auto, EditParams mine) {
+        try {
+            float[] f = features(px), a = sliders(auto), m = sliders(mine);
+            float moved = 0;
+            for (int i = 0; i < a.length; i++) moved += Math.abs(m[i] - a[i]);
+            if (moved < 0.05f) return;
+            org.json.JSONArray all = new org.json.JSONArray(s.str("learn") == null ? "[]" : s.str("learn"));
+            org.json.JSONObject o = new org.json.JSONObject();
+            float[] d = new float[a.length];
+            for (int i = 0; i < a.length; i++) d[i] = m[i] - a[i];
+            o.put("f", EditParams.arr(f));
+            o.put("d", EditParams.arr(d));
+            all.put(o);
+            org.json.JSONArray keep = new org.json.JSONArray();
+            for (int i = Math.max(0, all.length() - 200); i < all.length(); i++) keep.put(all.get(i));
+            s.setStr("learn", keep.toString());
+        } catch (Exception ignored) {}
+    }
+
+    /**
+     * Auto, then nudged the way you usually change it on photos like this one (the five most
+     * similar you edited). Returns how many of your edits it drew on, 0 when there aren't enough.
+     */
+    static int applyLearned(Store s, EditParams p, int[] px) {
+        try {
+            org.json.JSONArray all = new org.json.JSONArray(s.str("learn") == null ? "[]" : s.str("learn"));
+            if (all.length() < 3) return 0;
+            float[] f = features(px);
+            final int K = Math.min(5, all.length());
+            float[] bestD = new float[K];
+            int[] bestI = new int[K];
+            java.util.Arrays.fill(bestD, Float.MAX_VALUE);
+            for (int i = 0; i < all.length(); i++) {
+                float[] g = EditParams.floats(all.getJSONObject(i).optJSONArray("f"), 6);
+                float d = 0;
+                for (int k = 0; k < 6; k++) d += (f[k] - g[k]) * (f[k] - g[k]);
+                for (int k = 0; k < K; k++) if (d < bestD[k]) {
+                    for (int j = K - 1; j > k; j--) { bestD[j] = bestD[j - 1]; bestI[j] = bestI[j - 1]; }
+                    bestD[k] = d; bestI[k] = i; break;
+                }
+            }
+            float[] sum = new float[11];
+            float wsum = 0;
+            for (int k = 0; k < K; k++) {
+                float w = 1f / (0.01f + bestD[k]);
+                float[] d = EditParams.floats(all.getJSONObject(bestI[k]).optJSONArray("d"), 11);
+                for (int i = 0; i < 11; i++) sum[i] += d[i] * w;
+                wsum += w;
+            }
+            float t = 0.8f / wsum;
+            p.exposure += sum[0] * t; p.contrast += sum[1] * t; p.highlights += sum[2] * t; p.shadows += sum[3] * t;
+            p.whites += sum[4] * t; p.blacks += sum[5] * t; p.temp += sum[6] * t; p.tint += sum[7] * t;
+            p.vibrance += sum[8] * t; p.saturation += sum[9] * t; p.clarity += sum[10] * t;
+            return K;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
 }

@@ -642,4 +642,201 @@ public final class RawDeveloper {
     private static int clamp(float v) {
         return v <= 0 ? 0 : v >= 255 ? 255 : (int) (v + 0.5f);
     }
+
+    // ---------------------------------------------------------------- full range, for the editor
+
+    /** A RAW developed to linear light (sRGB primaries), with highlights above 1 kept. */
+    static final class LinearImage {
+        int width, height;
+        java.nio.ShortBuffer full;            // RGBA half floats, row by row, top first
+        android.graphics.Bitmap preview, blur; // RGBA_F16 copies: about 2400 px and about 96 px
+        float[] previewRgb, blurRgb;           // the same before they become bitmaps
+        int pw, ph, bw, bh;
+
+        /** Makes the two small copies into bitmaps for the GPU. */
+        void makeBitmaps() {
+            preview = f16(previewRgb, pw, ph, 1);
+            blur = f16(blurRgb, bw, bh, 1);
+            previewRgb = blurRgb = null;
+        }
+    }
+
+    public interface Progress { void at(int percent); }
+
+    private static final float[] XYZ_RGB = { 0.412453f, 0.357580f, 0.180423f, 0.212671f, 0.715160f, 0.072169f, 0.019334f, 0.119193f, 0.950227f };
+
+    /**
+     * Demosaics the sensor data (bilinear), applies the white balance the camera chose and the
+     * camera's colour matrix (as in dcraw), and keeps linear values. Unlike develop(), nothing is
+     * taken from the JPG preview, so the highlights the JPG clipped are still there.
+     */
+    static LinearImage developLinear(ByteBuffer file, int[] colorMatrix, Progress progress) throws RawException {
+        List<Ifd> ifds = readIfds(file);
+        Ifd raw = null;
+        for (Ifd i : ifds) {
+            long c = i.get(TAG_COMPRESSION, 0), w = i.get(TAG_WIDTH, 0);
+            if ((c == 1 || c == 32767) && w > 1000 && i.get(TAG_STRIP_OFFSETS, 0) > 0)
+                if (raw == null || i.get(TAG_STRIP_BYTES, 0) > raw.get(TAG_STRIP_BYTES, 0)) raw = i;
+        }
+        if (raw == null) throw new RawException("No RAW image data found in this file");
+        int rawW = (int) raw.get(TAG_WIDTH, 0), rawH = (int) raw.get(TAG_HEIGHT, 0);
+        int offset = (int) raw.get(TAG_STRIP_OFFSETS, 0);
+        long bytes = raw.get(TAG_STRIP_BYTES, 0);
+        int bps = (int) raw.get(TAG_BPS, 12);
+        boolean craw = raw.get(TAG_COMPRESSION, 0) == 32767 && bytes == (long) rawW * rawH;
+        boolean plain16 = !craw && bytes >= (long) rawW * rawH * 2;
+        if (!craw && !plain16) throw new RawException("This RAW variant isn't supported");
+        int[] curve = toneCurve(raw.tags.get(TAG_TONE_CURVE));
+        short[] px = new short[rawW * rawH];
+        if (craw) decodeCraw(file, offset, rawW, rawH, curve, px);
+        else decodePlain(file, offset, rawW, rawH, bps, px);
+        long[] blackTag = raw.tags.get(TAG_BLACK);
+        int black = blackTag != null ? (int) ((blackTag[0] + blackTag[blackTag.length - 1]) / 2) : (craw ? 512 : (128 << Math.max(0, bps - 12)));
+        if (!craw && bps == 12 && blackTag == null) black = 128;
+        int white = (int) raw.get(TAG_WHITE, craw ? 16383 : (1 << bps) - 1);
+        long[] co = raw.tags.get(TAG_CROP_ORIGIN), cs = raw.tags.get(TAG_CROP_SIZE);
+        int x0 = 0, y0 = 0, w = rawW, h = rawH;
+        if (co != null && cs != null && co.length >= 2 && cs.length >= 2) { x0 = (int) co[0]; y0 = (int) co[1]; w = (int) cs[0]; h = (int) cs[1]; }
+        else if (rawW == 6048) w = rawW - 24;
+        x0 = Math.max(0, Math.min(x0, rawW - 2)) & ~1; y0 = Math.max(0, Math.min(y0, rawH - 2)) & ~1;
+        w = Math.min(w, rawW - x0) & ~1; h = Math.min(h, rawH - y0) & ~1;
+        // shot in 16:9 or 1:1: the camera's preview shows only a band of the sensor, so keep that band
+        byte[] prev = largestPreview(file);
+        int[] pwh = prev == null ? null : jpegSize(prev);
+        if (pwh != null) {
+            float rawAspect = (float) w / h, prevAspect = (float) pwh[0] / pwh[1];
+            if (prevAspect > rawAspect * 1.01f) { int nh = Math.round(w / prevAspect) & ~1; y0 += ((h - nh) / 2) & ~1; h = nh; }
+            else if (prevAspect < rawAspect * 0.99f) { int nw = Math.round(h * prevAspect) & ~1; x0 += ((w - nw) / 2) & ~1; w = nw; }
+        }
+        int[] cfa = { 0, 1, 1, 2 };
+        long[] cfaTag = raw.tags.get(TAG_CFA);
+        if (cfaTag != null && cfaTag.length == 4) for (int i = 0; i < 4; i++) cfa[i] = (int) cfaTag[i];
+        long[] wbTag = raw.tags.get(TAG_WB);
+        if (wbTag == null) wbTag = SonyRaw.whiteBalance(file);
+        float mr = 2f, mb = 1.5f;
+        if (wbTag != null && wbTag.length >= 4) {
+            float gg = (wbTag[1] + wbTag[2]) / 2f;
+            if (gg > 0) { mr = wbTag[0] / gg; mb = wbTag[3] / gg; }
+        }
+        // camera to sRGB: inverse of (camera from XYZ) x (XYZ from sRGB), rows normalised
+        float[] camRgb = new float[9];
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++) {
+                float v = 0;
+                for (int k = 0; k < 3; k++) v += colorMatrix[r * 3 + k] / 10000f * XYZ_RGB[k * 3 + c];
+                camRgb[r * 3 + c] = v;
+            }
+        for (int r = 0; r < 3; r++) {
+            float sum = camRgb[r * 3] + camRgb[r * 3 + 1] + camRgb[r * 3 + 2];
+            for (int c = 0; c < 3; c++) camRgb[r * 3 + c] /= sum;
+        }
+        float[] m = invert3(camRgb);
+        float range = white - black;
+        int pf = Math.max(1, (int) Math.ceil(Math.max(w, h) / 2400.0));
+        int pw = w / pf, ph = h / pf;
+        float[] pacc = new float[pw * ph * 3];
+        LinearImage out = new LinearImage();
+        out.width = w;
+        out.height = h;
+        java.nio.ByteBuffer bb = java.nio.ByteBuffer.allocateDirect(w * h * 8).order(java.nio.ByteOrder.nativeOrder());
+        java.nio.ShortBuffer sb = bb.asShortBuffer();
+        float[] s = new float[3];
+        int[] n = new int[3];
+        int lastPct = -1;
+        for (int y = 0; y < h; y++) {
+            int r = y0 + y;
+            for (int x = 0; x < w; x++) {
+                int c = x0 + x;
+                s[0] = s[1] = s[2] = 0;
+                n[0] = n[1] = n[2] = 0;
+                int self = color(cfa, r, c);
+                for (int dy = -1; dy <= 1; dy++) {
+                    int rr = r + dy;
+                    if (rr < y0 || rr >= y0 + h) continue;
+                    for (int dx = -1; dx <= 1; dx++) {
+                        int cc = c + dx;
+                        if (cc < x0 || cc >= x0 + w) continue;
+                        int k = color(cfa, rr, cc);
+                        if (k == self && (dx != 0 || dy != 0)) continue;
+                        s[k] += (px[rr * rawW + cc] & 0xFFFF);
+                        n[k]++;
+                    }
+                }
+                // to 0..1 of the sensor, white balance, then clip where the sensor clipped
+                float R = n[0] > 0 ? Math.max(0, (s[0] / n[0] - black) / range) * mr : 0;
+                float G = n[1] > 0 ? Math.max(0, (s[1] / n[1] - black) / range) : 0;
+                float B = n[2] > 0 ? Math.max(0, (s[2] / n[2] - black) / range) * mb : 0;
+                R = Math.min(R, 1f); G = Math.min(G, 1f); B = Math.min(B, 1f);
+                float oR = Math.max(0, m[0] * R + m[1] * G + m[2] * B);
+                float oG = Math.max(0, m[3] * R + m[4] * G + m[5] * B);
+                float oB = Math.max(0, m[6] * R + m[7] * G + m[8] * B);
+                sb.put(half(oR)); sb.put(half(oG)); sb.put(half(oB)); sb.put((short) 0x3C00);
+                int pxi = x / pf, pyi = y / pf;
+                if (pxi < pw && pyi < ph) {
+                    int q = (pyi * pw + pxi) * 3;
+                    pacc[q] += oR; pacc[q + 1] += oG; pacc[q + 2] += oB;
+                }
+            }
+            int pct = (y + 1) * 100 / h;
+            if (progress != null && pct / 5 != lastPct / 5) { lastPct = pct; progress.at(pct); }
+        }
+        sb.position(0);
+        out.full = sb;
+        float norm = 1f / (pf * pf);
+        for (int i = 0; i < pacc.length; i++) pacc[i] *= norm;
+        out.previewRgb = pacc;
+        out.pw = pw;
+        out.ph = ph;
+        // a tiny copy for clarity's local contrast
+        int bf = Math.max(1, Math.max(pw, ph) / 96), bw = Math.max(1, pw / bf), bh = Math.max(1, ph / bf);
+        float[] bacc = new float[bw * bh * 3];
+        for (int y = 0; y < bh * bf; y++)
+            for (int x = 0; x < bw * bf; x++) {
+                int q = (y * pw + x) * 3, t = ((y / bf) * bw + x / bf) * 3;
+                bacc[t] += pacc[q]; bacc[t + 1] += pacc[q + 1]; bacc[t + 2] += pacc[q + 2];
+            }
+        float bn = 1f / (bf * bf);
+        for (int i = 0; i < bacc.length; i++) bacc[i] *= bn;
+        out.blurRgb = bacc;
+        out.bw = bw;
+        out.bh = bh;
+        return out;
+    }
+
+    private static android.graphics.Bitmap f16(float[] rgb, int w, int h, float k) {
+        java.nio.ByteBuffer bb = java.nio.ByteBuffer.allocateDirect(w * h * 8).order(java.nio.ByteOrder.nativeOrder());
+        java.nio.ShortBuffer sb = bb.asShortBuffer();
+        for (int i = 0; i < w * h; i++) {
+            sb.put(half(rgb[i * 3] * k)); sb.put(half(rgb[i * 3 + 1] * k)); sb.put(half(rgb[i * 3 + 2] * k)); sb.put((short) 0x3C00);
+        }
+        bb.position(0);
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.RGBA_F16);
+        b.copyPixelsFromBuffer(bb);
+        return b;
+    }
+
+    /** float to half-float bits (non-negative values; enough for linear light up to 65504). */
+    static short half(float f) {
+        if (!(f > 0)) return 0;
+        int bits = Float.floatToRawIntBits(f);
+        int exp = ((bits >> 23) & 0xFF) - 127 + 15, mant = bits & 0x7FFFFF;
+        if (exp <= 0) {
+            if (exp < -10) return 0;
+            mant = (mant | 0x800000) >> (1 - exp);
+            return (short) ((mant + 0x1000) >> 13);
+        }
+        if (exp >= 31) return (short) 0x7BFF;
+        int hbits = (exp << 10) | (mant >> 13);
+        if ((mant & 0x1000) != 0) hbits++; // round
+        return (short) hbits;
+    }
+
+    static float[] invert3(float[] a) {
+        float det = a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6]);
+        float k = 1f / det;
+        return new float[] {
+                (a[4] * a[8] - a[5] * a[7]) * k, (a[2] * a[7] - a[1] * a[8]) * k, (a[1] * a[5] - a[2] * a[4]) * k,
+                (a[5] * a[6] - a[3] * a[8]) * k, (a[0] * a[8] - a[2] * a[6]) * k, (a[2] * a[3] - a[0] * a[5]) * k,
+                (a[3] * a[7] - a[4] * a[6]) * k, (a[1] * a[6] - a[0] * a[7]) * k, (a[0] * a[4] - a[1] * a[3]) * k };
+    }
 }

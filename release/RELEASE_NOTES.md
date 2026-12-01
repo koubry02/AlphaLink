@@ -1,4 +1,4 @@
-Photos from a Sony α5100 to an Android phone: tap the N mark, pick the shots, keep them. Now with an editor.
+Photos from a Sony α5100 to an Android phone: tap the N mark, pick the shots, keep them, edit them.
 
 ### Downloads
 
@@ -7,18 +7,18 @@ Photos from a Sony α5100 to an Android phone: tap the N mark, pick the shots, k
 | `AlphaLink-camera.apk` | The camera, with [PMCA-RE RELOADED](https://github.com/masterflai/pmca-re-reloaded) |
 | `AlphaLink-phone.apk` | The phone (Android 12 or newer, with NFC) |
 
-### New in 5.0
+### New in 5.1: the full editor
 
-- **Editor:** light, colour, effects, crop, straighten, rotate and mirror, with a live preview on the phone's GPU. Open a photo and tap **Edit**.
-- **Tips for each photo:** AlphaLink points out what stands out (clipped highlights, deep shadows, a colour cast, flat light, a leaning horizon, a look that suits it), with the fix one tap away.
-- **Auto edit, Auto straighten, Auto look,** all on the phone and offline. Everything stays adjustable.
-- **Your original is never changed.** Edits come back next time. Undo, Revert, hold the photo to compare. **Save copy** writes a new JPG to `Pictures/AlphaLink/Edited`.
-- **Looks:** 35 of AlphaLink's own in 12 categories, each described in plain words; search them; the ones that suit the photo come first. Import `.cube` or HaldCLUT files.
-- **Presets:** built-in ones, your own, and copy/paste of edits between photos.
-- **Opens on the tap screen** and connects in the background; **Library** in its header goes to your shots.
-- **New camera setup:** name the camera and choose the usual settings the first time it connects.
-- **Gallery:** pinch to resize thumbnails, long-press and drag to select a range, fast scroller with months, swipe down to close a photo, Edited filter.
+- **Tone curve** (all, red, green, blue) over the photo's histogram.
+- **Colour mix (HSL)** for eight colours, and **colour grading** of shadows, midtones and highlights.
+- **Noise reduction** for brightness and colour, next to sharpening.
+- **Masks:** brush with S Pen pressure, linear gradient, radial, and sky. Each has its own exposure, contrast, highlights, shadows, temperature, tint, saturation and clarity.
+- **RAW in full range:** RAW files are developed from the sensor data, so highlights the JPG clipped come back. Shots with both files switch between JPG and RAW in Light.
+- **Make a look from a picture:** pick any image and get a look with its tones and colours.
+- **Look packs:** over 1,100 more looks from the G'MIC project's collection, downloaded pack by pack, described and searchable offline (Looks, Browse all, Look packs).
+- **Many photos at once:** select shots (or open a shoot) and tap **Edit**: Auto edit each, paste an edit, apply a preset, save all the copies.
+- **Auto edit learns your style** from the photos you edit.
 
-The camera app only changes its version number. If 4.x is on the camera, you don't need to reinstall it.
+The camera app only changes its version number. If 4.x or 5.0 is on the camera, you don't need to reinstall it.
 
 AlphaLink is an independent project, not made or endorsed by Sony.

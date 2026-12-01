@@ -1,6 +1,10 @@
 package com.instanttransfer.phone;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * One photo's edit, as numbers. The original file is never touched: these are kept per shot and
@@ -21,6 +25,68 @@ final class EditParams {
     // look (3D LUT) and how strongly
     String look;
     float lookMix = 1;
+    // detail: noise reduction for brightness and for colour, 0..1
+    float nrLum, nrColor;
+    // tone curve: points x0,y0,x1,y1... (0..1) for all channels, then red, green, blue
+    float[][] curves = { new float[0], new float[0], new float[0], new float[0] };
+    // HSL: for red, orange, yellow, green, aqua, blue, purple, magenta: hue, saturation, luminance (-1..1)
+    float[] hsl = new float[24];
+    // colour grading: shadows, midtones, highlights as hue (degrees) and amount (0..1); balance -1..1
+    float[] grade = new float[6];
+    float balance;
+    // edit the RAW's full range instead of the JPG
+    boolean raw;
+    // local adjustments
+    List<Mask> masks = new ArrayList<Mask>();
+
+    static final String[] BANDS = { "Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta" };
+
+    /** One local adjustment: where (brush, linear, radial or sky) and what it changes there. */
+    static final class Mask {
+        String type = "Brush";
+        float exposure, contrast, highlights, shadows, temp, tint, saturation, clarity;
+        // linear: from (x0,y0) to (x1,y1); radial: centre (x0,y0), radii (x1,y1); normalised source coordinates
+        float x0 = 0.5f, y0 = 0.3f, x1 = 0.5f, y1 = 0.7f, feather = 0.5f;
+        boolean invert;
+        // brush dabs: x, y, radius, strength (negative to erase), in normalised source coordinates
+        float[] dabs = new float[0];
+
+        JSONObject json() throws Exception {
+            JSONObject o = new JSONObject();
+            o.put("type", type);
+            o.put("a", arr(new float[] { exposure, contrast, highlights, shadows, temp, tint, saturation, clarity }));
+            o.put("g", arr(new float[] { x0, y0, x1, y1, feather }));
+            o.put("invert", invert);
+            o.put("dabs", arr(dabs));
+            return o;
+        }
+
+        static Mask of(JSONObject o) {
+            Mask m = new Mask();
+            m.type = o.optString("type", "Brush");
+            float[] a = floats(o.optJSONArray("a"), 8);
+            m.exposure = a[0]; m.contrast = a[1]; m.highlights = a[2]; m.shadows = a[3];
+            m.temp = a[4]; m.tint = a[5]; m.saturation = a[6]; m.clarity = a[7];
+            float[] g = floats(o.optJSONArray("g"), 5);
+            m.x0 = g[0]; m.y0 = g[1]; m.x1 = g[2]; m.y1 = g[3]; m.feather = g[4];
+            m.invert = o.optBoolean("invert");
+            m.dabs = floats(o.optJSONArray("dabs"), -1);
+            return m;
+        }
+    }
+
+    static JSONArray arr(float[] v) throws Exception {
+        JSONArray a = new JSONArray();
+        for (float f : v) a.put((double) f);
+        return a;
+    }
+
+    static float[] floats(JSONArray a, int n) {
+        int len = a == null ? 0 : a.length();
+        float[] out = new float[n < 0 ? len : n];
+        for (int i = 0; i < Math.min(len, out.length); i++) out[i] = (float) a.optDouble(i, 0);
+        return out;
+    }
 
     static final String[] ASPECTS = { "Original", "1:1", "4:5", "3:2", "16:9", "9:16" };
 
@@ -32,11 +98,25 @@ final class EditParams {
         return exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0 && whites == 0 && blacks == 0
                 && temp == 0 && tint == 0 && vibrance == 0 && saturation == 0 && clarity == 0 && sharpen == 0
                 && vignette == 0 && grain == 0 && angle == 0 && quarter == 0 && !flip && zoom == 1
-                && "Original".equals(aspect) && look == null;
+                && "Original".equals(aspect) && look == null && nrLum == 0 && nrColor == 0 && !hasCurve()
+                && allZero(hsl) && allZero(grade) && masks.isEmpty();
+    }
+
+    static boolean allZero(float[] v) {
+        for (float f : v) if (f != 0) return false;
+        return true;
+    }
+
+    boolean hasCurve() {
+        for (float[] c : curves) if (c.length > 0) return true;
+        return false;
     }
 
     /** The colour and light part only (what a preset carries). */
     void copyLookFrom(EditParams o) {
+        nrLum = o.nrLum; nrColor = o.nrColor; balance = o.balance;
+        hsl = o.hsl.clone(); grade = o.grade.clone();
+        curves = new float[][] { o.curves[0].clone(), o.curves[1].clone(), o.curves[2].clone(), o.curves[3].clone() };
         exposure = o.exposure; contrast = o.contrast; highlights = o.highlights; shadows = o.shadows;
         whites = o.whites; blacks = o.blacks; temp = o.temp; tint = o.tint; vibrance = o.vibrance;
         saturation = o.saturation; clarity = o.clarity; sharpen = o.sharpen; vignette = o.vignette;
@@ -53,6 +133,17 @@ final class EditParams {
         o.put("quarter", quarter); o.put("flip", flip); o.put("aspect", aspect);
         if (look != null) o.put("look", look);
         o.put("lookMix", lookMix);
+        o.put("nrLum", nrLum); o.put("nrColor", nrColor);
+        JSONArray cv = new JSONArray();
+        for (float[] c : curves) cv.put(arr(c));
+        o.put("curves", cv);
+        o.put("hsl", arr(hsl));
+        o.put("grade", arr(grade));
+        o.put("balance", balance);
+        o.put("raw", raw);
+        JSONArray ms = new JSONArray();
+        for (Mask m : masks) ms.put(m.json());
+        o.put("masks", ms);
         return o;
     }
 
@@ -66,6 +157,15 @@ final class EditParams {
         p.quarter = o.optInt("quarter"); p.flip = o.optBoolean("flip"); p.aspect = o.optString("aspect", "Original");
         p.look = o.has("look") ? o.optString("look") : null;
         p.lookMix = (float) o.optDouble("lookMix", 1);
+        p.nrLum = f(o, "nrLum"); p.nrColor = f(o, "nrColor");
+        JSONArray cv = o.optJSONArray("curves");
+        for (int i = 0; i < 4; i++) p.curves[i] = floats(cv == null ? null : cv.optJSONArray(i), -1);
+        p.hsl = floats(o.optJSONArray("hsl"), 24);
+        p.grade = floats(o.optJSONArray("grade"), 6);
+        p.balance = f(o, "balance");
+        p.raw = o.optBoolean("raw");
+        JSONArray ms = o.optJSONArray("masks");
+        if (ms != null) for (int i = 0; i < ms.length() && i < 4; i++) p.masks.add(Mask.of(ms.optJSONObject(i)));
         return p;
     }
 

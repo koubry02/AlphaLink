@@ -1034,6 +1034,16 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             public void onClick(View v) { confirmDelete(); }
         });
         selRow.addView(deleteSel);
+        TextView editSel = Ui.link(this, "Edit", Ui.TEXT);
+        editSel.setPadding(dp(12), 0, 0, 0);
+        editSel.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                List<Photo> list = new ArrayList<Photo>();
+                for (Photo p : all) if (selected.contains(p.id)) list.add(p);
+                editMany(list);
+            }
+        });
+        selRow.addView(editSel);
         TextView pickSel = Ui.link(this, "Pick", Ui.TEXT);
         pickSel.setPadding(dp(12), 0, 0, 0);
         pickSel.setOnClickListener(new View.OnClickListener() {
@@ -1484,6 +1494,88 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     private void shootMenu(final Shoot sh) {
         new Pages.ShootPage(this, sh).show();
+    }
+
+    /** The shots of a shoot (bursts opened up). */
+    List<Photo> shootPhotos(Shoot sh) {
+        List<Photo> out = new ArrayList<Photo>();
+        for (int k = sh.from; k < sh.to && k < shown.size(); k++) {
+            List<Photo> st = stacks.get(shown.get(k).id);
+            if (st != null) out.addAll(st); else out.add(shown.get(k));
+        }
+        return out;
+    }
+
+    /** Editing several shots at once: from the selection bar or a shoot's page. */
+    void editMany(final List<Photo> list) {
+        if (list.isEmpty()) return;
+        final EditParams clip = BatchEdit.clipboard(this);
+        int edited = 0;
+        for (Photo p : list) if (store.str("edit:" + p.id) != null) edited++;
+        final int ed = edited;
+        List<String> labels = new ArrayList<String>(), subs = new ArrayList<String>();
+        final List<Runnable> acts = new ArrayList<Runnable>();
+        labels.add("Auto edit each"); subs.add("Light and colour per shot, the way you usually edit");
+        acts.add(new Runnable() { public void run() {
+            toast("Editing " + list.size() + " shots");
+            new Thread(new Runnable() { public void run() {
+                final int n = BatchEdit.autoEach(MainActivity.this, list);
+                ui.post(new Runnable() { public void run() { toast(n + " shots auto-edited. Save copies when you're happy"); refreshGrid(); } });
+            } }).start();
+        } });
+        if (clip != null) {
+            labels.add("Paste the copied edit"); subs.add("Light, colour, effects and look. Crops stay");
+            acts.add(new Runnable() { public void run() { BatchEdit.applyLook(MainActivity.this, list, clip); toast("Pasted onto " + list.size() + " shots"); refreshGrid(); } });
+        }
+        labels.add("Apply a preset"); subs.add("A built-in one or your own");
+        acts.add(new Runnable() { public void run() { presetMany(list); } });
+        if (ed > 0) {
+            labels.add("Save copies of " + ed + " edited"); subs.add("New JPGs in Pictures/AlphaLink/Edited");
+            acts.add(new Runnable() { public void run() { saveMany(list); } });
+            labels.add("Clear edits"); subs.add("Back to the originals in AlphaLink. Saved copies stay");
+            acts.add(new Runnable() { public void run() { BatchEdit.clear(MainActivity.this, list); toast("Edits cleared"); refreshGrid(); } });
+        }
+        Page.choose(this, "Edit " + list.size() + (list.size() == 1 ? " shot" : " shots"), labels.toArray(new String[0]), subs.toArray(new String[0]), new Page.Pick() {
+            public void picked(int w) { acts.get(w).run(); }
+        });
+    }
+
+    private void presetMany(final List<Photo> list) {
+        final List<String> names = new ArrayList<String>();
+        final List<String> jsons = new ArrayList<String>();
+        for (String[] b : Editor.BUILT_IN) { names.add(b[0]); jsons.add(b[1]); }
+        try {
+            org.json.JSONArray u = new org.json.JSONArray(store.str("presets") == null ? "[]" : store.str("presets"));
+            for (int i = 0; i < u.length(); i++) { names.add(u.getJSONObject(i).getString("name")); jsons.add(u.getJSONObject(i).getString("params")); }
+        } catch (Exception ignored) {}
+        Page.choose(this, "Apply a preset", names.toArray(new String[0]), null, new Page.Pick() {
+            public void picked(int w) {
+                try {
+                    BatchEdit.applyLook(MainActivity.this, list, EditParams.of(new JSONObject(jsons.get(w))));
+                    toast(names.get(w) + " applied to " + list.size() + " shots");
+                    refreshGrid();
+                } catch (Exception ignored) {}
+            }
+        });
+    }
+
+    private void saveMany(final List<Photo> list) {
+        toast("Saving copies. Keep AlphaLink open");
+        new Thread(new Runnable() {
+            public void run() {
+                final int n = BatchEdit.saveAll(MainActivity.this, list, new BatchEdit.Progress() {
+                    public void at(final int done, final int total, final String note) {
+                        ui.post(new Runnable() { public void run() { setConn(Ui.MARKER, "Saving " + done + " of " + total + ": " + note); } });
+                    }
+                });
+                ui.post(new Runnable() {
+                    public void run() {
+                        setConn(link.isUp() ? Ui.OK : Ui.SECONDARY, link.isUp() ? connectedText() : "Not connected");
+                        Page.tell(MainActivity.this, n + (n == 1 ? " copy saved" : " copies saved"), "They're in Pictures/AlphaLink/Edited. The originals are unchanged.");
+                    }
+                });
+            }
+        }, "batch-save").start();
     }
 
     void selectShoot(Shoot sh) {
