@@ -41,8 +41,7 @@ final class Updater {
             return "packagemanager";
         // the message-bus route: no open shell needed, works even without Tweak's telnet
         if (RootExec.available(ctx)) {
-            String out = RootExec.selfTest(ctx);
-            if (out != null && out.contains("uid=0")) return "nativeroot";
+            if (RootExec.rootConfirmed(RootExec.selfTest(ctx))) return "nativeroot";
         }
         if (rootShell("id", 1500).contains("uid=0")) return "rootshell";
         return null;
