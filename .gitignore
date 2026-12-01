@@ -21,3 +21,6 @@ tests/card/
 .DS_Store
 Thumbs.db
 
+
+# signed builds published as releases (see .github/workflows/release.yml)
+!release/*.apk
