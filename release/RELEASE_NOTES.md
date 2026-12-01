@@ -7,18 +7,13 @@ Photos from a Sony α5100 to an Android phone: tap the N mark, pick the shots, k
 | `AlphaLink-camera.apk` | The camera, with [PMCA-RE RELOADED](https://github.com/masterflai/pmca-re-reloaded) |
 | `AlphaLink-phone.apk` | The phone (Android 12 or newer, with NFC) |
 
-### New in 5.1: the full editor
+### New in 5.3
 
-- **Tone curve** (all, red, green, blue) over the photo's histogram.
-- **Colour mix (HSL)** for eight colours, and **colour grading** of shadows, midtones and highlights.
-- **Noise reduction** for brightness and colour, next to sharpening.
-- **Masks:** brush with S Pen pressure, linear gradient, radial, and sky. Each has its own exposure, contrast, highlights, shadows, temperature, tint, saturation and clarity.
-- **RAW in full range:** RAW files are developed from the sensor data, so highlights the JPG clipped come back. Shots with both files switch between JPG and RAW in Light.
-- **Make a look from a picture:** pick any image and get a look with its tones and colours.
-- **Look packs:** over 1,100 more looks from the G'MIC project's collection, downloaded pack by pack, described and searchable offline (Looks, Browse all, Look packs).
-- **Many photos at once:** select shots (or open a shoot) and tap **Edit**: Auto edit each, paste an edit, apply a preset, save all the copies.
-- **Auto edit learns your style** from the photos you edit.
+- **Camera updates over Wi-Fi now work by themselves.** The camera app can run the install with its own privileges through the camera's internal message bus (the route OpenMemories Tweak uses), so no open telnet is needed. Press **Up** on the camera to check: it reports whether update access works.
+- **Phone: capture screens for review.** Settings → About → Capture screens renders the app's own screens to images and shares them.
 
-The camera app only changes its version number. If 4.x or 5.0 is on the camera, you don't need to reinstall it.
+Everything from 5.1 (the full editor: tone curve, HSL, colour grading, noise reduction, masks, RAW full range, look packs, make-a-look-from-a-picture, batch edits) is included.
+
+The camera app is still installed the first time with a computer (or, once it ships, the phone over a USB cable). After that, updates go over Wi-Fi.
 
 AlphaLink is an independent project, not made or endorsed by Sony.
