@@ -1036,6 +1036,7 @@ final class Editor {
         if (v == null) return;
         float val = k.g.get();
         v.setText(Slider.format(val, k.min, k.unit));
+        ((View) v.getParent()).setTooltipText(k.name + " " + v.getText());
         boolean on = Boolean.TRUE.equals(v.getTag());
         v.setTextColor(on ? Ui.ON_MARKER : Math.abs(val - k.def) > 1e-3 ? Ui.MARKER : Ui.TEXT);
     }
@@ -1259,49 +1260,80 @@ final class Editor {
 
     // ---------------------------------------------------------------- looks
 
+    private static final String[] LOOK_GROUPS = { "For this photo", "Favourites", "Recent", "Film", "B&W", "Cinematic", "Warm", "Moody" };
+    private String lookGroup = "For this photo";
+    private boolean strengthOpen;
+
+    private List<Looks.Look> lookGroup(String g) {
+        if (g.equals("For this photo")) return small == null ? new ArrayList<Looks.Look>() : Looks.suggest(a, small, smallW, smallH, 8);
+        if (g.equals("Favourites")) return Looks.listed(a, a.store.str("favLooks"));
+        if (g.equals("Recent")) return Looks.listed(a, a.store.str("recentLooks"));
+        return Looks.inCategory(a, g.equals("B&W") ? "Black and white" : g);
+    }
+
+    /**
+     * Looks as previews on this photo, in groups. Tap one to try it; tap it again for its
+     * strength. Long-press for a favourite. With the S Pen, hovering a look shows it on the photo.
+     */
     private void looksPanel(LinearLayout col) {
-        Looks.Look cur = Looks.get(a, params.look);
-        TextView h = Ui.text(a, 13, Ui.SECONDARY, false);
-        h.setText(cur == null ? "Tap a look. Suggestions for this photo come first." : cur.name + ": " + cur.description);
-        h.setLineSpacing(0, 1.25f);
-        col.addView(h);
+        LinearLayout groups = chipRow(col);
+        for (final String g : LOOK_GROUPS) {
+            chipIn(groups, g, g.equals(lookGroup), new Runnable() { public void run() { lookGroup = g; refresh(); } });
+        }
+        chipIn(groups, "Browse all", false, new Runnable() { public void run() { browseLooks(); } });
         HorizontalScrollView hs = new HorizontalScrollView(a);
         hs.setHorizontalScrollBarEnabled(false);
         final LinearLayout strip = Ui.row(a);
-        strip.setPadding(0, dp(8), 0, dp(4));
+        strip.setPadding(0, dp(4), 0, dp(4));
         hs.addView(strip);
         col.addView(hs);
-        // suggestions, then recently used, then AlphaLink's own and yours; packs are in Browse all
-        List<Looks.Look> order = new ArrayList<Looks.Look>();
-        if (small != null) order.addAll(Looks.suggest(a, small, smallW, smallH, 3));
-        String recent = a.store.str("recentLooks");
-        if (recent != null) for (String n : recent.split("\\|")) { Looks.Look l = Looks.get(a, n); if (l != null && !order.contains(l)) order.add(l); }
-        for (Looks.Look l : Looks.all(a)) if (l.pack == null && !order.contains(l)) order.add(l);
         strip.addView(lookCard(null));
+        List<Looks.Look> inGroup = lookGroup(lookGroup);
+        List<Looks.Look> order = new ArrayList<Looks.Look>(inGroup.subList(0, Math.min(40, inGroup.size())));
+        Looks.Look cur = Looks.get(a, params.look);
+        if (cur != null && !order.contains(cur)) order.add(0, cur); // the one you have stays at hand
         for (Looks.Look l : order) strip.addView(lookCard(l));
-        if (cur != null)
+        if (inGroup.size() > 40) {
+            TextView more = Ui.link(a, "All " + inGroup.size(), Ui.MARKER);
+            more.setPadding(dp(8), dp(28), dp(16), 0);
+            more.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { browseLooks(); } });
+            strip.addView(more);
+        }
+        if (inGroup.isEmpty())
+            note(col, lookGroup.equals("Favourites") ? "Long-press a look to keep it here." : lookGroup.equals("Recent") ? "Looks you use show up here." : "Nothing here yet.");
+        if (cur != null && strengthOpen)
             slider(col, "Strength", 0, 1, 1, "%", new Get() { public float get() { return params.lookMix; } public void set(float v) { params.lookMix = v; } });
+        else if (cur != null) note(col, cur.name + (cur.description == null ? "" : ": " + cur.description) + " Tap it again for its strength, or drag across the photo.");
         LinearLayout r = actions(col);
         button(r, "Make from a picture", false, new Runnable() { public void run() { lookFromPicture(); } });
-        button(r, "Browse all looks", false, new Runnable() {
-            public void run() {
-                new LooksPage(a, params.look, new LooksPage.Chosen() {
-                    public void chose(String name) { params.look = name; if (params.lookMix == 0) params.lookMix = 1; applyLook(); push(); remember(); refresh(); }
-                }).show();
-            }
-        });
+    }
+
+    private void browseLooks() {
+        new LooksPage(a, params.look, new LooksPage.Chosen() {
+            public void chose(String name) { params.look = name; if (params.lookMix == 0) params.lookMix = 1; strengthOpen = false; applyLook(); push(); remember(); refresh(); }
+        }, thumbBase == null ? null : new LooksPage.Thumbs() {
+            public Bitmap thumb(Looks.Look l) { return lookThumb(l); }
+        }).show();
     }
 
     private View lookCard(final Looks.Look l) {
         LinearLayout c = Ui.column(a);
         c.setGravity(Gravity.CENTER_HORIZONTAL);
+        FrameLayout frame = new FrameLayout(a);
         final ImageView iv = new ImageView(a);
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         boolean on = l == null ? params.look == null : l.name.equals(params.look);
         iv.setBackground(Ui.round(on ? Ui.MARKER : Ui.SURFACE, dp(12)));
         iv.setPadding(dp(3), dp(3), dp(3), dp(3));
         iv.setClipToOutline(true);
-        c.addView(iv, Ui.lp(dp(76), dp(76)));
+        frame.addView(iv, new FrameLayout.LayoutParams(dp(76), dp(76)));
+        final View heart = new View(a);
+        heart.setBackground(new Icon(Icon.HEART_FILLED, Ui.MARKER));
+        heart.setVisibility(l != null && Looks.isFavourite(a.store, l.name) ? View.VISIBLE : View.GONE);
+        FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.TOP | Gravity.END);
+        hl.setMargins(0, dp(6), dp(6), 0);
+        frame.addView(heart, hl);
+        c.addView(frame, Ui.lp(dp(76), dp(76)));
         TextView t = Ui.text(a, 11.5f, on ? Ui.MARKER : Ui.TEXT, on);
         t.setText(l == null ? "None" : l.name);
         t.setSingleLine(true);
@@ -1312,6 +1344,7 @@ final class Editor {
         LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
         lp.rightMargin = dp(10);
         c.setLayoutParams(lp);
+        c.setTooltipText(l == null ? "No look" : l.name);
         if (thumbBase != null) {
             new Thread(new Runnable() {
                 public void run() {
@@ -1322,12 +1355,52 @@ final class Editor {
         }
         c.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                params.look = l == null ? null : l.name;
+                String name = l == null ? null : l.name;
+                boolean again = name != null && name.equals(params.look);
+                if (again) { strengthOpen = !strengthOpen; refresh(); return; }
+                params.look = name;
                 if (params.lookMix == 0) params.lookMix = 1;
+                strengthOpen = false;
                 applyLook(); push(); remember(); refresh();
             }
         });
+        if (l != null) c.setOnLongClickListener(new View.OnLongClickListener() {
+            public boolean onLongClick(View v) {
+                boolean fav = Looks.toggleFavourite(a.store, l.name);
+                heart.setVisibility(fav ? View.VISIBLE : View.GONE);
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                a.toast(fav ? l.name + " is in Favourites" : l.name + " left Favourites");
+                return true;
+            }
+        });
+        // S Pen: hovering a look shows it on the photo; moving away puts yours back
+        c.setOnHoverListener(new View.OnHoverListener() {
+            public boolean onHover(View v, MotionEvent e) {
+                if (e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) return false;
+                if (e.getActionMasked() == MotionEvent.ACTION_HOVER_ENTER) previewLook(l);
+                else if (e.getActionMasked() == MotionEvent.ACTION_HOVER_EXIT) endPreview();
+                return false;
+            }
+        });
         return c;
+    }
+
+    private void previewLook(Looks.Look l) {
+        EditParams q = params.copy();
+        q.look = l == null ? null : l.name;
+        if (l != null) {
+            Looks.ensure(a, l);
+            if (q.lookMix == 0 || !l.name.equals(params.look)) q.lookMix = 1;
+        }
+        engine.setLut(l == null ? null : l.rgba);
+        engine.setParams(q);
+        gl.requestRender();
+    }
+
+    private void endPreview() {
+        Looks.Look cur = Looks.get(a, params.look);
+        engine.setLut(cur == null ? null : cur.rgba);
+        push();
     }
 
     private final java.util.Map<String, Bitmap> lookThumbs = new java.util.HashMap<String, Bitmap>();
@@ -1336,7 +1409,7 @@ final class Editor {
         String k = l == null ? "" : l.name;
         synchronized (lookThumbs) { if (lookThumbs.containsKey(k)) return lookThumbs.get(k); }
         int w = thumbBase.getWidth(), h = thumbBase.getHeight();
-        float sc = 96f / Math.min(w, h);
+        float sc = 128f / Math.min(w, h);
         Bitmap s = Bitmap.createScaledBitmap(thumbBase, Math.max(1, Math.round(w * sc)), Math.max(1, Math.round(h * sc)), true);
         if (l != null) {
             Looks.ensure(a, l);
@@ -1820,7 +1893,8 @@ final class Editor {
         private final Change cb;
         private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG), val = new Paint(Paint.ANTI_ALIAS_FLAG), track = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final android.view.GestureDetector taps;
-        private boolean dragging;
+        private boolean dragging, pen;
+        private float downX, downValue;
 
         Slider(android.content.Context c, String label, float min, float max, float def, String unit, float value, Change cb) {
             super(c);
@@ -1834,6 +1908,7 @@ final class Editor {
                 @Override public boolean onDoubleTap(MotionEvent e) { set(Slider.this.def, true); return true; }
             });
             setContentDescription(label);
+            setTooltipText(label + " " + shown());
         }
 
         private String shown() { return format(value, min, unit); }
@@ -1890,6 +1965,7 @@ final class Editor {
             if (Math.abs(v - def) < near && Math.abs(value - def) >= near) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
             if (Math.abs(v - def) < near * 0.5f) v = def;
             value = v;
+            setTooltipText(label + " " + shown());
             invalidate();
             cb.changed(v, done);
         }
@@ -1898,11 +1974,16 @@ final class Editor {
         public boolean onTouchEvent(MotionEvent e) {
             if (taps.onTouchEvent(e)) return true;
             float p = pad(), w = getWidth();
-            float v = min + (max - min) * (e.getX() - p) / (w - 2 * p);
+            // a finger puts the knob where it touches; the S Pen moves it from where it was, in finer steps
+            float v = pen ? downValue + (max - min) * 0.3f * (e.getX() - downX) / (w - 2 * p)
+                    : min + (max - min) * (e.getX() - p) / (w - 2 * p);
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     getParent().requestDisallowInterceptTouchEvent(true);
                     dragging = true;
+                    pen = e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS;
+                    downX = e.getX();
+                    downValue = value;
                     return true;
                 case MotionEvent.ACTION_MOVE:
                     set(v, false);

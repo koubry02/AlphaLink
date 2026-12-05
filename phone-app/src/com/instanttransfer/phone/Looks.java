@@ -607,6 +607,40 @@ final class Looks {
         }
     }
 
+    // ---------------------------------------------------------------- favourites and groups
+
+    static boolean isFavourite(Store s, String name) {
+        String f = s.str("favLooks");
+        if (f == null || name == null) return false;
+        for (String n : f.split("\\|")) if (n.equals(name)) return true;
+        return false;
+    }
+
+    /** Adds or removes a favourite; returns whether it is one now. */
+    static boolean toggleFavourite(Store s, String name) {
+        boolean was = isFavourite(s, name);
+        StringBuilder b = new StringBuilder();
+        String f = s.str("favLooks");
+        if (f != null) for (String n : f.split("\\|")) if (n.length() > 0 && !n.equals(name)) b.append(b.length() > 0 ? "|" : "").append(n);
+        if (!was) b.insert(0, b.length() > 0 ? name + "|" : name);
+        s.setStr("favLooks", b.length() == 0 ? null : b.toString());
+        return !was;
+    }
+
+    /** Looks named in a stored list ("favLooks", "recentLooks"), in its order. */
+    static List<Look> listed(Context c, String list) {
+        List<Look> out = new ArrayList<Look>();
+        if (list != null) for (String n : list.split("\\|")) { Look l = get(c, n); if (l != null && !out.contains(l)) out.add(l); }
+        return out;
+    }
+
+    /** One category's looks: AlphaLink's own first, then downloaded and imported ones. */
+    static List<Look> inCategory(Context c, String cat) {
+        List<Look> out = new ArrayList<Look>();
+        for (Look l : all(c)) if (cat.equals(l.category)) out.add(l);
+        return out;
+    }
+
     /** A look applied on the CPU to small pixels (for the look strip's previews). */
     static int[] preview(Look l, int[] argb) {
         int[] out = new int[argb.length];

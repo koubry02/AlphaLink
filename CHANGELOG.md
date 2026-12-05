@@ -2,8 +2,11 @@
 
 Camera and phone versions move together. Install both from the same release.
 
-## Next
+## 5.6
 
+- **Looks:** previews on your photo in groups (For this photo, Favourites, Recent, Film, B&W, Cinematic, Warm, Moody). Tap a look to try it, tap it again for its strength. Long-press for Favourites. Browse all is a grid, with the downloadable packs right under it. With the S Pen, hovering a look shows it on the photo.
+- **S Pen:** sliders move in finer steps with the pen, and hovering shows each setting's value.
+- **Settings:** a new Editing topic.
 - **Library is home.** The camera sits in a pill at the top, with its own sheet. Quick chips (All, New, Picks, Edited), a filter and sort sheet, and a bar for what you selected: Get, Pick, Edit, Share, Delete.
 - **Viewer:** five icon actions, swipe along the right edge to pick or reject and move on, swipe up for the details.
 - **Editor, redesigned.** Seven tools along the bottom: Auto, Looks, Light, Colour, Effects, Crop, Masks. A dot marks the tools you've used. Each tool shows its settings as chips with their values over one slider, with Cancel and Apply. Curve sits in Light, Mix and Grading in Colour, Presets in Looks.
