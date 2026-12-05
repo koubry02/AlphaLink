@@ -598,7 +598,11 @@ final class Editor {
                         Knob k = current(ks);
                         boolean pen = e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS;
                         float range = (k.max - k.min) * (pen ? 0.35f : 1f);
-                        k.g.set(Slider.snap(clamp(startValue + (e.getX() - sx) / Math.max(1, v.getWidth()) * range, k.min, k.max), k.unit));
+                        float before = k.g.get();
+                        float nv = Slider.snap(clamp(startValue + (e.getX() - sx) / Math.max(1, v.getWidth()) * range, k.min, k.max), k.unit);
+                        if (Math.round((nv - k.min) / (k.max - k.min) * 10) != Math.round((before - k.min) / (k.max - k.min) * 10) || (nv == k.def && before != k.def))
+                            v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                        k.g.set(nv);
                         changed(k, false);
                         showHud(k);
                     } else if (gesture == 2) {
@@ -1220,6 +1224,7 @@ final class Editor {
         chipValues.put(k.name, v);
         c.setTooltipText(k.name);
         c.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { mode = k.name; refresh(); } });
+        Ui.haptic(c);
         LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
         lp.rightMargin = dp(8);
         row.addView(c, lp);
@@ -1241,6 +1246,7 @@ final class Editor {
         n.setText(part.equals("Curve") ? "Tone curve" : part.equals("Mix") ? "8 colours" : "Shadows to highlights");
         c.addView(n);
         c.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { mode = part; sub = ""; refresh(); } });
+        Ui.haptic(c);
         LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
         lp.rightMargin = dp(8);
         row.addView(c, lp);
@@ -1497,29 +1503,74 @@ final class Editor {
         }
         chipIn(groups, "Browse all", false, new Runnable() { public void run() { browseLooks(); } });
         if (lookGroup.equals("Presets")) { presetsPanel(col); return; }
-        HorizontalScrollView hs = new HorizontalScrollView(a);
+        // a carousel, as in Samsung's editor: the look in the middle is on the photo; drag to go
+        // through them, tap the middle one to set its strength
+        List<Looks.Look> inGroup = lookGroup(lookGroup);
+        final List<Looks.Look> items = new ArrayList<Looks.Look>();
+        items.add(null);
+        items.addAll(inGroup.subList(0, Math.min(60, inGroup.size())));
+        Looks.Look cur = Looks.get(a, params.look);
+        if (cur != null && !items.contains(cur)) items.add(1, cur); // the one you have stays at hand
+        final TextView name = Ui.text(a, 13.5f, Ui.TEXT, true);
+        name.setGravity(Gravity.CENTER);
+        name.setText(cur == null ? "None" : cur.name);
+        name.setPadding(0, dp(4), 0, dp(6));
+        col.addView(name, Ui.lp(Ui.MATCH, Ui.WRAP));
+        final int itemW = dp(76), step = dp(86);
+        final int side = Math.max(0, (a.getResources().getDisplayMetrics().widthPixels - dp(32) - itemW) / 2);
+        final int[] centered = { Math.max(0, items.indexOf(cur)) };
+        final boolean[] settling = { true };
+        final Runnable[] snap = { null };
+        final HorizontalScrollView hs = new HorizontalScrollView(a) {
+            @Override
+            protected void onScrollChanged(int l, int t, int ol, int ot) {
+                super.onScrollChanged(l, t, ol, ot);
+                if (settling[0]) return;
+                int i = Math.max(0, Math.min(items.size() - 1, Math.round(l / (float) step)));
+                if (i == centered[0]) return;
+                centered[0] = i;
+                performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                Looks.Look L = items.get(i);
+                name.setText(L == null ? "None" : L.name);
+                params.look = L == null ? null : L.name;
+                if (params.lookMix == 0) params.lookMix = 1;
+                strengthOpen = false;
+                applyLook();
+                push();
+            }
+
+            @Override
+            public boolean onTouchEvent(MotionEvent e) {
+                boolean r = super.onTouchEvent(e);
+                int act = e.getActionMasked();
+                if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) { removeCallbacks(snap[0]); postDelayed(snap[0], 70); }
+                return r;
+            }
+        };
         hs.setHorizontalScrollBarEnabled(false);
+        final Runnable settle = new Runnable() { public void run() { remember(); refresh(); } };
+        snap[0] = new Runnable() { // once a fling stops: put the nearest look in the middle and keep it
+            int last = Integer.MIN_VALUE;
+            public void run() {
+                int x = hs.getScrollX();
+                if (x != last) { last = x; hs.postDelayed(this, 70); return; }
+                last = Integer.MIN_VALUE;
+                int target = centered[0] * step;
+                if (x != target) { hs.smoothScrollTo(target, 0); hs.postDelayed(settle, 260); }
+                else settle.run();
+            }
+        };
         final LinearLayout strip = Ui.row(a);
-        strip.setPadding(0, dp(4), 0, dp(4));
+        strip.setPadding(side, dp(2), side - dp(10), dp(4));
         hs.addView(strip);
         col.addView(hs);
-        strip.addView(lookCard(null));
-        List<Looks.Look> inGroup = lookGroup(lookGroup);
-        List<Looks.Look> order = new ArrayList<Looks.Look>(inGroup.subList(0, Math.min(40, inGroup.size())));
-        Looks.Look cur = Looks.get(a, params.look);
-        if (cur != null && !order.contains(cur)) order.add(0, cur); // the one you have stays at hand
-        for (Looks.Look l : order) strip.addView(lookCard(l));
-        if (inGroup.size() > 40) {
-            TextView more = Ui.link(a, "All " + inGroup.size(), Ui.MARKER);
-            more.setPadding(dp(8), dp(28), dp(16), 0);
-            more.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { browseLooks(); } });
-            strip.addView(more);
-        }
+        for (Looks.Look l : items) strip.addView(lookCard(l));
+        hs.post(new Runnable() { public void run() { hs.scrollTo(centered[0] * step, 0); settling[0] = false; } });
         if (inGroup.isEmpty())
             note(col, lookGroup.equals("Favourites") ? "Long-press a look to keep it here." : lookGroup.equals("Recent") ? "Looks you use show up here." : "Nothing here yet.");
         if (cur != null && strengthOpen)
             slider(col, "Strength", 0, 1, 1, "%", new Get() { public float get() { return params.lookMix; } public void set(float v) { params.lookMix = v; } });
-        else if (cur != null) note(col, cur.name + (cur.description == null ? "" : ": " + cur.description) + " Tap it again for its strength, or drag across the photo.");
+        else if (cur != null) note(col, (cur.description == null ? "" : cur.description + " ") + "Tap it for its strength, or drag across the photo.");
         LinearLayout r = actions(col);
         button(r, "Make from a picture", false, new Runnable() { public void run() { lookFromPicture(); } });
     }
@@ -1549,6 +1600,15 @@ final class Editor {
         FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.TOP | Gravity.END);
         hl.setMargins(0, dp(6), dp(6), 0);
         frame.addView(heart, hl);
+        if (on && l != null) { // the one on the photo: tap it to set its strength
+            View adj = new View(a);
+            adj.setBackground(new Icon(Icon.ADJUST, Ui.TEXT));
+            FrameLayout.LayoutParams al = new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER);
+            View dim = new View(a);
+            dim.setBackground(Ui.round(0x66000000, dp(12)));
+            frame.addView(dim, new FrameLayout.LayoutParams(dp(76), dp(76)));
+            frame.addView(adj, al);
+        }
         c.addView(frame, Ui.lp(dp(76), dp(76)));
         TextView t = Ui.text(a, 11.5f, on ? Ui.MARKER : Ui.TEXT, on);
         t.setText(l == null ? "None" : l.name);
@@ -1580,6 +1640,7 @@ final class Editor {
                 applyLook(); push(); remember(); refresh();
             }
         });
+        Ui.haptic(c);
         if (l != null) c.setOnLongClickListener(new View.OnLongClickListener() {
             public boolean onLongClick(View v) {
                 boolean fav = Looks.toggleFavourite(a.store, l.name);
@@ -1747,6 +1808,7 @@ final class Editor {
         c.setTextSize(13);
         if (on) { c.setBackground(Ui.round(Ui.MARKER, dp(26))); c.setTextColor(Ui.ON_MARKER); }
         c.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
+        Ui.haptic(c);
         LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
         lp.rightMargin = dp(8);
         row.addView(c, lp);
@@ -2200,6 +2262,8 @@ final class Editor {
         private void set(float v, boolean done) {
             v = snap(v, unit);
             v = v < min ? min : v > max ? max : v;
+            if (Math.round((v - min) / (max - min) * 10) != Math.round((value - min) / (max - min) * 10))
+                performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); // a light tick every tenth of the way
             float near = (max - min) * 0.02f; // a gentle stop at the middle
             if (Math.abs(v - def) < near && Math.abs(value - def) >= near) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
             if (Math.abs(v - def) < near * 0.5f) v = def;

@@ -166,6 +166,7 @@ class Sheet {
         row.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { sw.setOn(!sw.isOn()); f.set(sw.isOn()); }
         });
+        Ui.haptic(row);
         add(row);
         return row;
     }
@@ -197,6 +198,7 @@ class Sheet {
         }
         row.addView(texts, Ui.weight(1));
         row.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
+        Ui.haptic(row);
         add(row);
         return row;
     }

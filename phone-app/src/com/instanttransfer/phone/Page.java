@@ -102,6 +102,7 @@ class Page {
         LinearLayout top = Ui.row(a);
         Back back = new Back(a);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { close(); } });
+        Ui.haptic(back);
         top.addView(back, Ui.lp(dp(48), dp(48)));
         list.addView(top, Ui.lp(Ui.MATCH, dp(56)));
         TextView t = Ui.title(a, title);
@@ -190,6 +191,7 @@ class Page {
         arrow.setText("›");
         row.addView(arrow);
         row.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { r.run(); } });
+        Ui.haptic(row);
         return row;
     }
 
@@ -197,6 +199,7 @@ class Page {
     protected View command(String label, String sub, final Runnable r) {
         LinearLayout row = row(label, sub, Ui.MARKER);
         row.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { r.run(); } });
+        Ui.haptic(row);
         return row;
     }
 
@@ -204,6 +207,7 @@ class Page {
     protected View danger(String label, String sub, final Runnable r) {
         LinearLayout row = row(label, sub, Ui.ALERT);
         row.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { r.run(); } });
+        Ui.haptic(row);
         return row;
     }
 
@@ -242,6 +246,7 @@ class Page {
         LinearLayout row = row(label, sub, selected ? Ui.MARKER : Ui.TEXT);
         row.addView(new Mark(a, selected, true), Ui.lp(dp(24), dp(24)));
         row.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
+        Ui.haptic(row);
         return row;
     }
 
@@ -256,6 +261,7 @@ class Page {
         arrow.setText("›");
         row.addView(arrow);
         row.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { r.run(); } });
+        Ui.haptic(row);
         return row;
     }
 

@@ -70,6 +70,20 @@ public final class Ui {
 
     private static void press(View v, android.graphics.drawable.Drawable bg, int rippleColor) {
         v.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor), bg, null));
+        haptic(v);
+    }
+
+    private static final View.OnTouchListener TAP = new View.OnTouchListener() {
+        public boolean onTouch(View v, android.view.MotionEvent e) {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP && v.isPressed() && v.isEnabled() && v.hasOnClickListeners())
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            return false; // the click still happens as usual
+        }
+    };
+
+    /** A short tap of the phone's vibration when this is pressed, like the system's own buttons. */
+    public static void haptic(View v) {
+        v.setOnTouchListener(TAP);
     }
 
     /** The one primary action: marker yellow pill, 52 dp tall. */
@@ -251,6 +265,7 @@ public final class Ui {
         v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), in, round(0xFFFFFFFF, dp(c, 24))));
         v.setContentDescription(desc);
         v.setTooltipText(desc);
+        haptic(v);
         v.setClickable(true);
         v.setFocusable(true);
         v.setMinimumWidth(dp(c, 48));

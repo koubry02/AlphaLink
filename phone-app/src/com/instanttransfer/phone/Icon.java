@@ -40,6 +40,7 @@ final class Icon extends Drawable {
     static final String MORE = "*" + c(12, 5, 1.8f) + c(12, 12, 1.8f) + c(12, 19, 1.8f);
     static final String UNDO = "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3";
     static final String REDO = "M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3";
+    static final String ADJUST = "M4 8h16M4 16h16|*" + c(9, 8, 2.4f) + "|*" + c(15, 16, 2.4f);
     static final String COMPARE = "M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 4v16|*M12 4h7a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-7z";
     static final String AUTO = "M5 19L15 9M14 4v3M19 9h-3M17.5 5.5l-2 2M9 5l1 2 2 1-2 1-1 2-1-2-2-1 2-1z";
     static final String LOOKS = c(12, 12, 9) + "M12 3v18M3.5 9h17M3.5 15h17";
