@@ -1,5 +1,6 @@
-# AlphaLink 5.10
+# AlphaLink 5.11
 
 Install the phone app; the camera app only changes its version number.
 
-- **Library:** the main button at the bottom ("Connect and get N new") is a full-height button again. It had shrunk to one line of text.
+- **Editor, Back:** Back (button or gesture) now closes the open tool, like its Cancel, instead of leaving the editor. A second Back leaves.
+- **Leaving with changes** asks first: Save a copy, Discard changes, or Keep editing. Nothing is asked when nothing changed since you opened the photo or last saved.

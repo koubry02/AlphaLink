@@ -115,7 +115,11 @@ final class Editor {
     private Editor(MainActivity a, Photo p) {
         this.a = a;
         this.p = p;
-        d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        // back (button or gesture) closes the open tool first, then asks before leaving
+        d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
+            @Override public void onBackPressed() { back(); }
+        };
+        d.setCancelable(false);
         baseQuarter = Math.round(a.thumbs.rotation(p) / 90f) % 4;
         params = saved(a, p.id);
         if (params == null) {
@@ -288,7 +292,7 @@ final class Editor {
         top.setPadding(dp(4), 0, dp(12), 0);
         top.setGravity(Gravity.CENTER_VERTICAL);
         View x = Ui.iconButton(a, Icon.CLOSE, Ui.TEXT, "Close");
-        x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { close(); } });
+        x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { leave(); } });
         top.addView(x, Ui.lp(dp(48), dp(48)));
         badge = Ui.text(a, 12, Ui.TEXT, true);
         badge.setPadding(dp(10), dp(5), dp(10), dp(5));
@@ -442,8 +446,8 @@ final class Editor {
         });
         d.setOnKeyListener(new android.content.DialogInterface.OnKeyListener() {
             public boolean onKey(android.content.DialogInterface x, int code, android.view.KeyEvent e) {
-                if (code == android.view.KeyEvent.KEYCODE_BACK && e.getAction() == android.view.KeyEvent.ACTION_UP) {
-                    if (tab.length() > 0) cancelTool(); else close();
+                if (code == android.view.KeyEvent.KEYCODE_BACK) {
+                    if (e.getAction() == android.view.KeyEvent.ACTION_UP) back();
                     return true;
                 }
                 return false;
@@ -797,6 +801,32 @@ final class Editor {
         } catch (Exception ignored) {}
     }
 
+    private EditParams savedAs; // what the last saved copy was made from
+    private boolean closeAfterSave;
+
+    private void back() {
+        if (tab.length() > 0) cancelTool();
+        else leave();
+    }
+
+    /** Leaving: straight out when nothing changed since opening or the last save, otherwise ask. */
+    private void leave() {
+        if (same(params, opened) || (savedAs != null && same(params, savedAs))) { close(); return; }
+        final Sheet s = new Sheet(a);
+        s.title("Save your changes?", null, null);
+        s.note("Save writes an edited copy to " + FOLDER.replaceAll("/$", "") + ". The original stays as it is either way.");
+        s.primary("Save a copy", new Runnable() { public void run() { s.dismiss(); closeAfterSave = true; save(); } });
+        s.secondary("Discard changes", new Runnable() {
+            public void run() {
+                s.dismiss();
+                params = opened.copy();
+                close();
+            }
+        });
+        s.secondary("Keep editing", new Runnable() { public void run() { s.dismiss(); } });
+        s.show();
+    }
+
     private void close() {
         keep();
         // learn only from light and colour you set yourself, not from a crop or a look alone
@@ -809,6 +839,7 @@ final class Editor {
 
     private void save() {
         keep();
+        savedAs = params.copy();
         status.setText("Saving a copy");
         status.setVisibility(View.VISIBLE);
         gl.queueEvent(new Runnable() {
@@ -832,7 +863,14 @@ final class Editor {
             msg = "Couldn't save the copy: " + t.getMessage();
         }
         final String m = msg;
-        ui.post(new Runnable() { public void run() { status.setVisibility(View.GONE); a.toast(m); a.refreshGrid(); } });
+        ui.post(new Runnable() {
+            public void run() {
+                status.setVisibility(View.GONE);
+                a.toast(m);
+                a.refreshGrid();
+                if (closeAfterSave) { closeAfterSave = false; close(); }
+            }
+        });
     }
 
     /** Writes an edited picture as a new JPG in Pictures/AlphaLink/Edited. Returns its name. */
