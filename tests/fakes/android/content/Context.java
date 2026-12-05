@@ -8,5 +8,6 @@ public abstract class Context {
     public abstract android.content.pm.PackageManager getPackageManager();
     public abstract String getPackageName();
     public abstract int checkCallingOrSelfPermission(String permission);
+    public SharedPreferences getSharedPreferences(String name, int mode) { throw new UnsupportedOperationException(); }
     public android.content.res.AssetManager getAssets() { return new android.content.res.AssetManager(); }
 }

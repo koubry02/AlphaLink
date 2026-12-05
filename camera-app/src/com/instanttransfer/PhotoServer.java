@@ -37,6 +37,7 @@ import java.util.zip.DeflaterOutputStream;
  *   GET /api/delete?shot=F/BASE        deletes a whole shot through the camera's image database
  *   GET /api/dbprobe                  what the camera's image database offers (diagnostics)
  *   POST /api/update                  body: a new AlphaLink camera APK; installs it if the camera allows
+ *   GET /api/updatelog                the last update's outcome and the system install log (diagnostics)
  *   GET /api/stop                     background mode: stop and turn Wi-Fi off
  *   GET /thumb/FOLDER/BASE            small JPEG (embedded thumbnail)
  *   GET /preview/FOLDER/BASE          ~1616x1080 JPEG (embedded preview, falls back to full JPG)
@@ -62,6 +63,8 @@ public class PhotoServer {
     public volatile long lastRequestAt = System.currentTimeMillis();
     /** For the image database and updates; null in the background service. */
     public volatile android.content.Context ctx;
+    /** Opens the camera's installer screen; null in the background service. */
+    public volatile Updater.Launcher launcher;
     /** Stable id of this camera, so the phone can tell cameras apart. */
     public volatile String cameraId;
     public volatile int appVersion;
@@ -238,6 +241,17 @@ public class PhotoServer {
             o.put("time", System.currentTimeMillis());
             o.put("version", appVersion);
             o.put("versionName", appVersionName);
+            if (ctx != null) {
+                String[] u = Updater.status(ctx);
+                if (u != null) {
+                    JSONObject up = new JSONObject();
+                    up.put("state", u[0]);
+                    up.put("via", u[1]);
+                    up.put("message", u[2]);
+                    up.put("time", Long.parseLong(u[3]));
+                    o.put("update", up);
+                }
+            }
             try {
                 android.os.StatFs st = new android.os.StatFs(scanner.getDcim().getParent());
                 o.put("cardFree", (long) st.getAvailableBlocks() * st.getBlockSize());
@@ -260,6 +274,19 @@ public class PhotoServer {
         } else if (p.equals("/api/delete")) {
             if (req.query.get("shot") != null) deleteShot(out, req.query.get("shot"));
             else deleteFile(out, req.query.get("file"));
+        } else if (p.equals("/api/updatelog")) {
+            JSONObject o = new JSONObject();
+            String[] u = ctx == null ? null : Updater.status(ctx);
+            if (u != null) {
+                o.put("state", u[0]);
+                o.put("via", u[1]);
+                o.put("message", u[2]);
+            }
+            if (ctx != null) {
+                o.put("installer", Updater.hasInstaller(ctx));
+                o.put("log", Updater.rootLog(ctx));
+            }
+            json(out, o);
         } else if (p.equals("/api/dbprobe")) {
             json(out, Avindex.probe(ctx));
         } else if (p.startsWith("/thumb/") || p.startsWith("/preview/")) {
@@ -406,15 +433,42 @@ public class PhotoServer {
             json(out, o);
             return;
         }
-        String how = Updater.method(ctx);
+        int version = Updater.versionOf(ctx, apk);
+        // first choice: the camera's own installer, opened on the camera's screen
+        final Updater.Launcher l = launcher;
+        if (l != null) {
+            android.content.Intent intent = null;
+            String why = null;
+            try {
+                intent = Updater.prepareInstaller(ctx, apk);
+            } catch (Throwable t) {
+                why = String.valueOf(t.getMessage());
+                Log.e("installer not usable", t);
+            }
+            if (intent != null) {
+                Updater.started(ctx, version, "installer");
+                o.put("ok", true);
+                o.put("via", "installer");
+                o.put("message", "The camera's installer is opening on the camera. When it's done, open AlphaLink on the camera again");
+                KEEP.get()[1] = true;
+                json(out, o);
+                out.flush();
+                l.launch(intent);
+                return;
+            }
+            o.put("installerError", why);
+        }
+        // fallback: install as the system
+        String how = Updater.rootMethod(ctx);
         o.put("ok", how != null);
         o.put("via", how == null ? "none" : how);
         o.put("message", how != null ? "Installing. AlphaLink on the camera restarts in about 30 seconds"
-                : "This camera can't install over Wi-Fi. Install with a computer or the cable for now");
+                : "This camera can't install over Wi-Fi. Install with a computer for now");
+        if (how != null) Updater.started(ctx, version, how);
         KEEP.get()[1] = true;
         json(out, o);
         out.flush();
-        if (how != null) Updater.install(ctx, apk, how);
+        if (how != null) Updater.rootInstall(ctx, apk, how);
     }
 
     private JSONObject photoList() throws JSONException {

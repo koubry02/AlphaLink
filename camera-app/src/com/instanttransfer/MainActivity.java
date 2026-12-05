@@ -270,8 +270,37 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
             android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
             server.appVersion = pi.versionCode;
             server.appVersionName = pi.versionName;
+            Updater.checkInstalled(this, pi.versionCode);
         } catch (Exception ignored) {}
+        server.launcher = new Updater.Launcher() {
+            public void launch(final Intent intent) {
+                // a moment for the answer to reach the phone: the installer's screen turns Wi-Fi off
+                ui.postDelayed(new Runnable() {
+                    public void run() {
+                        try {
+                            startActivityForResult(intent, REQ_UPDATE);
+                        } catch (Throwable t) {
+                            Log.e("installer didn't open", t);
+                            Updater.finished(MainActivity.this, -100);
+                            last = "The camera's installer didn't open";
+                            refresh();
+                        }
+                    }
+                }, 1500);
+            }
+        };
+    }
 
+    private static final int REQ_UPDATE = 7;
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != REQ_UPDATE) return;
+        int code = data != null ? data.getIntExtra(Updater.RESULT_EXTRA, 1) : 1;
+        Log.i("installer result " + code + " (activity result " + result + ")");
+        Updater.finished(this, code);
+        if (code != 0) last = code < 0 ? "Update not installed: " + Updater.installerError(code) : "Update cancelled";
     }
 
     @Override

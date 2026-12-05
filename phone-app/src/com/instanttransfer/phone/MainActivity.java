@@ -284,6 +284,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             cameraBattery = o.optInt("battery", -1);
             Hub.cameraBattery = cameraBattery;
             if (o.has("versionName")) cameraVersion = o.optString("versionName");
+            reportCameraUpdate(o.optJSONObject("update"));
         } catch (Exception ignored) {}
         if (cameraBattery >= 0 && cameraBattery < 20 && !warnedLow) {
             warnedLow = true;
@@ -293,6 +294,24 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             warnedCritical = true;
             ui.post(new Runnable() { public void run() { lowBatteryDialog(); } });
         }
+    }
+
+    /** Once per outcome: how the last camera update went (the camera remembers it across restarts). */
+    private void reportCameraUpdate(JSONObject u) {
+        if (u == null) return;
+        final String state = u.optString("state");
+        if (state.equals("installing")) return;
+        String key = "update.cameraReported";
+        String seen = u.optLong("time") + state;
+        if (seen.equals(store.str(key))) return;
+        store.setStr(key, seen);
+        final String msg = u.optString("message");
+        ui.post(new Runnable() {
+            public void run() {
+                if (state.equals("installed")) toast("AlphaLink on the camera is now " + (cameraVersion != null ? cameraVersion : "up to date"));
+                else Page.tell(MainActivity.this, "Camera not updated", msg.length() > 0 ? msg : "The camera didn't install the update");
+            }
+        });
     }
 
     private void lowBatteryDialog() {
