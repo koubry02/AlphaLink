@@ -510,10 +510,17 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     /** Files the chosen format asks for. RAW falls back to JPG when there is no ARW, and vice versa. */
     /** Deletes the selected shots (JPG and RAW) from the camera's card, after a confirmation. */
     private void confirmDelete() {
+        List<Photo> picked = new ArrayList<Photo>();
+        for (Photo p : all) if (selected.contains(p.id)) picked.add(p);
+        confirmDelete(picked, null);
+    }
+
+    /** Deletes shots (JPG and RAW) from the camera's card after asking; after runs once they're gone. */
+    void confirmDelete(List<Photo> shots, final Runnable after) {
         final List<Photo> picked = new ArrayList<Photo>();
         int notOnPhone = 0;
-        for (Photo p : all)
-            if (selected.contains(p.id) && thumbs.live(p)) {
+        for (Photo p : shots)
+            if (thumbs.live(p)) {
                 picked.add(p);
                 if (!store.isPhotoImported(p)) notOnPhone++;
             }
@@ -525,7 +532,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         if (notOnPhone > 0)
             msg += "\n\n" + notOnPhone + (notOnPhone == 1 ? " of them isn't" : " of them aren't") + " on this phone yet.";
         Page.ask(this, "Delete " + picked.size() + (picked.size() == 1 ? " shot" : " shots") + " from the camera?", msg,
-                "Delete", true, new Runnable() { public void run() { deleteOnCamera(picked); } }, "Cancel", null);
+                "Delete", true, new Runnable() { public void run() { deleteOnCamera(picked); if (after != null) after.run(); } }, "Cancel", null);
     }
 
     private void deleteOnCamera(final List<Photo> picked) {

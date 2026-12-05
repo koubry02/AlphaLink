@@ -22,6 +22,7 @@ public class ZoomImageView extends ImageView {
         void onZoomedIn();             // crossed into detail zoom: time to load full resolution
         void onZoom(float zoom, float actualPercent); // zoom vs fit, and % of the original's pixels
         void onSwipeDown();            // flicked down while not zoomed: close, like the big gallery apps
+        void onSwipeUp();              // flicked up while not zoomed: details
     }
 
     /** Up to 100 times the fit-to-screen size. */
@@ -92,6 +93,10 @@ public class ZoomImageView extends ImageView {
                 float dy = b.getY() - a.getY();
                 if (dy > Ui.dp(getContext(), 90) && dy > Math.abs(dx) * 1.5f && vy > 0) {
                     listener.onSwipeDown();
+                    return true;
+                }
+                if (-dy > Ui.dp(getContext(), 90) && -dy > Math.abs(dx) * 1.5f && vy < 0) {
+                    listener.onSwipeUp();
                     return true;
                 }
                 return false;

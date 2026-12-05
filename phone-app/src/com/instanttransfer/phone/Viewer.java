@@ -29,9 +29,8 @@ public class Viewer implements ZoomImageView.Listener {
     private final MainActivity a;
     private final Dialog d;
     private final ZoomImageView img;
-    private final TextView name, when, zoomNote, share, gallery, primary, fitBtn, dng;
-    private final TextView jpgToggle, rawToggle, pickBtn, rejectBtn, mapBtn;
-    private final LinearLayout top, bottom, strip;
+    private final TextView name, when, zoomNote, getPill, fitBtn;
+    private final LinearLayout top, bottom, strip, pickAct, rejectAct;
     private final View back;
     private FrameLayout.LayoutParams fitLp;
     private final HorizontalScrollView stripScroll;
@@ -59,8 +58,8 @@ public class Viewer implements ZoomImageView.Listener {
 
         d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         FrameLayout root = new FrameLayout(a) {
-            private boolean penDown;
-            private float px, py;
+            private boolean penDown, edge;
+            private float px, py, ex, ey;
 
             /** S Pen button held and tapped anywhere on the photo: pick or un-pick it. */
             @Override
@@ -78,6 +77,24 @@ public class Viewer implements ZoomImageView.Listener {
                     }
                     return true;
                 }
+                // right edge, swipe up: pick and go to the next; swipe down: reject and go to the next
+                if (act == android.view.MotionEvent.ACTION_DOWN && e.getX() > getWidth() - dp(28) && img.zoom() <= 1.01f
+                        && e.getY() > top.getBottom() && (!barsShown || e.getY() < bottom.getTop())) {
+                    edge = true; ex = e.getX(); ey = e.getY();
+                    return true;
+                }
+                if (edge) {
+                    if (act == android.view.MotionEvent.ACTION_UP) {
+                        edge = false;
+                        float dy = e.getY() - ey;
+                        if (dy < -dp(48)) markAndNext(1);
+                        else if (dy > dp(48)) markAndNext(-1);
+                        else onTap();
+                    } else if (act == android.view.MotionEvent.ACTION_CANCEL) {
+                        edge = false;
+                    }
+                    return true;
+                }
                 return super.dispatchTouchEvent(e);
             }
         };
@@ -86,43 +103,31 @@ public class Viewer implements ZoomImageView.Listener {
         img.setListener(this);
         root.addView(img, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
 
-        // top bar: back, name and time, share / open in gallery
+        // top bar: back, when it was taken and which files, details and more
         top = Ui.row(a);
-        top.setBackgroundColor(0x99000000);
-        top.setPadding(dp(64), dp(4), dp(12), dp(4));
+        top.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] { 0xCC000000, 0x66000000, 0x00000000 }));
+        top.setPadding(dp(4), dp(4), dp(4), dp(16));
+        back = Ui.iconButton(a, Icon.BACK, Ui.TEXT, "Back to the library");
+        back.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { d.dismiss(); }
+        });
+        top.addView(back, Ui.lp(dp(48), dp(48)));
         LinearLayout nt = Ui.column(a);
+        nt.setPadding(dp(4), 0, 0, 0);
         name = Ui.text(a, 16, Ui.TEXT, true);
         when = Ui.text(a, 12.5f, Ui.SECONDARY, false);
         when.setPadding(0, dp(3), 0, 0);
         nt.addView(name);
         nt.addView(when);
         top.addView(nt, Ui.weight(1));
-        TextView turn = Ui.link(a, "Rotate", Ui.TEXT);
-        turn.setPadding(dp(10), 0, dp(10), 0);
-        turn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { rotate(); }
-        });
-        dng = Ui.link(a, "DNG", Ui.TEXT);
-        dng.setPadding(dp(10), 0, dp(10), 0);
-        dng.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { saveDng(photo()); }
-        });
-        share = Ui.link(a, "Share", Ui.TEXT);
-        share.setPadding(dp(10), 0, dp(10), 0);
-        gallery = Ui.link(a, "Open in Gallery", Ui.MARKER);
-        gallery.setPadding(dp(10), 0, 0, 0);
-        top.addView(gallery);
+        View info = Ui.iconButton(a, Icon.INFO, Ui.TEXT, "Details");
+        info.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { details(); } });
+        top.addView(info, Ui.lp(dp(48), dp(48)));
+        View more = Ui.iconButton(a, Icon.MORE, Ui.TEXT, "More actions");
+        more.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { moreActions(); } });
+        top.addView(more, Ui.lp(dp(48), dp(48)));
         root.addView(top, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.TOP));
-
-        // Back to the gallery: always on screen, even when the bars are hidden
-        back = new Chevron(a);
-        back.setBackground(Ui.round(0xB3000000, dp(24)));
-        back.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { d.dismiss(); }
-        });
-        FrameLayout.LayoutParams bk = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.LEFT);
-        bk.setMargins(dp(8), dp(6), 0, 0);
-        root.addView(back, bk);
 
         // Shown while zoomed: current zoom as % of the original's pixels; tap to fit the whole photo
         fitBtn = Ui.text(a, 14, Ui.TEXT, true);
@@ -146,99 +151,41 @@ public class Viewer implements ZoomImageView.Listener {
         zlp.topMargin = dp(84);
         root.addView(zoomNote, zlp);
 
-        // bottom: filmstrip, then format toggles and the one action
+        // bottom: what to get, the filmstrip, then five actions in the thumb zone
         bottom = Ui.column(a);
-        bottom.setBackgroundColor(0x99000000);
-        bottom.setPadding(0, dp(10), 0, dp(12));
+        bottom.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[] { 0xE6000000, 0x99000000, 0x00000000 }));
+        bottom.setPadding(0, dp(24), 0, dp(8));
+        getPill = Ui.text(a, 14, Ui.ON_MARKER, true);
+        getPill.setGravity(Gravity.CENTER);
+        getPill.setMinHeight(dp(44));
+        getPill.setPadding(dp(18), 0, dp(18), 0);
+        getPill.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { primaryClicked(); } });
+        LinearLayout.LayoutParams gl = Ui.lp(Ui.WRAP, Ui.WRAP);
+        gl.gravity = Gravity.CENTER_HORIZONTAL;
+        gl.bottomMargin = dp(12);
+        bottom.addView(getPill, gl);
         stripScroll = new HorizontalScrollView(a);
         stripScroll.setHorizontalScrollBarEnabled(false);
         strip = Ui.row(a);
         strip.setPadding(dp(12), 0, dp(12), 0);
         stripScroll.addView(strip);
         bottom.addView(stripScroll);
-        // actions in the thumb zone, like the big gallery apps: edit, share, turn, then marks
-        HorizontalScrollView marksScroll = new HorizontalScrollView(a);
-        marksScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout marks = Ui.row(a);
-        marks.setPadding(dp(12), dp(10), dp(12), 0);
-        marksScroll.addView(marks);
-        TextView editBtn = Ui.link(a, "Edit", Ui.MARKER);
-        editBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { Editor.open(a, photo()); }
-        });
-        for (TextView t : new TextView[] { editBtn, share, turn, dng }) {
-            t.setPadding(dp(14), 0, dp(14), 0);
-            LinearLayout.LayoutParams ml = Ui.lp(Ui.WRAP, Ui.WRAP);
-            ml.rightMargin = dp(4);
-            marks.addView(t, ml);
-        }
-        pickBtn = Ui.link(a, "Pick", Ui.TEXT);
-        rejectBtn = Ui.link(a, "Reject", Ui.TEXT);
-        mapBtn = Ui.link(a, "Map", Ui.TEXT);
-        for (TextView t : new TextView[] { pickBtn, rejectBtn, mapBtn }) {
-            t.setPadding(dp(14), 0, dp(14), 0);
-            LinearLayout.LayoutParams ml = Ui.lp(Ui.WRAP, Ui.WRAP);
-            ml.rightMargin = dp(8);
-            marks.addView(t, ml);
-        }
-        pickBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { setFlag(a.store.flag(photo().id) == 1 ? 0 : 1); }
-        });
-        rejectBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { setFlag(a.store.flag(photo().id) == -1 ? 0 : -1); }
-        });
-        mapBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                double[] g = a.store.gps(photo().id);
-                if (g != null) Geo.openMap(a, g[0], g[1], photo().base);
-            }
-        });
-        bottom.addView(marksScroll);
-        LinearLayout actions = Ui.row(a);
-        actions.setPadding(dp(16), dp(12), dp(16), 0);
-        jpgToggle = toggle();
-        rawToggle = toggle();
-        actions.addView(jpgToggle);
-        LinearLayout.LayoutParams rlp = Ui.lp(Ui.WRAP, Ui.WRAP);
-        rlp.leftMargin = dp(6);
-        actions.addView(rawToggle, rlp);
-        primary = Ui.primary(a, "Get");
-        LinearLayout.LayoutParams plp = Ui.weight(1);
-        plp.leftMargin = dp(10);
-        actions.addView(primary, plp);
-        bottom.addView(actions);
+        LinearLayout bar = Ui.row(a);
+        bar.setPadding(dp(8), dp(10), dp(8), 0);
+        barAction(bar, Icon.EDIT, "Edit", Ui.TEXT, new Runnable() { public void run() { Editor.open(a, photo()); } });
+        pickAct = barAction(bar, Icon.STAR, "Pick", Ui.TEXT, new Runnable() { public void run() { setFlag(a.store.flag(photo().id) == 1 ? 0 : 1); } });
+        rejectAct = barAction(bar, Icon.REJECT, "Reject", Ui.TEXT, new Runnable() { public void run() { setFlag(a.store.flag(photo().id) == -1 ? 0 : -1); } });
+        barAction(bar, Icon.SHARE, "Share", Ui.TEXT, new Runnable() { public void run() { a.shareShot(photo()); } });
+        barAction(bar, Icon.DELETE, "Delete", Ui.TEXT, new Runnable() { public void run() { delete(); } });
+        bottom.addView(bar);
         root.addView(bottom, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM));
-
-        jpgToggle.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { jpgOn = !jpgOn; refresh(); }
-        });
-        rawToggle.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { rawOn = !rawOn; refresh(); }
-        });
-        primary.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { primaryClicked(); }
-        });
-        share.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                a.shareShot(photo());
-            }
-        });
-        gallery.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                Photo p = photo();
-                Uri u = uri(p);
-                if (u != null) a.openInGallery(u, mime(p));
-            }
-        });
 
         // bars sit clear of the status and navigation bars; the photo stays full-bleed
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
-                top.setPadding(dp(64) + in.getSystemWindowInsetLeft(), dp(4) + in.getSystemWindowInsetTop(), dp(12), dp(4));
-                FrameLayout.LayoutParams bk = (FrameLayout.LayoutParams) back.getLayoutParams();
-                bk.setMargins(dp(8) + in.getSystemWindowInsetLeft(), dp(6) + in.getSystemWindowInsetTop(), 0, 0);
-                back.setLayoutParams(bk);
-                bottom.setPadding(0, dp(10), 0, dp(12) + in.getSystemWindowInsetBottom());
+                top.setPadding(dp(4) + in.getSystemWindowInsetLeft(), dp(4) + in.getSystemWindowInsetTop(), dp(4) + in.getSystemWindowInsetRight(), dp(16));
+                bottom.setPadding(in.getSystemWindowInsetLeft(), dp(24), in.getSystemWindowInsetRight(), dp(8) + in.getSystemWindowInsetBottom());
                 return in;
             }
         });
@@ -269,13 +216,31 @@ public class Viewer implements ZoomImageView.Listener {
         return items.get(index);
     }
 
-    private TextView toggle() {
-        TextView t = Ui.text(a, 13.5f, Ui.TEXT, true);
-        t.setMinHeight(dp(52));
-        t.setGravity(Gravity.CENTER_VERTICAL);
-        t.setPadding(dp(12), 0, dp(12), 0);
-        t.setLineSpacing(0, 1.15f);
-        return t;
+    private LinearLayout barAction(LinearLayout bar, String icon, String label, int color, final Runnable r) {
+        LinearLayout b = Ui.barAction(a, icon, label, color);
+        b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
+        bar.addView(b, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
+        return b;
+    }
+
+    /** Swaps a bar action's icon, label and colour (Pick and Picked). */
+    private void setAction(LinearLayout b, String icon, String label, int color) {
+        b.getChildAt(0).setBackground(new Icon(icon, color));
+        TextView t = (TextView) b.getChildAt(1);
+        t.setText(label);
+        t.setTextColor(color);
+        b.setContentDescription(label);
+    }
+
+    /** Marks the shot from the right edge, then moves on to the next one. */
+    private void markAndNext(int f) {
+        Photo p = photo();
+        if (a.store.flag(p.id) == f) { setFlag(0); note(f == 1 ? "Pick cleared" : "Reject cleared", 1200); return; }
+        setFlag(f);
+        img.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM);
+        note(f == 1 ? "Picked" : "Rejected", 1000);
+        if (index < items.size() - 1)
+            img.postDelayed(new Runnable() { public void run() { if (index < items.size() - 1) { index++; load(); } } }, 220);
     }
 
     private void load() {
@@ -283,8 +248,7 @@ public class Viewer implements ZoomImageView.Listener {
         fullLoaded = false;
         fullLoading = false;
         zoomNote.setVisibility(View.GONE);
-        name.setText(p.base);
-        when.setText(new SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault()).format(new Date(p.time)));
+        name.setText(new SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault()).format(new Date(p.time)));
         img.setFullWidth(0);
         Bitmap placeholder = a.thumbs.cachedThumb(p); // never a black screen: the grid's thumbnail until the preview lands
         if (placeholder != null) img.show(ThumbLoader.turn(placeholder, a.thumbs.rotation(p)));
@@ -335,9 +299,9 @@ public class Viewer implements ZoomImageView.Listener {
             final int k = i;
             ImageView t = new ImageView(a);
             t.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            t.setAlpha(i == index ? 1f : 0.55f);
-            if (i == index) t.setBackground(Ui.outline(0, Ui.TEXT, dp(2), dp(4)));
-            t.setPadding(i == index ? dp(2) : 0, i == index ? dp(2) : 0, i == index ? dp(2) : 0, i == index ? dp(2) : 0);
+            t.setAlpha(i == index ? 1f : 0.6f);
+            if (i == index) t.setBackground(Ui.outline(0, Ui.MARKER, dp(2), dp(4)));
+            t.setPadding(i == index ? dp(3) : 0, i == index ? dp(3) : 0, i == index ? dp(3) : 0, i == index ? dp(3) : 0);
             a.thumbs.thumb(list.get(i), t, false);
             t.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -345,14 +309,14 @@ public class Viewer implements ZoomImageView.Listener {
                     load();
                 }
             });
-            LinearLayout.LayoutParams lp = Ui.lp(dp(40), dp(40));
-            lp.rightMargin = dp(4);
+            LinearLayout.LayoutParams lp = Ui.lp(i == index ? dp(44) : dp(26), dp(44));
+            lp.rightMargin = dp(3);
             strip.addView(t, lp);
         }
         final int centre = index - from;
         stripScroll.post(new Runnable() {
             public void run() {
-                stripScroll.scrollTo(Math.max(0, centre * dp(44) - stripScroll.getWidth() / 2 + dp(20)), 0);
+                stripScroll.scrollTo(Math.max(0, centre * dp(29) - stripScroll.getWidth() / 2 + dp(34)), 0);
             }
         });
     }
@@ -364,58 +328,107 @@ public class Viewer implements ZoomImageView.Listener {
         a.refreshGrid();
     }
 
-    /** Updates toggles and the action button; called again when an import finishes. */
+    /** Updates the marks, the files line and the Get pill; called again when an import finishes. */
     public void refresh() {
         Photo p = photo();
         int flag = a.store.flag(p.id);
-        pickBtn.setText(flag == 1 ? "\u2605 Picked" : "\u2606 Pick");
-        pickBtn.setTextColor(flag == 1 ? Ui.MARKER : Ui.TEXT);
-        rejectBtn.setText(flag == -1 ? "\u2715 Rejected" : "\u2715 Reject");
-        rejectBtn.setTextColor(flag == -1 ? Ui.ALERT : Ui.TEXT);
-        mapBtn.setVisibility(a.store.gps(p.id) != null ? View.VISIBLE : View.GONE);
-        styleToggle(jpgToggle, "JPG", p.jpg, jpgOn, a.store.isImported(p.id + ".JPG"));
-        styleToggle(rawToggle, "RAW", p.raw, rawOn, a.store.isImported(p.id + ".ARW"));
-        boolean wantJ = jpgOn && p.hasJpg(), wantR = rawOn && p.hasRaw();
+        setAction(pickAct, flag == 1 ? Icon.STAR_FILLED : Icon.STAR, flag == 1 ? "Picked" : "Pick", flag == 1 ? Ui.MARKER : Ui.TEXT);
+        setAction(rejectAct, Icon.REJECT, flag == -1 ? "Rejected" : "Reject", flag == -1 ? Ui.ALERT : Ui.TEXT);
         boolean haveJ = a.store.isImported(p.id + ".JPG"), haveR = a.store.isImported(p.id + ".ARW");
+        String files = p.hasJpg() && p.hasRaw() ? "RAW + JPG" : p.hasRaw() ? "RAW" : "JPG";
+        String here = haveJ && haveR ? "both on phone" : haveJ ? "JPG on phone" : haveR ? "RAW on phone" : a.thumbs.live(p) ? "on the camera" : "on a camera that isn't connected";
+        when.setText(files + " · " + here);
+
+        boolean wantJ = jpgOn && p.hasJpg(), wantR = rawOn && p.hasRaw();
+        if (!wantJ && !wantR) { wantJ = p.hasJpg(); wantR = !p.hasJpg(); } // the format asks for a file this shot doesn't have
+        boolean needJ = wantJ && !haveJ, needR = wantR && !haveR;
         boolean queued = a.importer.isPending(p.id + ".JPG") || a.importer.isPending(p.id + ".ARW");
-        boolean any = haveJ || haveR;
-        share.setVisibility(View.VISIBLE); // fetched first if it isn't on the phone yet
-        dng.setVisibility(p.hasRaw() ? View.VISIBLE : View.GONE);
-        gallery.setVisibility(any ? View.VISIBLE : View.GONE);
-        if (!a.thumbs.live(p) && !((!wantJ || haveJ) && (!wantR || haveR))) {
-            primary.setText(any ? "On your phone" : "Connect to get it");
-            Ui.setPrimaryEnabled(primary, false);
-        } else if (!wantJ && !wantR) {
-            primary.setText("Choose JPG or RAW");
-            Ui.setPrimaryEnabled(primary, false);
-        } else if ((!wantJ || haveJ) && (!wantR || haveR)) {
-            primary.setText("On your phone");
-            Ui.setPrimaryEnabled(primary, false);
-        } else if (queued) {
-            primary.setText("Getting");
-            Ui.setPrimaryEnabled(primary, false);
+        if (queued) {
+            getPill.setText("Getting…");
+            getPill.setTextColor(Ui.TEXT);
+            getPill.setBackground(Ui.round(0xCC1B1C1E, dp(22)));
+            getPill.setEnabled(false);
+            getPill.setVisibility(View.VISIBLE);
+        } else if ((needJ || needR) && a.thumbs.live(p)) {
+            long size = (needJ ? p.jpg : 0) + (needR ? p.raw : 0);
+            getPill.setText((needJ && needR ? "Get both" : needJ ? "Get JPG" : "Get RAW") + " · " + MainActivity.mb(size));
+            getPill.setTextColor(Ui.ON_MARKER);
+            getPill.setBackground(Ui.round(Ui.MARKER, dp(22)));
+            getPill.setEnabled(true);
+            getPill.setVisibility(View.VISIBLE);
         } else {
-            boolean needJ = wantJ && !haveJ, needR = wantR && !haveR;
-            primary.setText(needJ && needR ? "Get both" : needJ ? "Get JPG" : "Get RAW");
-            Ui.setPrimaryEnabled(primary, true);
+            getPill.setVisibility(View.GONE);
         }
     }
 
-    private void styleToggle(TextView t, String label, long size, boolean on, boolean have) {
-        if (size <= 0) {
-            t.setVisibility(View.GONE);
-            return;
+    /** Details: when, which files and where they are, the camera, the place. */
+    private void details() {
+        final Photo p = photo();
+        final Sheet s = new Sheet(a);
+        s.title(p.base, null, null);
+        s.action(Icon.FILE, new SimpleDateFormat("EEEE d MMMM yyyy, HH:mm:ss", Locale.getDefault()).format(new Date(p.time)), "Taken, by the camera's clock", Ui.TEXT, new Runnable() { public void run() {} });
+        if (p.hasJpg()) s.action(Icon.GET, "JPG · " + MainActivity.mb(p.jpg), a.store.isImported(p.id + ".JPG") ? "On this phone" : "On the camera", Ui.TEXT,
+                new Runnable() { public void run() { Uri u = a.store.importedUri(p.id + ".JPG"); if (u != null) a.openInGallery(u, "image/jpeg"); } });
+        if (p.hasRaw()) s.action(Icon.GET, "RAW · " + MainActivity.mb(p.raw), a.store.isImported(p.id + ".ARW") ? "On this phone" : "On the camera", Ui.TEXT,
+                new Runnable() { public void run() {} });
+        Cameras.Cam c = Cameras.get(a.store, p.cam);
+        s.action(Icon.CAMERA, c != null ? c.label() : "Camera", p.folder + "/" + p.base + " on its card", Ui.TEXT, new Runnable() { public void run() {} });
+        final double[] g = a.store.gps(p.id);
+        if (g != null) s.action(Icon.PIN, "Open in Maps", String.format(Locale.US, "%.4f, %.4f", g[0], g[1]), Ui.MARKER,
+                new Runnable() { public void run() { s.dismiss(); Geo.openMap(a, g[0], g[1], p.base); } });
+        s.show();
+    }
+
+    /** The less frequent actions, in one sheet. */
+    private void moreActions() {
+        final Photo p = photo();
+        final Sheet s = new Sheet(a);
+        s.title("More", null, null);
+        final Uri u = uri(p);
+        if (u != null) s.action(Icon.FILE, "Open in Gallery", "The phone's own copy", Ui.TEXT, new Runnable() { public void run() { s.dismiss(); a.openInGallery(u, mime(p)); } });
+        s.action(Icon.ROTATE, "Turn a quarter", "Remembered, and written into the phone's copy", Ui.TEXT, new Runnable() { public void run() { s.dismiss(); rotate(); } });
+        if (p.hasRaw()) s.action(Icon.COPY, "Save as DNG", "The RAW for Lightroom or Snapseed, in Pictures/AlphaLink/RAW", Ui.TEXT, new Runnable() { public void run() { s.dismiss(); saveDng(p); } });
+        if (a.thumbs.live(p)) {
+            if (p.hasJpg() && !a.store.isImported(p.id + ".JPG")) s.action(Icon.GET, "Get the JPG · " + MainActivity.mb(p.jpg), null, Ui.TEXT,
+                    new Runnable() { public void run() { s.dismiss(); getOnly("JPG"); } });
+            if (p.hasRaw() && !a.store.isImported(p.id + ".ARW")) s.action(Icon.GET, "Get the RAW · " + MainActivity.mb(p.raw), null, Ui.TEXT,
+                    new Runnable() { public void run() { s.dismiss(); getOnly("ARW"); } });
         }
-        t.setVisibility(View.VISIBLE);
-        t.setText(label + (have ? "  ✓" : "") + "\n" + MainActivity.mb(size));
-        t.setBackground(Ui.outline(0x00000000, on ? Ui.MARKER : Ui.LINE, dp(on ? 2 : 1), dp(14)));
+        final double[] g = a.store.gps(p.id);
+        if (g != null) s.action(Icon.MAP, "Show on a map", null, Ui.TEXT, new Runnable() { public void run() { s.dismiss(); Geo.openMap(a, g[0], g[1], p.base); } });
+        s.show();
+    }
+
+    private void getOnly(String ext) {
+        java.util.List<Importer.Job> jobs = new java.util.ArrayList<Importer.Job>();
+        jobs.add(new Importer.Job(photo(), ext));
+        a.enqueueJobs(jobs);
+        refresh();
+    }
+
+    /** Deletes this shot from the camera, after asking; the viewer moves on to the next one. */
+    private void delete() {
+        final Photo p = photo();
+        if (!a.thumbs.live(p)) { a.toast("Connect to the camera to delete from it"); return; }
+        java.util.List<Photo> one = new java.util.ArrayList<Photo>();
+        one.add(p);
+        a.confirmDelete(one, new Runnable() {
+            public void run() {
+                items.remove(p);
+                if (items.isEmpty()) { d.dismiss(); return; }
+                index = Math.min(index, items.size() - 1);
+                load();
+            }
+        });
     }
 
     private void primaryClicked() {
         Photo p = photo();
+        boolean wantJ = jpgOn && p.hasJpg(), wantR = rawOn && p.hasRaw();
+        if (!wantJ && !wantR) { wantJ = p.hasJpg(); wantR = !p.hasJpg(); }
         java.util.List<Importer.Job> jobs = new java.util.ArrayList<Importer.Job>();
-        if (jpgOn && p.hasJpg() && !a.store.isImported(p.id + ".JPG")) jobs.add(new Importer.Job(p, "JPG"));
-        if (rawOn && p.hasRaw() && !a.store.isImported(p.id + ".ARW")) jobs.add(new Importer.Job(p, "ARW"));
+        if (wantJ && !a.store.isImported(p.id + ".JPG")) jobs.add(new Importer.Job(p, "JPG"));
+        if (wantR && !a.store.isImported(p.id + ".ARW")) jobs.add(new Importer.Job(p, "ARW"));
         a.enqueueJobs(jobs);
         refresh();
     }
@@ -442,6 +455,10 @@ public class Viewer implements ZoomImageView.Listener {
 
     public void onSwipeDown() {
         d.dismiss();
+    }
+
+    public void onSwipeUp() {
+        details();
     }
 
     public void onTap() {
@@ -622,29 +639,4 @@ public class Viewer implements ZoomImageView.Listener {
     private final Runnable hideNote = new Runnable() {
         public void run() { zoomNote.setVisibility(View.GONE); }
     };
-
-    /** Back arrow drawn as a chevron, 48 dp touch target. */
-    private static class Chevron extends View {
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        Chevron(android.content.Context c) {
-            super(c);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(Ui.dp(c, 2));
-            p.setStrokeCap(Paint.Cap.ROUND);
-            p.setStrokeJoin(Paint.Join.ROUND);
-            p.setColor(Ui.TEXT);
-            setClickable(true);
-        }
-
-        @Override
-        protected void onDraw(Canvas c) {
-            float cx = getWidth() / 2f, cy = getHeight() / 2f, s = Ui.dp(getContext(), 6);
-            Path path = new Path();
-            path.moveTo(cx + s * 0.5f, cy - s);
-            path.lineTo(cx - s * 0.5f, cy);
-            path.lineTo(cx + s * 0.5f, cy + s);
-            c.drawPath(path, p);
-        }
-    }
 }
