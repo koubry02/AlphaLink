@@ -34,7 +34,9 @@ final class ScreenCapture {
         final String name;
         final Open open;
         final long waitMs;
+        boolean keep; // leave it open for the next step
         Step(String name, long waitMs, Open open) { this.name = name; this.waitMs = waitMs; this.open = open; }
+        Step kept() { keep = true; return this; }
     }
 
     private static final Dialog ACTIVITY = null;
@@ -63,17 +65,33 @@ final class ScreenCapture {
                 return v.dialog();
             }
         }));
+        steps.add(new Step("edit-which-file", 700, new Open() {
+            public Dialog open() { return Editor.whichFile(a, new Editor.Chose() { public void chose(boolean raw) {} }).showing(); }
+        }));
         steps.add(new Step("editor", 3500, new Open() {
             public Dialog open() {
                 for (Photo p : a.shown)
                     if (a.store.anyImported(p) || a.thumbs.live(p)) {
                         Editor.shown = null;
-                        Editor.open(a, p);
+                        Editor.open(a, p, false);
                         return Editor.shown;
                     }
                 return null;
             }
-        }));
+        }).kept());
+        String[][] tools = { { "Light", "" }, { "Light", "demo" }, { "Colour", "" }, { "Looks", "" }, { "Auto", "" }, { "Crop", "" }, { "Masks", "" } };
+        for (int t = 0; t < tools.length; t++) {
+            final String[] tool = tools[t];
+            Step st = new Step("editor-" + tool[0].toLowerCase(java.util.Locale.US) + (tool[1].length() > 0 ? "-drag" : ""), 900, new Open() {
+                public Dialog open() {
+                    if (Editor.current == null || Editor.shown == null || !Editor.shown.isShowing()) return null;
+                    Editor.current.tool(null, false);
+                    Editor.current.tool(tool[0], tool[1].length() > 0);
+                    return Editor.shown;
+                }
+            });
+            steps.add(t < tools.length - 1 ? st.kept() : st);
+        }
 
         new Thread(new Runnable() {
             public void run() {
@@ -94,7 +112,7 @@ final class ScreenCapture {
                     if (b != null) add(a, uris, String.format(java.util.Locale.US, "%02d-%s", i++, st.name), b);
                     onUi(a, new Runnable() {
                         public void run() {
-                            if (dlg[0] != null) try { dlg[0].dismiss(); } catch (Throwable ignored) {}
+                            if (dlg[0] != null && !st.keep) try { dlg[0].dismiss(); } catch (Throwable ignored) {}
                             a.selected.clear();
                             a.refreshGrid();
                         }
@@ -103,7 +121,7 @@ final class ScreenCapture {
                 }
 
                 // pages, drawn whole even when taller than the screen
-                String[] names = { "Settings", "Getting shots", "Gallery", "Location", "Connection", "Battery", "Updates",
+                String[] names = { "Settings", "Getting shots", "Editing", "Gallery", "Location", "Connection", "Battery", "Updates",
                         "Cameras", "Camera Wi-Fi", "Looks", "Look packs", "About" };
                 for (final String name : names) {
                     final Bitmap[] out = { null };

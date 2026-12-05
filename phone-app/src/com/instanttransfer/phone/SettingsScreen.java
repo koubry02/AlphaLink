@@ -13,6 +13,7 @@ public class SettingsScreen extends Page {
     protected void build() {
         LinearLayout g = group("Shots");
         add(g, action("Getting shots", a.store.format() + ", " + a.store.folders().toLowerCase(java.util.Locale.ROOT) + " folders", open("Getting shots")));
+        add(g, action("Editing", "RAW + JPG shots: " + Editor.sourceSetting(a).toLowerCase(java.util.Locale.ROOT), open("Editing")));
         add(g, action("Gallery", a.store.columns() + " columns, " + a.store.sort().toLowerCase(java.util.Locale.ROOT), open("Gallery")));
         add(g, action("Location", a.store.opt("location") ? (a.store.opt("stripLocation") ? "On, removed when sharing" : "On") : "Off", open("Location")));
 
@@ -59,6 +60,21 @@ public class SettingsScreen extends Page {
                 add(g, value("Format", a.store.format(), new Runnable() { public void run() { Pages.format(a, Topic.this); } }));
                 add(g, value("Folders", a.store.folders(), new Runnable() { public void run() { Pages.folders(a, Topic.this); } }));
                 switches(group("Options"), "Getting shots");
+            } else if (topic.equals("Editing")) {
+                g = group(null);
+                add(g, value("RAW + JPG shots", Editor.sourceSetting(a), new Runnable() {
+                    public void run() {
+                        Page.choose(a, "When a shot has both", new String[] { "Ask each time", "Edit the RAW", "Edit the JPG" },
+                                new String[] { "Choose when the editor opens", "Full range: more room in highlights and shadows", "The camera's own colours, opens at once" },
+                                new Page.Pick() {
+                                    public void picked(int w) {
+                                        a.store.setStr("editSource", w == 0 ? null : w == 1 ? "raw" : "jpg");
+                                        refresh();
+                                    }
+                                });
+                    }
+                }));
+                note("Edits stay as numbers next to the shot; the original file is never changed. Save writes an edited copy to Pictures/AlphaLink/Edited.");
             } else if (topic.equals("Gallery")) {
                 g = group(null);
                 add(g, value("Columns", String.valueOf(a.store.columns()), new Runnable() { public void run() { Pages.columns(a, Topic.this); } }));

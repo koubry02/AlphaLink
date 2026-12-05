@@ -89,6 +89,9 @@ class Sheet {
 
     void show() { d.show(); }
 
+    /** Shows it and returns its window, for the screen capture. */
+    Dialog showing() { d.show(); return d; }
+
     void dismiss() { d.dismiss(); }
 
     void onDismiss(final Runnable r) {

@@ -68,9 +68,9 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [ ] Confirm on the camera: install 5.5 with the computer, then a Wi-Fi update to a 5.5.1 test build
 
 ## 5.6: redesign (in progress)
-- [~] Library is home: camera pill and camera sheet, quick chips (All, New, Picks, Edited), filter and sort sheet, selection bar (Get, Pick, Edit, Share, Delete), first-run card; More is gone
-- [ ] Viewer: icon bar, edge swipe to pick or reject, details sheet
-- [ ] Editor: seven tools, drag on the photo, Save, RAW or JPG asked at the door
+- [x] Library is home: camera pill and camera sheet, quick chips (All, New, Picks, Edited), filter and sort sheet, selection bar (Get, Pick, Edit, Share, Delete), first-run card; More is gone
+- [x] Viewer: icon bar, edge swipe to pick or reject, details sheet
+- [x] Editor: seven tools, drag on the photo, Save, undo and redo, RAW or JPG asked at the door (Settings, Editing)
 - [ ] Looks: previews on your photo, tap again for strength, favourites, grid browser
 - [ ] S Pen: hover previews, side-button actions, mask brush
 - [ ] Settings: topics with their values, Advanced folded away

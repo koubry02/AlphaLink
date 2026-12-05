@@ -32,13 +32,13 @@ import java.util.Locale;
 
 /**
  * The photo editor. Non-destructive: the original stays as it is, the edit is kept as numbers
- * for the shot, and Save writes a new JPG to Pictures/AlphaLink/Edited. Tools follow the big
- * editors: Tips, Auto, Light, Colour, Effects, Crop, Looks, Presets; hold the photo to compare;
- * Undo and Revert at the top.
+ * for the shot, and Save writes a new JPG to Pictures/AlphaLink/Edited. Seven tools along the
+ * bottom (Auto, Looks, Light, Colour, Effects, Crop, Masks); each opens with its settings as
+ * chips over one slider, and Cancel or Apply. On the photo, as in Snapseed: drag up or down to
+ * pick a setting, left or right to change it, double-tap to reset, hold for the original.
  */
 final class Editor {
     static final String FOLDER = "Pictures/AlphaLink/Edited/";
-    private static final String[] TABS = { "Tips", "Auto", "Light", "Curve", "Colour", "Mix", "Grading", "Detail", "Effects", "Masks", "Crop", "Looks", "Presets" };
 
     private final MainActivity a;
     private final Photo p;
@@ -46,10 +46,6 @@ final class Editor {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final EditEngine engine = new EditEngine();
     private GLSurfaceView gl;
-    private FrameLayout panel;
-    private LinearLayout tabRow;
-    private TextView undoBtn, status, compare;
-    private String tab = "Tips";
     private EditParams params;
     private EditParams opened; // as it was when the editor opened
     private int baseQuarter;
@@ -59,12 +55,61 @@ final class Editor {
     private List<Tip> tips = new ArrayList<Tip>();
     private Bitmap thumbBase;
 
-    static void open(final MainActivity a, final Photo p) {
+    /** The open editor, for the screen capture. */
+    static Editor current;
+
+    interface Chose { void chose(boolean raw); }
+
+    static void open(MainActivity a, Photo p) { open(a, p, true); }
+
+    /** Opens the editor; for a RAW + JPG pair first asks which to edit, unless you said not to. */
+    static void open(final MainActivity a, final Photo p, boolean ask) {
         if (!a.store.anyImported(p) && !a.thumbs.live(p)) {
             a.toast("Connect to the camera, or get this shot first");
             return;
         }
-        new Editor(a, p).load();
+        final Editor e = new Editor(a, p);
+        if (ask && p.hasRaw() && p.hasJpg() && saved(a, p.id) == null) {
+            String pref = a.store.str("editSource");
+            if ("raw".equals(pref) || "jpg".equals(pref)) { e.startFrom("raw".equals(pref)); return; }
+            whichFile(a, new Chose() { public void chose(boolean raw) { e.startFrom(raw); } }).show();
+            return;
+        }
+        e.load();
+    }
+
+    private void startFrom(boolean raw) {
+        params.raw = raw;
+        opened = params.copy();
+        load();
+    }
+
+    /** Which file of a RAW + JPG pair to edit, with a way to stop asking. */
+    static Sheet whichFile(final MainActivity a, final Chose c) {
+        final Sheet s = new Sheet(a);
+        final boolean[] keep = { false };
+        s.title("Edit which file?", null, null);
+        s.note("This shot has both. The RAW / JPG badge at the top of the editor switches later, keeping your changes.");
+        s.action(Icon.FILE, "RAW · full range", "More room to bring back bright skies and dark shadows. Takes a few seconds to open", Ui.TEXT, new Runnable() {
+            public void run() { chosen(a, s, keep[0], true, c); }
+        });
+        s.action(Icon.FILE, "JPG · camera colours", "The camera's own colours and sharpening. Opens at once", Ui.TEXT, new Runnable() {
+            public void run() { chosen(a, s, keep[0], false, c); }
+        });
+        s.toggle("Don't ask again", "Change it in Settings, Editing", false, new Page.Flip() { public void set(boolean on) { keep[0] = on; } });
+        return s;
+    }
+
+    private static void chosen(MainActivity a, Sheet s, boolean keep, boolean raw, Chose c) {
+        if (keep) a.store.setStr("editSource", raw ? "raw" : "jpg");
+        s.dismiss();
+        c.chose(raw);
+    }
+
+    /** What Settings shows for RAW + JPG shots. */
+    static String sourceSetting(MainActivity a) {
+        String s = a.store.str("editSource");
+        return "raw".equals(s) ? "Edit the RAW" : "jpg".equals(s) ? "Edit the JPG" : "Ask each time";
     }
 
     private Editor(MainActivity a, Photo p) {
@@ -99,6 +144,7 @@ final class Editor {
 
     private void load() {
         shown = d;
+        current = this;
         build();
         status.setText("Opening " + p.base);
         status.setVisibility(View.VISIBLE);
@@ -192,7 +238,7 @@ final class Editor {
         mw = ms[0];
         mh = ms[1];
         engine.setSource(prev, blur, fw, fh, lin, new EditEngine.Ready() {
-            public void onReady() { ui.post(new Runnable() { public void run() { status.setVisibility(View.GONE); showTab(tab); } }); }
+            public void onReady() { ui.post(new Runnable() { public void run() { status.setVisibility(View.GONE); badge.setText(linear ? "RAW" : "JPG"); refresh(); } }); }
             public void onFailed(final String why) { ui.post(new Runnable() { public void run() { a.toast("The editor couldn't start: " + why); d.dismiss(); } }); }
         });
         ui.post(new Runnable() {
@@ -210,6 +256,23 @@ final class Editor {
 
     // ---------------------------------------------------------------- layout
 
+    private static final String[] TOOLS = { "Auto", "Looks", "Light", "Colour", "Effects", "Crop", "Masks" };
+    private static final String[] TOOL_ICONS = { Icon.AUTO, Icon.LOOKS, Icon.LIGHT, Icon.COLOUR, Icon.EFFECTS, Icon.CROP, Icon.MASKS };
+
+    private String tab = "";      // the open tool, "" for none
+    private String mode = "";     // inside it: a setting's name, or a part such as Curve or Presets
+    private String sub = "";      // the setting a drag changes in parts with several (Mix, Grading)
+    private EditParams toolStart; // as it was when the tool opened, for Cancel
+    private final List<EditParams> redo = new ArrayList<EditParams>();
+    private View undoBtn, redoBtn;
+    private TextView badge, tipsChip, status, compare, toolTitle, hud;
+    private LinearLayout toolBar, toolHead, picker;
+    private FrameLayout panel;
+    private final View[] dots = new View[TOOLS.length];
+    private final java.util.Map<String, TextView> chipValues = new java.util.HashMap<String, TextView>();
+    private final List<Slider> sliders = new ArrayList<Slider>();
+    private boolean original;
+
     private void build() {
         LinearLayout root = Ui.column(a);
         root.setBackgroundColor(Ui.BLACK);
@@ -219,30 +282,45 @@ final class Editor {
                 return in;
             }
         });
+
+        // top: close, which file, undo, redo, Save
         LinearLayout top = Ui.row(a);
-        top.setPadding(dp(4), 0, dp(8), 0);
-        Page.Back back = new Page.Back(a);
-        back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { close(); } });
-        top.addView(back, Ui.lp(dp(48), dp(48)));
-        TextView name = Ui.text(a, 15, Ui.TEXT, true);
-        name.setText(p.base);
-        name.setSingleLine(true);
-        name.setPadding(dp(4), 0, 0, 0);
-        top.addView(name, Ui.weight(1));
-        TextView revert = Ui.link(a, "Revert", Ui.TEXT);
-        revert.setPadding(dp(10), 0, dp(10), 0);
-        revert.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { revert(); } });
-        top.addView(revert);
-        undoBtn = Ui.link(a, "Undo", Ui.TEXT);
-        undoBtn.setPadding(dp(10), 0, dp(10), 0);
+        top.setPadding(dp(4), 0, dp(12), 0);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        View x = Ui.iconButton(a, Icon.CLOSE, Ui.TEXT, "Close");
+        x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { close(); } });
+        top.addView(x, Ui.lp(dp(48), dp(48)));
+        badge = Ui.text(a, 12, Ui.TEXT, true);
+        badge.setPadding(dp(10), dp(5), dp(10), dp(5));
+        badge.setBackground(Ui.outline(0, Ui.LINE, dp(1), dp(8)));
+        badge.setText(wantRaw() ? "RAW" : "JPG");
+        if (p.hasRaw() && p.hasJpg()) {
+            badge.setTooltipText("Switch between the RAW and the JPG");
+            badge.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { switchSource(); } });
+        }
+        LinearLayout.LayoutParams bl = Ui.lp(Ui.WRAP, Ui.WRAP);
+        bl.leftMargin = dp(4);
+        top.addView(badge, bl);
+        top.addView(new View(a), Ui.weight(1));
+        undoBtn = Ui.iconButton(a, Icon.UNDO, Ui.TEXT, "Undo");
         undoBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { undo(); } });
-        top.addView(undoBtn);
-        TextView save = Ui.link(a, "Save copy", Ui.MARKER);
-        save.setPadding(dp(10), 0, dp(6), 0);
+        top.addView(undoBtn, Ui.lp(dp(48), dp(48)));
+        redoBtn = Ui.iconButton(a, Icon.REDO, Ui.TEXT, "Redo");
+        redoBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { redo(); } });
+        top.addView(redoBtn, Ui.lp(dp(48), dp(48)));
+        TextView save = Ui.primary(a, "Save");
+        save.setTextSize(14);
+        save.setMinHeight(dp(40));
+        save.setMinimumHeight(dp(40));
+        save.setPadding(dp(20), 0, dp(20), 0);
+        save.setTooltipText("Save an edited copy. The original stays as it is");
         save.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { save(); } });
-        top.addView(save);
+        LinearLayout.LayoutParams sl = Ui.lp(Ui.WRAP, Ui.WRAP);
+        sl.leftMargin = dp(8);
+        top.addView(save, sl);
         root.addView(top, Ui.lp(Ui.MATCH, dp(56)));
 
+        // the photo, as big as it can be
         FrameLayout stage = new FrameLayout(a);
         gl = new GLSurfaceView(a);
         gl.setEGLContextClientVersion(3);
@@ -250,78 +328,266 @@ final class Editor {
         gl.setRenderer(engine);
         gl.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
         gl.setOnTouchListener(new StageTouch());
+        gl.setOnGenericMotionListener(new View.OnGenericMotionListener() {
+            public boolean onGenericMotion(View v, MotionEvent e) { // S Pen side button held over the photo: the original
+                if (e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) return false;
+                boolean side = (e.getButtonState() & MotionEvent.BUTTON_STYLUS_PRIMARY) != 0 && e.getActionMasked() != MotionEvent.ACTION_HOVER_EXIT;
+                if (side || original) showOriginal(side);
+                return side;
+            }
+        });
         stage.addView(gl, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         compare = Ui.text(a, 13, Ui.TEXT, true);
         compare.setText("Original");
         compare.setPadding(dp(14), dp(6), dp(14), dp(6));
         compare.setBackground(Ui.round(0xCC1B1C1E, dp(16)));
         compare.setVisibility(View.GONE);
-        stage.addView(compare, new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        cl.topMargin = dp(12);
+        stage.addView(compare, cl);
+        hud = Ui.text(a, 15, Ui.TEXT, true);
+        hud.setPadding(dp(16), dp(8), dp(16), dp(8));
+        hud.setBackground(Ui.round(0xE01B1C1E, dp(18)));
+        hud.setVisibility(View.GONE);
+        FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        hl.topMargin = dp(12);
+        stage.addView(hud, hl);
+        picker = Ui.column(a);
+        picker.setBackground(Ui.round(0xE61B1C1E, dp(18)));
+        picker.setPadding(dp(6), dp(6), dp(6), dp(6));
+        picker.setVisibility(View.GONE);
+        stage.addView(picker, new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER));
+        tipsChip = Ui.text(a, 13, Ui.TEXT, true);
+        Icon ti = new Icon(Icon.TIPS, Ui.MARKER);
+        ti.setBounds(0, 0, dp(18), dp(18));
+        tipsChip.setCompoundDrawablesRelative(ti, null, null, null);
+        tipsChip.setCompoundDrawablePadding(dp(6));
+        tipsChip.setGravity(Gravity.CENTER_VERTICAL);
+        tipsChip.setPadding(dp(12), dp(9), dp(16), dp(9));
+        tipsChip.setBackground(Ui.round(0xCC1B1C1E, dp(20)));
+        tipsChip.setVisibility(View.GONE);
+        tipsChip.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showTips(); } });
+        FrameLayout.LayoutParams tl = new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM | Gravity.START);
+        tl.setMargins(dp(12), 0, 0, dp(12));
+        stage.addView(tipsChip, tl);
+        FrameLayout cmpWrap = new FrameLayout(a);
+        cmpWrap.setBackground(Ui.round(0xCC1B1C1E, dp(24)));
+        View cmp = Ui.iconButton(a, Icon.COMPARE, Ui.TEXT, "Hold to see the original");
+        cmp.setOnTouchListener(new View.OnTouchListener() {
+            public boolean onTouch(View v, MotionEvent e) {
+                int act = e.getActionMasked();
+                if (act == MotionEvent.ACTION_DOWN) { v.setPressed(true); showOriginal(true); }
+                else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) { v.setPressed(false); showOriginal(false); }
+                return true;
+            }
+        });
+        cmpWrap.addView(cmp, new FrameLayout.LayoutParams(dp(48), dp(48)));
+        FrameLayout.LayoutParams ml = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.END);
+        ml.setMargins(0, 0, dp(12), dp(12));
+        stage.addView(cmpWrap, ml);
         status = Ui.text(a, 14, Ui.SECONDARY, false);
         status.setGravity(Gravity.CENTER);
         stage.addView(status, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         root.addView(stage, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
 
+        // the open tool's settings
         panel = new FrameLayout(a);
         panel.setBackgroundColor(Ui.BLACK);
-        root.addView(panel, Ui.lp(Ui.MATCH, dp(232)));
+        panel.setVisibility(View.GONE);
+        root.addView(panel, Ui.lp(Ui.MATCH, Ui.WRAP));
 
-        HorizontalScrollView hs = new HorizontalScrollView(a);
-        hs.setHorizontalScrollBarEnabled(false);
-        tabRow = Ui.row(a);
-        tabRow.setPadding(dp(10), dp(4), dp(10), dp(8));
-        hs.addView(tabRow);
-        root.addView(hs, Ui.lp(Ui.MATCH, Ui.WRAP));
-        for (final String t : TABS) {
-            TextView c = Ui.chip(a, t);
-            c.setMinHeight(dp(44));
-            c.setTag(t);
-            c.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showTab(t); } });
-            LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
-            lp.rightMargin = dp(8);
-            tabRow.addView(c, lp);
+        // bottom: the seven tools, or Cancel / the tool / Apply while one is open
+        FrameLayout bottom = new FrameLayout(a);
+        toolBar = Ui.row(a);
+        toolBar.setPadding(dp(4), 0, dp(4), 0);
+        for (int i = 0; i < TOOLS.length; i++) {
+            final String t = TOOLS[i];
+            FrameLayout cell = new FrameLayout(a);
+            LinearLayout b = Ui.barAction(a, TOOL_ICONS[i], t, Ui.TEXT);
+            b.setMinimumWidth(0);
+            b.setPadding(0, dp(6), 0, dp(6));
+            b.setTooltipText(t);
+            b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openTool(t); } });
+            cell.addView(b, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+            View dot = new View(a);
+            dot.setBackground(Ui.round(Ui.MARKER, dp(3)));
+            dot.setVisibility(View.GONE);
+            FrameLayout.LayoutParams dl = new FrameLayout.LayoutParams(dp(6), dp(6), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            dl.topMargin = dp(7);
+            dl.leftMargin = dp(20);
+            cell.addView(dot, dl);
+            dots[i] = dot;
+            toolBar.addView(cell, new LinearLayout.LayoutParams(0, Ui.MATCH, 1));
         }
+        bottom.addView(toolBar, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        toolHead = Ui.row(a);
+        toolHead.setGravity(Gravity.CENTER_VERTICAL);
+        toolHead.setPadding(dp(8), 0, dp(8), 0);
+        toolHead.setVisibility(View.GONE);
+        View cancel = Ui.iconButton(a, Icon.CLOSE, Ui.TEXT, "Cancel: back to before this tool");
+        cancel.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { cancelTool(); } });
+        toolHead.addView(cancel, Ui.lp(dp(48), dp(48)));
+        toolTitle = Ui.text(a, 15, Ui.TEXT, true);
+        toolTitle.setGravity(Gravity.CENTER);
+        toolHead.addView(toolTitle, Ui.weight(1));
+        View apply = Ui.iconButton(a, Icon.CHECK, Ui.MARKER, "Apply");
+        apply.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { applyTool(); } });
+        toolHead.addView(apply, Ui.lp(dp(48), dp(48)));
+        bottom.addView(toolHead, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        root.addView(bottom, Ui.lp(Ui.MATCH, dp(68)));
+
         d.setContentView(root);
         d.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
-            public void onDismiss(android.content.DialogInterface x) { gl.onPause(); }
+            public void onDismiss(android.content.DialogInterface x) { gl.onPause(); if (current == Editor.this) current = null; }
         });
         d.setOnKeyListener(new android.content.DialogInterface.OnKeyListener() {
             public boolean onKey(android.content.DialogInterface x, int code, android.view.KeyEvent e) {
-                if (code == android.view.KeyEvent.KEYCODE_BACK && e.getAction() == android.view.KeyEvent.ACTION_UP) { close(); return true; }
+                if (code == android.view.KeyEvent.KEYCODE_BACK && e.getAction() == android.view.KeyEvent.ACTION_UP) {
+                    if (tab.length() > 0) cancelTool(); else close();
+                    return true;
+                }
                 return false;
             }
         });
         refreshTop();
     }
 
-    /** Hold the photo to see the original; in Crop, drag to move the crop. */
+    private void showOriginal(boolean on) {
+        if (on == original) return;
+        original = on;
+        engine.setOriginal(on);
+        compare.setVisibility(on ? View.VISIBLE : View.GONE);
+        gl.requestRender();
+    }
+
+    private final Runnable hideHud = new Runnable() {
+        public void run() { hud.setVisibility(View.GONE); picker.setVisibility(View.GONE); }
+    };
+
+    /** The setting's name and value over the photo while a drag changes it. */
+    private void showHud(Knob k) {
+        ui.removeCallbacks(hideHud);
+        hud.setText(k.name + "   " + Slider.format(k.g.get(), k.min, k.unit));
+        hud.setVisibility(View.VISIBLE);
+        picker.setVisibility(View.GONE);
+    }
+
+    /** The list a vertical drag moves through, the chosen setting lit. */
+    private void showPicker(List<Knob> ks, int at) {
+        ui.removeCallbacks(hideHud);
+        picker.removeAllViews();
+        for (int i = 0; i < ks.size(); i++) {
+            Knob k = ks.get(i);
+            boolean on = i == at;
+            LinearLayout r = Ui.row(a);
+            r.setMinimumWidth(dp(220));
+            r.setPadding(dp(14), dp(7), dp(14), dp(7));
+            if (on) r.setBackground(Ui.round(Ui.MARKER, dp(12)));
+            TextView n = Ui.text(a, 15, on ? Ui.ON_MARKER : Ui.TEXT, on);
+            n.setText(k.name);
+            r.addView(n, Ui.weight(1));
+            TextView v = Ui.text(a, 14, on ? Ui.ON_MARKER : Ui.SECONDARY, true);
+            v.setText(Slider.format(k.g.get(), k.min, k.unit));
+            v.setPadding(dp(16), 0, 0, 0);
+            r.addView(v);
+            picker.addView(r);
+        }
+        picker.setVisibility(View.VISIBLE);
+        hud.setVisibility(View.GONE);
+    }
+
+    /**
+     * Touches on the photo, as in Snapseed: drag up or down to pick a setting, left or right to
+     * change it, double-tap to put it back, hold to see the original. In Crop a drag moves the
+     * crop; in Masks it paints or places the mask. With the S Pen a drag changes values in finer
+     * steps, and holding its side button shows the original.
+     */
     private class StageTouch implements View.OnTouchListener {
-        private float lx, ly;
-        private final Runnable hold = new Runnable() {
-            public void run() { engine.setOriginal(true); compare.setVisibility(View.VISIBLE); gl.requestRender(); }
-        };
+        private float sx, sy, lx, ly, startValue, tapX, tapY;
+        private int gesture, startIndex; // 0 not known yet, 1 changing, 2 picking, 3 moving the crop, 4 holding, 5 done, 6 nothing to do
+        private long lastTap;
+        private final Runnable hold = new Runnable() { public void run() { gesture = 4; showOriginal(true); } };
 
         public boolean onTouch(View v, MotionEvent e) {
+            int act = e.getActionMasked();
+            if (e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS && (e.getButtonState() & MotionEvent.BUTTON_STYLUS_PRIMARY) != 0) {
+                showOriginal(act != MotionEvent.ACTION_UP && act != MotionEvent.ACTION_CANCEL);
+                return true;
+            }
             if (maskTouch(e)) return true;
-            switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    lx = e.getX(); ly = e.getY();
-                    if (!tab.equals("Crop")) ui.postDelayed(hold, 180);
+            List<Knob> ks = dragKnobs();
+            switch (act) {
+                case MotionEvent.ACTION_DOWN: {
+                    sx = lx = e.getX();
+                    sy = ly = e.getY();
+                    gesture = 0;
+                    long now = android.os.SystemClock.uptimeMillis();
+                    if (now - lastTap < 300 && Math.hypot(sx - tapX, sy - tapY) < dp(48)) { // double-tap: back to zero
+                        lastTap = 0;
+                        gesture = 5;
+                        Knob k = current(ks);
+                        if (k != null) {
+                            k.g.set(k.def);
+                            changed(k, true);
+                            showHud(k);
+                            ui.postDelayed(hideHud, 900);
+                        }
+                        return true;
+                    }
+                    ui.postDelayed(hold, 350);
                     return true;
-                case MotionEvent.ACTION_MOVE:
-                    if (tab.equals("Crop")) {
-                        float dx = e.getX() - lx, dy = e.getY() - ly;
-                        lx = e.getX(); ly = e.getY();
-                        params.panX = clamp(params.panX - dx / (v.getWidth() * 0.25f), -1, 1);
-                        params.panY = clamp(params.panY - dy / (v.getHeight() * 0.25f), -1, 1);
+                }
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = e.getX() - sx, dy = e.getY() - sy;
+                    if (gesture == 0 && Math.hypot(dx, dy) > dp(10)) {
+                        ui.removeCallbacks(hold);
+                        if (tab.equals("Crop")) gesture = 3;
+                        else if (ks.isEmpty()) gesture = 6;
+                        else if (Math.abs(dx) > Math.abs(dy)) { gesture = 1; startValue = current(ks).g.get(); sx = e.getX(); }
+                        else { gesture = 2; startIndex = ks.indexOf(current(ks)); sy = e.getY(); showPicker(ks, startIndex); }
+                    }
+                    if (gesture == 1) {
+                        Knob k = current(ks);
+                        boolean pen = e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS;
+                        float range = (k.max - k.min) * (pen ? 0.35f : 1f);
+                        k.g.set(Slider.snap(clamp(startValue + (e.getX() - sx) / Math.max(1, v.getWidth()) * range, k.min, k.max), k.unit));
+                        changed(k, false);
+                        showHud(k);
+                    } else if (gesture == 2) {
+                        int i = Math.max(0, Math.min(ks.size() - 1, startIndex + Math.round((e.getY() - sy) / dp(34))));
+                        if (ks.get(i) != current(ks)) {
+                            pick(ks.get(i));
+                            v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                            showPicker(ks, i);
+                        }
+                    } else if (gesture == 3) {
+                        params.panX = clamp(params.panX - (e.getX() - lx) / (v.getWidth() * 0.25f), -1, 1);
+                        params.panY = clamp(params.panY - (e.getY() - ly) / (v.getHeight() * 0.25f), -1, 1);
                         push();
                     }
+                    lx = e.getX();
+                    ly = e.getY();
                     return true;
+                }
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     ui.removeCallbacks(hold);
-                    if (compare.getVisibility() == View.VISIBLE) { engine.setOriginal(false); compare.setVisibility(View.GONE); gl.requestRender(); }
-                    if (tab.equals("Crop")) remember();
+                    if (gesture == 4) showOriginal(false);
+                    else if (gesture == 1) {
+                        Knob k = current(ks);
+                        changed(k, true);
+                        if (!sliderShows(k)) refresh();
+                        ui.postDelayed(hideHud, 700);
+                    } else if (gesture == 2) {
+                        refresh();
+                        ui.postDelayed(hideHud, 500);
+                    } else if (gesture == 3) remember();
+                    else if (gesture == 0 && act == MotionEvent.ACTION_UP) {
+                        lastTap = android.os.SystemClock.uptimeMillis();
+                        tapX = e.getX();
+                        tapY = e.getY();
+                    }
+                    gesture = 0;
                     return true;
             }
             return false;
@@ -329,6 +595,13 @@ final class Editor {
     }
 
     private static float clamp(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+    /** For the screen capture: opens a tool, and with demo shows what a vertical drag shows. */
+    void tool(String t, boolean demo) {
+        if (t == null) { closeTool(); return; }
+        openTool(t);
+        if (demo) { List<Knob> ks = dragKnobs(); if (!ks.isEmpty()) showPicker(ks, 0); }
+    }
 
     // ---------------------------------------------------------------- state
 
@@ -338,21 +611,38 @@ final class Editor {
         if (gl != null) gl.requestRender();
     }
 
-    /** Remembers the state before a change, for Undo. */
+    private static boolean same(EditParams x, EditParams y) {
+        try { return x.json().toString().equals(y.json().toString()); } catch (Exception e) { return false; }
+    }
+
+    /** Remembers the state after a change, for Undo. A new change clears Redo. */
     private void remember() {
         EditParams now = params.copy();
-        if (!history.isEmpty()) {
-            try { if (history.get(history.size() - 1).json().toString().equals(now.json().toString())) return; } catch (Exception ignored) {}
-        }
+        if (!history.isEmpty() && same(history.get(history.size() - 1), now)) return;
         history.add(now);
         if (history.size() > 60) history.remove(0);
+        redo.clear();
         refreshTop();
+        refreshDots();
     }
 
     private void undo() {
         if (history.size() < 2) return;
-        history.remove(history.size() - 1);
+        redo.add(history.remove(history.size() - 1));
         params = history.get(history.size() - 1).copy();
+        applyAll();
+    }
+
+    private void redo() {
+        if (redo.isEmpty()) return;
+        EditParams n = redo.remove(redo.size() - 1);
+        history.add(n);
+        params = n.copy();
+        applyAll();
+    }
+
+    /** After params were replaced as a whole: the look, curve and masks, the file, the panel. */
+    private void applyAll() {
         boolean srcChanged = params.raw != linear && p.hasRaw() && p.hasJpg();
         applyLook();
         applyCurve();
@@ -360,30 +650,61 @@ final class Editor {
         repaintMasks();
         push();
         if (srcChanged) reload();
-        showTab(tab);
+        refresh();
         refreshTop();
     }
 
     private void revert() {
-        Page.ask(a, "Revert to the original?", "Every change on this photo is cleared. Copies you already saved stay.", "Revert", true, new Runnable() {
+        Page.ask(a, "Start over from the original?", "Every change on this photo is cleared. Copies you already saved stay. Undo brings the edit back.", "Start over", true, new Runnable() {
             public void run() {
+                boolean raw = params.raw;
                 params = new EditParams();
                 params.quarter = baseQuarter;
-                a.store.setStr("edit:" + p.id, null);
+                params.raw = raw; // stay on the file you chose
                 activeMask = -1;
                 applyLook();
                 applyCurve();
                 repaintMasks();
                 push();
-                if (linear && p.hasJpg()) reload();
                 remember();
-                showTab(tab);
+                refresh();
             }
         }, "Cancel", null);
     }
 
     private void refreshTop() {
-        if (undoBtn != null) undoBtn.setTextColor(history.size() > 1 ? Ui.TEXT : Ui.LINE);
+        if (undoBtn == null) return;
+        boolean u = history.size() > 1, r = !redo.isEmpty();
+        undoBtn.setAlpha(u ? 1 : 0.3f);
+        undoBtn.setEnabled(u);
+        redoBtn.setAlpha(r ? 1 : 0.3f);
+        redoBtn.setEnabled(r);
+    }
+
+    /** The RAW / JPG badge: edits from the other file of the pair, keeping every setting. */
+    private void switchSource() {
+        if (!(p.hasRaw() && p.hasJpg()) || small == null) return;
+        params.raw = !linear;
+        remember();
+        a.toast(params.raw ? "Editing the RAW: more room in highlights and shadows" : "Editing the JPG: the camera's own colours");
+        reload();
+    }
+
+    /** A yellow dot under each tool that holds changes. */
+    private void refreshDots() {
+        if (dots[0] == null) return;
+        for (int i = 0; i < TOOLS.length; i++) dots[i].setVisibility(edited(TOOLS[i]) ? View.VISIBLE : View.GONE);
+    }
+
+    private boolean edited(String t) {
+        EditParams q = params;
+        if (t.equals("Looks")) return q.look != null;
+        if (t.equals("Light")) return q.exposure != 0 || q.contrast != 0 || q.highlights != 0 || q.shadows != 0 || q.whites != 0 || q.blacks != 0 || q.hasCurve();
+        if (t.equals("Colour")) return q.temp != 0 || q.tint != 0 || q.vibrance != 0 || q.saturation != 0 || !EditParams.allZero(q.hsl) || !EditParams.allZero(q.grade) || q.balance != 0;
+        if (t.equals("Effects")) return q.clarity != 0 || q.vignette != 0 || q.grain != 0 || q.sharpen != 0 || q.nrLum != 0 || q.nrColor != 0;
+        if (t.equals("Crop")) return q.angle != 0 || q.zoom != 1 || !"Original".equals(q.aspect) || q.quarter != baseQuarter || q.flip;
+        if (t.equals("Masks")) return !q.masks.isEmpty();
+        return false;
     }
 
     private void applyLook() {
@@ -500,68 +821,247 @@ final class Editor {
         } catch (Throwable ignored) {}
     }
 
-    // ---------------------------------------------------------------- tabs
+    // ---------------------------------------------------------------- tools
 
-    private void showTab(String t) {
+    /** One setting a slider and a drag on the photo can change. */
+    private static final class Knob {
+        final String name, unit;
+        final float min, max, def;
+        final Get g;
+        Knob(String name, float min, float max, float def, String unit, Get g) { this.name = name; this.min = min; this.max = max; this.def = def; this.unit = unit; this.g = g; }
+    }
+
+    /** The tool's own settings, shown as chips with their values. */
+    private List<Knob> knobs(String t) {
+        List<Knob> k = new ArrayList<Knob>();
+        if (t.equals("Light")) {
+            k.add(new Knob("Exposure", -3, 3, 0, "ev", new Get() { public float get() { return params.exposure; } public void set(float v) { params.exposure = v; } }));
+            k.add(new Knob("Contrast", -1, 1, 0, "%", new Get() { public float get() { return params.contrast; } public void set(float v) { params.contrast = v; } }));
+            k.add(new Knob("Highlights", -1, 1, 0, "%", new Get() { public float get() { return params.highlights; } public void set(float v) { params.highlights = v; } }));
+            k.add(new Knob("Shadows", -1, 1, 0, "%", new Get() { public float get() { return params.shadows; } public void set(float v) { params.shadows = v; } }));
+            k.add(new Knob("Whites", -1, 1, 0, "%", new Get() { public float get() { return params.whites; } public void set(float v) { params.whites = v; } }));
+            k.add(new Knob("Blacks", -1, 1, 0, "%", new Get() { public float get() { return params.blacks; } public void set(float v) { params.blacks = v; } }));
+        } else if (t.equals("Colour")) {
+            k.add(new Knob("Temperature", -1, 1, 0, "%", new Get() { public float get() { return params.temp; } public void set(float v) { params.temp = v; } }));
+            k.add(new Knob("Tint", -1, 1, 0, "%", new Get() { public float get() { return params.tint; } public void set(float v) { params.tint = v; } }));
+            k.add(new Knob("Vibrance", -1, 1, 0, "%", new Get() { public float get() { return params.vibrance; } public void set(float v) { params.vibrance = v; } }));
+            k.add(new Knob("Saturation", -1, 1, 0, "%", new Get() { public float get() { return params.saturation; } public void set(float v) { params.saturation = v; } }));
+        } else if (t.equals("Effects")) {
+            k.add(new Knob("Clarity", -1, 1, 0, "%", new Get() { public float get() { return params.clarity; } public void set(float v) { params.clarity = v; } }));
+            k.add(new Knob("Vignette", -1, 1, 0, "%", new Get() { public float get() { return params.vignette; } public void set(float v) { params.vignette = v; } }));
+            k.add(new Knob("Grain", 0, 1, 0, "%", new Get() { public float get() { return params.grain; } public void set(float v) { params.grain = v; } }));
+            k.add(new Knob("Sharpening", 0, 1, 0, "%", new Get() { public float get() { return params.sharpen; } public void set(float v) { params.sharpen = v; } }));
+            k.add(new Knob("Noise reduction", 0, 1, 0, "%", new Get() { public float get() { return params.nrLum; } public void set(float v) { params.nrLum = v; } }));
+            k.add(new Knob("Colour noise", 0, 1, 0, "%", new Get() { public float get() { return params.nrColor; } public void set(float v) { params.nrColor = v; } }));
+        }
+        return k;
+    }
+
+    /** Parts of a tool that need more than one slider. */
+    private static String[] parts(String t) {
+        if (t.equals("Light")) return new String[] { "Curve" };
+        if (t.equals("Colour")) return new String[] { "Mix", "Grading" };
+        if (t.equals("Looks")) return new String[] { "Looks", "Presets" };
+        return new String[0];
+    }
+
+    private List<Knob> mixKnobs() {
+        final int b = band;
+        String n = EditParams.BANDS[b];
+        List<Knob> k = new ArrayList<Knob>();
+        k.add(new Knob(n + " hue", -1, 1, 0, "%", new Get() { public float get() { return params.hsl[b * 3]; } public void set(float v) { params.hsl[b * 3] = v; } }));
+        k.add(new Knob(n + " saturation", -1, 1, 0, "%", new Get() { public float get() { return params.hsl[b * 3 + 1]; } public void set(float v) { params.hsl[b * 3 + 1] = v; } }));
+        k.add(new Knob(n + " luminance", -1, 1, 0, "%", new Get() { public float get() { return params.hsl[b * 3 + 2]; } public void set(float v) { params.hsl[b * 3 + 2] = v; } }));
+        return k;
+    }
+
+    private List<Knob> gradingKnobs() {
+        final int z = zone;
+        String n = new String[] { "Shadows", "Midtones", "Highlights" }[z];
+        List<Knob> k = new ArrayList<Knob>();
+        k.add(new Knob(n + " hue", 0, 360, 0, "hue", new Get() { public float get() { return params.grade[z * 2]; } public void set(float v) { params.grade[z * 2] = v; } }));
+        k.add(new Knob(n + " amount", 0, 1, 0, "%", new Get() { public float get() { return params.grade[z * 2 + 1]; } public void set(float v) { params.grade[z * 2 + 1] = v; } }));
+        k.add(new Knob("Balance", -1, 1, 0, "%", new Get() { public float get() { return params.balance; } public void set(float v) { params.balance = v; } }));
+        return k;
+    }
+
+    /** What a drag on the photo changes in the open tool and part. */
+    private List<Knob> dragKnobs() {
+        if (mode.equals("Mix")) return mixKnobs();
+        if (mode.equals("Grading")) return gradingKnobs();
+        if (tab.equals("Looks") && params.look != null) {
+            List<Knob> k = new ArrayList<Knob>();
+            k.add(new Knob("Strength", 0, 1, 1, "%", new Get() { public float get() { return params.lookMix; } public void set(float v) { params.lookMix = v; } }));
+            return k;
+        }
+        if (mode.equals("Curve")) return new ArrayList<Knob>();
+        return knobs(tab);
+    }
+
+    private Knob current(List<Knob> ks) {
+        for (Knob k : ks) if (k.name.equals(mode) || k.name.equals(sub)) return k;
+        return ks.isEmpty() ? null : ks.get(0);
+    }
+
+    private void pick(Knob k) {
+        for (Knob o : knobs(tab)) if (o.name.equals(k.name)) { mode = k.name; return; }
+        sub = k.name;
+    }
+
+    /** After a setting moved: the photo, the chips, the slider; on release, Undo and the dots. */
+    private void changed(Knob k, boolean done) {
+        push();
+        refreshChips();
+        for (Slider s : sliders) if (s.label.equals(k.name)) s.setValue(k.g.get());
+        if (done) remember();
+    }
+
+    private boolean sliderShows(Knob k) {
+        for (Slider s : sliders) if (s.label.equals(k.name)) return true;
+        return false;
+    }
+
+    private void openTool(String t) {
+        toolStart = params.copy();
+        mode = t.equals("Looks") ? "Looks" : "";
+        List<Knob> ks = knobs(t);
+        if (!ks.isEmpty()) mode = ks.get(0).name;
+        sub = "";
+        showTool(t);
+    }
+
+    /** Cancel: the photo as it was when the tool opened. Undo can still bring the change back. */
+    private void cancelTool() {
+        if (toolStart != null && !same(toolStart, params)) {
+            params = toolStart.copy();
+            remember();
+            closeTool();
+            applyAll();
+            return;
+        }
+        closeTool();
+    }
+
+    private void applyTool() {
+        remember();
+        closeTool();
+    }
+
+    private void closeTool() {
+        toolStart = null;
+        mode = sub = "";
+        showTool("");
+    }
+
+    /** Builds the open tool's panel again, after a change made elsewhere. */
+    private void refresh() {
+        showTool(tab);
+    }
+
+    private void showTool(String t) {
         boolean wasMasks = "Masks".equals(tab);
         tab = t;
         if (wasMasks != t.equals("Masks") && !params.masks.isEmpty()) { repaintMasks(); push(); }
-        for (int i = 0; i < tabRow.getChildCount(); i++) {
-            TextView c = (TextView) tabRow.getChildAt(i);
-            boolean on = t.equals(c.getTag());
-            c.setBackground(on ? Ui.round(Ui.MARKER, dp(26)) : Ui.outline(Ui.SURFACE, Ui.LINE, dp(1), dp(26)));
-            c.setTextColor(on ? Ui.ON_MARKER : Ui.TEXT);
-        }
+        boolean open = t.length() > 0;
+        toolBar.setVisibility(open ? View.GONE : View.VISIBLE);
+        toolHead.setVisibility(open ? View.VISIBLE : View.GONE);
+        panel.setVisibility(open ? View.VISIBLE : View.GONE);
         panel.removeAllViews();
-        ScrollView sv = new ScrollView(a);
+        chipValues.clear();
+        sliders.clear();
+        refreshTips();
+        refreshDots();
+        if (!open) return;
+        toolTitle.setText(t);
         LinearLayout col = Ui.column(a);
-        col.setPadding(dp(16), dp(8), dp(16), dp(8));
-        sv.addView(col);
-        panel.addView(sv, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-        if (t.equals("Tips")) tipsPanel(col);
-        else if (t.equals("Auto")) autoPanel(col);
-        else if (t.equals("Light")) {
-            sourceRow(col);
-            slider(col, "Exposure", -3, 3, 0, "ev", new Get() { public float get() { return params.exposure; } public void set(float v) { params.exposure = v; } });
-            slider(col, "Contrast", -1, 1, 0, "%", new Get() { public float get() { return params.contrast; } public void set(float v) { params.contrast = v; } });
-            slider(col, "Highlights", -1, 1, 0, "%", new Get() { public float get() { return params.highlights; } public void set(float v) { params.highlights = v; } });
-            slider(col, "Shadows", -1, 1, 0, "%", new Get() { public float get() { return params.shadows; } public void set(float v) { params.shadows = v; } });
-            slider(col, "Whites", -1, 1, 0, "%", new Get() { public float get() { return params.whites; } public void set(float v) { params.whites = v; } });
-            slider(col, "Blacks", -1, 1, 0, "%", new Get() { public float get() { return params.blacks; } public void set(float v) { params.blacks = v; } });
-        } else if (t.equals("Colour")) {
-            slider(col, "Temperature", -1, 1, 0, "%", new Get() { public float get() { return params.temp; } public void set(float v) { params.temp = v; } });
-            slider(col, "Tint", -1, 1, 0, "%", new Get() { public float get() { return params.tint; } public void set(float v) { params.tint = v; } });
-            slider(col, "Vibrance", -1, 1, 0, "%", new Get() { public float get() { return params.vibrance; } public void set(float v) { params.vibrance = v; } });
-            slider(col, "Saturation", -1, 1, 0, "%", new Get() { public float get() { return params.saturation; } public void set(float v) { params.saturation = v; } });
-        } else if (t.equals("Curve")) curvePanel(col);
-        else if (t.equals("Mix")) mixPanel(col);
-        else if (t.equals("Grading")) gradingPanel(col);
-        else if (t.equals("Masks")) masksPanel(col);
-        else if (t.equals("Detail")) {
-            slider(col, "Sharpening", 0, 1, 0, "%", new Get() { public float get() { return params.sharpen; } public void set(float v) { params.sharpen = v; } });
-            slider(col, "Noise reduction", 0, 1, 0, "%", new Get() { public float get() { return params.nrLum; } public void set(float v) { params.nrLum = v; } });
-            slider(col, "Colour noise", 0, 1, 0, "%", new Get() { public float get() { return params.nrColor; } public void set(float v) { params.nrColor = v; } });
-            note(col, "Sharpening and noise reduction show best at 100%: Save copy applies them at full size.");
-        } else if (t.equals("Effects")) {
-            slider(col, "Clarity", -1, 1, 0, "%", new Get() { public float get() { return params.clarity; } public void set(float v) { params.clarity = v; } });
-            slider(col, "Vignette", -1, 1, 0, "%", new Get() { public float get() { return params.vignette; } public void set(float v) { params.vignette = v; } });
-            slider(col, "Grain", 0, 1, 0, "%", new Get() { public float get() { return params.grain; } public void set(float v) { params.grain = v; } });
-        } else if (t.equals("Crop")) cropPanel(col);
+        col.setPadding(dp(16), dp(6), dp(16), dp(4));
+        List<Knob> ks = knobs(t);
+        String[] parts = parts(t);
+        if (ks.size() + parts.length > 1) {
+            LinearLayout row = chipRow(col);
+            for (Knob k : ks) knobChip(row, k);
+            for (final String part : parts) {
+                TextView c = chipIn(row, part, mode.equals(part), new Runnable() { public void run() { mode = part; sub = ""; refresh(); } });
+                c.setMinHeight(dp(48));
+            }
+        }
+        Knob cur = null;
+        for (Knob k : ks) if (k.name.equals(mode)) cur = k;
+        if (cur != null) {
+            slider(col, cur);
+            if (cur.name.equals("Sharpening") || cur.name.startsWith("Noise") || cur.name.equals("Colour noise"))
+                note(col, "Shows best at full size: Save applies it to every pixel.");
+            panel.addView(col, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+            return;
+        }
+        if (mode.equals("Curve")) curvePanel(col);
+        else if (mode.equals("Mix")) mixPanel(col);
+        else if (mode.equals("Grading")) gradingPanel(col);
+        else if (mode.equals("Presets")) presetsPanel(col);
         else if (t.equals("Looks")) looksPanel(col);
-        else presetsPanel(col);
+        else if (t.equals("Auto")) autoPanel(col);
+        else if (t.equals("Crop")) cropPanel(col);
+        else if (t.equals("Masks")) masksPanel(col);
+        ScrollView sv = new ScrollView(a);
+        sv.addView(col);
+        panel.addView(sv, new FrameLayout.LayoutParams(Ui.MATCH, dp(236)));
+    }
+
+    /** A setting as a chip: its value over its name, lit when it's the one the slider changes. */
+    private void knobChip(LinearLayout row, final Knob k) {
+        boolean on = k.name.equals(mode);
+        LinearLayout c = Ui.column(a);
+        c.setGravity(Gravity.CENTER);
+        c.setPadding(dp(14), dp(5), dp(14), dp(6));
+        c.setMinimumHeight(dp(48));
+        c.setBackground(Ui.round(on ? Ui.MARKER : Ui.SURFACE, dp(14)));
+        TextView v = Ui.text(a, 14, Ui.TEXT, true);
+        v.setTag(on);
+        c.addView(v);
+        TextView n = Ui.text(a, 11.5f, on ? Ui.ON_MARKER : Ui.SECONDARY, false);
+        n.setText(k.name);
+        n.setSingleLine(true);
+        c.addView(n);
+        chipValues.put(k.name, v);
+        c.setTooltipText(k.name);
+        c.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { mode = k.name; refresh(); } });
+        LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
+        lp.rightMargin = dp(8);
+        row.addView(c, lp);
+        refreshChip(k);
+    }
+
+    private void refreshChip(Knob k) {
+        TextView v = chipValues.get(k.name);
+        if (v == null) return;
+        float val = k.g.get();
+        v.setText(Slider.format(val, k.min, k.unit));
+        boolean on = Boolean.TRUE.equals(v.getTag());
+        v.setTextColor(on ? Ui.ON_MARKER : Math.abs(val - k.def) > 1e-3 ? Ui.MARKER : Ui.TEXT);
+    }
+
+    private void refreshChips() {
+        if (chipValues.isEmpty()) return;
+        for (Knob k : knobs(tab)) refreshChip(k);
     }
 
     interface Get { float get(); void set(float v); }
 
-    private void slider(LinearLayout col, String label, float min, float max, float def, String unit, final Get g) {
-        Slider s = new Slider(a, label, min, max, def, unit, g.get(), new Slider.Change() {
+    private void slider(LinearLayout col, final Knob k) {
+        Slider s = new Slider(a, k.name, k.min, k.max, k.def, k.unit, k.g.get(), new Slider.Change() {
             public void changed(float v, boolean done) {
-                g.set(v);
+                k.g.set(v);
                 push();
+                refreshChips();
                 if (done) remember();
             }
         });
+        sliders.add(s);
         col.addView(s, Ui.lp(Ui.MATCH, dp(62)));
+    }
+
+    private void slider(LinearLayout col, String label, float min, float max, float def, String unit, final Get g) {
+        slider(col, new Knob(label, min, max, def, unit, g));
     }
 
     private LinearLayout actions(LinearLayout col) {
@@ -658,34 +1158,32 @@ final class Editor {
         return px;
     }
 
-    private void tipsPanel(LinearLayout col) {
-        TextView h = Ui.text(a, 13, Ui.SECONDARY, true);
-        h.setText(tips.isEmpty() ? "Nothing stands out: this photo is well balanced. Try Auto or a look." : "Tips for this photo");
-        h.setPadding(dp(2), dp(4), 0, dp(6));
-        col.addView(h);
+    private void refreshTips() {
+        if (tipsChip == null) return;
+        int n = tips.size();
+        tipsChip.setText(n == 1 ? "1 tip for this photo" : n + " tips for this photo");
+        tipsChip.setVisibility(n > 0 && tab.length() == 0 && small != null ? View.VISIBLE : View.GONE);
+    }
+
+    /** The tips as a sheet over the photo; each one is a tap away. */
+    private void showTips() {
+        final Sheet s = new Sheet(a);
+        s.title("Tips for this photo", tips.size() > 1 ? "Apply all" : null, new Runnable() {
+            public void run() { for (Tip t : tips) t.apply.run(); tipsApplied(); s.dismiss(); }
+        });
         for (final Tip t : tips) {
-            LinearLayout card = Ui.row(a);
-            card.setBackground(Ui.round(Ui.SURFACE, dp(18)));
-            card.setPadding(dp(14), dp(10), dp(8), dp(10));
-            TextView tx = Ui.text(a, 13.5f, Ui.TEXT, false);
-            tx.setText(t.text);
-            tx.setLineSpacing(0, 1.25f);
-            card.addView(tx, Ui.weight(1));
-            TextView go = Ui.link(a, t.action, Ui.MARKER);
-            go.setPadding(dp(10), 0, dp(8), 0);
-            go.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { t.apply.run(); push(); remember(); tips = tipsFor(); showTab("Tips"); }
-            });
-            card.addView(go);
-            LinearLayout.LayoutParams lp = Ui.lp(Ui.MATCH, Ui.WRAP);
-            lp.bottomMargin = dp(8);
-            col.addView(card, lp);
-        }
-        if (tips.size() > 1) {
-            button(actions(col), "Apply all tips", true, new Runnable() {
-                public void run() { for (Tip t : tips) t.apply.run(); push(); remember(); tips = tipsFor(); showTab("Tips"); }
+            s.action(Icon.TIPS, t.text, t.action, Ui.TEXT, new Runnable() {
+                public void run() { t.apply.run(); tipsApplied(); s.dismiss(); }
             });
         }
+        s.show();
+    }
+
+    private void tipsApplied() {
+        push();
+        remember();
+        tips = tipsFor();
+        refresh();
     }
 
     // ---------------------------------------------------------------- auto, crop
@@ -720,6 +1218,7 @@ final class Editor {
                 a.toast("Look: " + params.look);
             }
         });
+        button(actions(col), "Start over from the original", false, new Runnable() { public void run() { revert(); } });
     }
 
     private void cropPanel(LinearLayout col) {
@@ -733,7 +1232,7 @@ final class Editor {
             boolean on = asp.equals(params.aspect);
             if (on) { c.setBackground(Ui.round(Ui.MARKER, dp(26))); c.setTextColor(Ui.ON_MARKER); }
             c.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { params.aspect = asp; params.panX = params.panY = 0; push(); remember(); showTab("Crop"); }
+                public void onClick(View v) { params.aspect = asp; params.panX = params.panY = 0; push(); remember(); refresh(); }
             });
             LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
             lp.rightMargin = dp(8);
@@ -749,7 +1248,7 @@ final class Editor {
             public void run() {
                 float t = AutoEdit.straighten(rotatedSmall(), thumbBase.getWidth(), thumbBase.getHeight());
                 if (t == 0) { a.toast("No clear horizon or verticals to level by"); return; }
-                params.angle = t; push(); remember(); showTab("Crop");
+                params.angle = t; push(); remember(); refresh();
             }
         });
         TextView hint = Ui.text(a, 12, Ui.SECONDARY, false);
@@ -787,7 +1286,7 @@ final class Editor {
         button(r, "Browse all looks", false, new Runnable() {
             public void run() {
                 new LooksPage(a, params.look, new LooksPage.Chosen() {
-                    public void chose(String name) { params.look = name; if (params.lookMix == 0) params.lookMix = 1; applyLook(); push(); remember(); showTab("Looks"); }
+                    public void chose(String name) { params.look = name; if (params.lookMix == 0) params.lookMix = 1; applyLook(); push(); remember(); refresh(); }
                 }).show();
             }
         });
@@ -825,7 +1324,7 @@ final class Editor {
             public void onClick(View v) {
                 params.look = l == null ? null : l.name;
                 if (params.lookMix == 0) params.lookMix = 1;
-                applyLook(); push(); remember(); showTab("Looks");
+                applyLook(); push(); remember(); refresh();
             }
         });
         return c;
@@ -907,7 +1406,7 @@ final class Editor {
         if (mine) c.setOnLongClickListener(new View.OnLongClickListener() {
             public boolean onLongClick(View v) {
                 Page.ask(a, "Delete the preset " + name + "?", null, "Delete", true, new Runnable() {
-                    public void run() { removePreset(name); showTab("Presets"); }
+                    public void run() { removePreset(name); refresh(); }
                 }, "Cancel", null);
                 return true;
             }
@@ -931,7 +1430,7 @@ final class Editor {
                     u.put(o);
                     a.store.setStr("presets", u.toString());
                     a.toast("Saved the preset " + name + ". Long-press it to delete");
-                    showTab("Presets");
+                    refresh();
                 } catch (Exception ignored) {}
             }
         });
@@ -975,21 +1474,6 @@ final class Editor {
         return row;
     }
 
-    /** JPG or the RAW's full range, for shots that have both. */
-    private void sourceRow(LinearLayout col) {
-        if (!(p.hasRaw() && p.hasJpg())) {
-            if (linear) note(col, "Editing the RAW: highlights the JPG would clip can be brought back with Highlights and Exposure.");
-            return;
-        }
-        LinearLayout row = chipRow(col);
-        chipIn(row, "From the JPG", !linear, new Runnable() {
-            public void run() { if (linear) { params.raw = false; remember(); reload(); } }
-        });
-        chipIn(row, "From the RAW (more range)", linear, new Runnable() {
-            public void run() { if (!linear) { params.raw = true; remember(); reload(); } }
-        });
-    }
-
     // ---------------------------------------------------------------- curve
 
     private int curveChannel;
@@ -1003,10 +1487,10 @@ final class Editor {
         String[] names = { "All", "Red", "Green", "Blue" };
         for (int i = 0; i < 4; i++) {
             final int k = i;
-            chipIn(row, names[i], curveChannel == i, new Runnable() { public void run() { curveChannel = k; showTab("Curve"); } });
+            chipIn(row, names[i], curveChannel == i, new Runnable() { public void run() { curveChannel = k; refresh(); } });
         }
         chipIn(row, "Reset", false, new Runnable() {
-            public void run() { params.curves[curveChannel] = new float[0]; applyCurve(); push(); remember(); showTab("Curve"); }
+            public void run() { params.curves[curveChannel] = new float[0]; applyCurve(); push(); remember(); refresh(); }
         });
         col.addView(new CurveView(), Ui.lp(Ui.MATCH, dp(150)));
     }
@@ -1122,16 +1606,13 @@ final class Editor {
 
     private void mixPanel(LinearLayout col) {
         LinearLayout row = chipRow(col);
-        int[] dots = { 0xFFE5483B, 0xFFF08A24, 0xFFF2D13A, 0xFF4CC15A, 0xFF3CC8C8, 0xFF3E7BF0, 0xFF8C5CF0, 0xFFE05CC0 };
+        int[] hues = { 0xFFE5483B, 0xFFF08A24, 0xFFF2D13A, 0xFF4CC15A, 0xFF3CC8C8, 0xFF3E7BF0, 0xFF8C5CF0, 0xFFE05CC0 };
         for (int i = 0; i < 8; i++) {
             final int k = i;
-            TextView c = chipIn(row, EditParams.BANDS[i], band == i, new Runnable() { public void run() { band = k; showTab("Mix"); } });
-            if (band != i) c.setTextColor(dots[i]);
+            TextView c = chipIn(row, EditParams.BANDS[i], band == i, new Runnable() { public void run() { band = k; refresh(); } });
+            if (band != i) c.setTextColor(hues[i]);
         }
-        final int b = band;
-        slider(col, "Hue", -1, 1, 0, "%", new Get() { public float get() { return params.hsl[b * 3]; } public void set(float v) { params.hsl[b * 3] = v; } });
-        slider(col, "Saturation", -1, 1, 0, "%", new Get() { public float get() { return params.hsl[b * 3 + 1]; } public void set(float v) { params.hsl[b * 3 + 1] = v; } });
-        slider(col, "Luminance", -1, 1, 0, "%", new Get() { public float get() { return params.hsl[b * 3 + 2]; } public void set(float v) { params.hsl[b * 3 + 2] = v; } });
+        for (Knob k : mixKnobs()) slider(col, k);
     }
 
     private void gradingPanel(LinearLayout col) {
@@ -1139,12 +1620,9 @@ final class Editor {
         String[] z = { "Shadows", "Midtones", "Highlights" };
         for (int i = 0; i < 3; i++) {
             final int k = i;
-            chipIn(row, z[i], zone == i, new Runnable() { public void run() { zone = k; showTab("Grading"); } });
+            chipIn(row, z[i], zone == i, new Runnable() { public void run() { zone = k; refresh(); } });
         }
-        final int k = zone;
-        slider(col, "Hue", 0, 360, 0, "hue", new Get() { public float get() { return params.grade[k * 2]; } public void set(float v) { params.grade[k * 2] = v; } });
-        slider(col, "Amount", 0, 1, 0, "%", new Get() { public float get() { return params.grade[k * 2 + 1]; } public void set(float v) { params.grade[k * 2 + 1] = v; } });
-        slider(col, "Balance", -1, 1, 0, "%", new Get() { public float get() { return params.balance; } public void set(float v) { params.balance = v; } });
+        for (Knob k : gradingKnobs()) slider(col, k);
     }
 
     // ---------------------------------------------------------------- masks
@@ -1168,7 +1646,7 @@ final class Editor {
         LinearLayout row = chipRow(col);
         for (int i = 0; i < params.masks.size(); i++) {
             final int k = i;
-            chipIn(row, (i + 1) + ". " + label(params.masks.get(i).type), activeMask == i, new Runnable() { public void run() { activeMask = k; repaintMasks(); push(); showTab("Masks"); } });
+            chipIn(row, (i + 1) + ". " + label(params.masks.get(i).type), activeMask == i, new Runnable() { public void run() { activeMask = k; repaintMasks(); push(); refresh(); } });
         }
         if (params.masks.size() < 4)
             chipIn(row, "+ Add", false, new Runnable() {
@@ -1184,7 +1662,7 @@ final class Editor {
                                     params.masks.add(m);
                                     activeMask = params.masks.size() - 1;
                                     showMaskOverlay = true;
-                                    repaintMasks(); push(); remember(); showTab("Masks");
+                                    repaintMasks(); push(); remember(); refresh();
                                 }
                             });
                 }
@@ -1195,14 +1673,14 @@ final class Editor {
         }
         final EditParams.Mask m = params.masks.get(activeMask);
         LinearLayout opts = chipRow(col);
-        chipIn(opts, showMaskOverlay ? "Hide overlay" : "Show overlay", false, new Runnable() { public void run() { showMaskOverlay = !showMaskOverlay; repaintMasks(); push(); showTab("Masks"); } });
-        chipIn(opts, "Invert", m.invert, new Runnable() { public void run() { m.invert = !m.invert; repaintMasks(); push(); remember(); showTab("Masks"); } });
+        chipIn(opts, showMaskOverlay ? "Hide overlay" : "Show overlay", false, new Runnable() { public void run() { showMaskOverlay = !showMaskOverlay; repaintMasks(); push(); refresh(); } });
+        chipIn(opts, "Invert", m.invert, new Runnable() { public void run() { m.invert = !m.invert; repaintMasks(); push(); remember(); refresh(); } });
         if (m.type.equals("Brush")) {
-            chipIn(opts, "Erase", erase, new Runnable() { public void run() { erase = !erase; showTab("Masks"); } });
+            chipIn(opts, "Erase", erase, new Runnable() { public void run() { erase = !erase; refresh(); } });
             chipIn(opts, "Clear", false, new Runnable() { public void run() { m.dabs = new float[0]; repaintMasks(); push(); remember(); } });
         }
         chipIn(opts, "Delete", false, new Runnable() {
-            public void run() { params.masks.remove(m); activeMask = -1; repaintMasks(); push(); remember(); showTab("Masks"); }
+            public void run() { params.masks.remove(m); activeMask = -1; repaintMasks(); push(); remember(); refresh(); }
         });
         note(col, m.type.equals("Brush") ? "Paint on the photo." : m.type.equals("Linear") ? "Drag on the photo from where it's full to where it ends." : m.type.equals("Radial") ? "Drag from the centre of the oval outwards." : "The sky is found from the photo.");
         if (m.type.equals("Brush"))
@@ -1317,7 +1795,7 @@ final class Editor {
                                     status.setVisibility(View.GONE);
                                     params.look = l.name;
                                     params.lookMix = 0.8f;
-                                    applyLook(); push(); remember(); showTab("Looks");
+                                    applyLook(); push(); remember(); refresh();
                                     Page.tell(a, "Made " + l.name, l.description + " It's in your looks now, for any photo. Strength is at 80%.");
                                 }
                             });
@@ -1358,13 +1836,28 @@ final class Editor {
             setContentDescription(label);
         }
 
-        private String shown() {
+        private String shown() { return format(value, min, unit); }
+
+        /** A value as people read it: +0.4 for exposure, +12 for most, 210° for a hue. */
+        static String format(float value, float min, String unit) {
             if (unit.equals("ev")) return String.format(Locale.US, "%+.1f", value);
             if (unit.equals("°")) return String.format(Locale.US, "%+.1f°", value);
             if (unit.equals("×")) return String.format(Locale.US, "%.1f×", value);
             if (unit.equals("hue")) return Math.round(value) + "°";
             int pct = Math.round(value * 100);
             return min < 0 ? String.format(Locale.US, "%+d", pct) : String.valueOf(pct);
+        }
+
+        /** Rounds to the setting's step. */
+        static float snap(float v, String unit) {
+            float step = unit.equals("ev") ? 0.05f : unit.equals("°") ? 0.1f : unit.equals("hue") ? 1f : 0.01f;
+            return Math.round(v / step) * step;
+        }
+
+        /** Moves the knob without telling anyone: the value changed elsewhere. */
+        void setValue(float v) {
+            value = v;
+            invalidate();
         }
 
         private float pad() { return 10 * getResources().getDisplayMetrics().density; }
@@ -1391,8 +1884,7 @@ final class Editor {
         }
 
         private void set(float v, boolean done) {
-            float step = unit.equals("ev") ? 0.05f : unit.equals("°") ? 0.1f : unit.equals("hue") ? 1f : 0.01f;
-            v = Math.round(v / step) * step;
+            v = snap(v, unit);
             v = v < min ? min : v > max ? max : v;
             float near = (max - min) * 0.02f; // a gentle stop at the middle
             if (Math.abs(v - def) < near && Math.abs(value - def) >= near) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
