@@ -804,14 +804,20 @@ final class Editor {
     private EditParams savedAs; // what the last saved copy was made from
     private boolean closeAfterSave;
 
+    /** Back closes the open tool keeping what you did in it (its ✕ undoes it), then leaves. */
     private void back() {
-        if (tab.length() > 0) cancelTool();
+        if (tab.length() > 0) applyTool();
         else leave();
     }
 
     /** Leaving: straight out when nothing changed since opening or the last save, otherwise ask. */
     private void leave() {
-        if (same(params, opened) || (savedAs != null && same(params, savedAs))) { close(); return; }
+        EditParams neutral = new EditParams();
+        neutral.quarter = baseQuarter;
+        neutral.raw = params.raw;
+        boolean savedNow = savedAs != null && same(params, savedAs);
+        // ask whenever there's an edit with no copy saved of it: new changes, or an earlier edit never saved
+        if (savedNow || same(params, neutral) || (same(params, opened) && a.store.str("edited:" + p.id) != null)) { close(); return; }
         final Sheet s = new Sheet(a);
         s.title("Save your changes?", null, null);
         s.note("Save writes an edited copy to " + FOLDER.replaceAll("/$", "") + ". The original stays as it is either way.");

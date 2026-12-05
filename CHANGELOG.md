@@ -2,6 +2,10 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.13
+
+- **Leaving the editor asks again:** Back inside a tool used to undo that tool's changes, so there was nothing left to ask about. Back now closes the tool and keeps its changes (the tool's ✕ still undoes them). Leaving then asks: Save a copy, Discard changes, or Keep editing. It also asks for an earlier edit that was never saved as a copy.
+
 ## 5.12
 
 - **Bursts:** the thumbnails of every shot in a burst are now fetched and kept on the phone, not only the first one. Opening a burst shows all its shots at once, and they stay there after the camera disconnects. They load after what's on screen, so the library stays quick.
