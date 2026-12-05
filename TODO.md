@@ -16,7 +16,7 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [x] Camera: delete through Sony's image database (AvindexStore), with plain file delete as the fallback (to confirm on the camera)
 - [x] Camera: low battery mode, screen dims while sending, closes itself when idle
 - [x] Camera: id, clock and app version in `/api/info`
-- [x] Camera: install an update sent over Wi-Fi (when the camera allows it; to confirm on the camera)
+- [x] Camera: install an update sent over Wi-Fi (through the camera's own installer from 5.5; to confirm on the camera)
 - [x] Phone: update itself and the camera app from GitHub releases
 - [x] Phone: offline library
 - [x] Phone: several cameras, nicknames, Disconnect and Forget
@@ -61,6 +61,10 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 ## Batch 3 (AI)
 - [ ] AI culling: blur, closed eyes, best of a burst, search by words
 - [ ] Stickers for WhatsApp
+
+## 5.5
+- [x] Camera updates over Wi-Fi through the camera's own installer (.spk), root route kept as a fallback; the phone says whether the camera updated
+- [ ] Confirm on the camera: install 5.5 with the computer, then a Wi-Fi update to a 5.5.1 test build
 
 ## Next
 - [ ] Install the camera app from the phone over a USB OTG cable (first-time setup without a computer; port of the Sony-PMCA-RE USB install)

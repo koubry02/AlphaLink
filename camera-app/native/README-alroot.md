@@ -2,8 +2,8 @@
 
 Lets the AlphaLink camera app run a single command with the camera's privileges, by handing it
 to a Sony system process over the camera's internal message bus (the same route OpenMemories
-Tweak uses to run root commands). Used only to install an AlphaLink update sent over Wi-Fi, and
-only when the user asks. No shell is opened on the network.
+Tweak uses to run root commands). Used only as a fallback for installing an AlphaLink update sent
+over Wi-Fi, when the camera's own installer is missing, and only when the user asks. No shell is opened on the network.
 
 Freestanding: it calls only the camera's own `libosal_uipc.so` and the JNI function table, so it
 carries no C library and loads under the camera's Android 2.3 linker. Built with zig:

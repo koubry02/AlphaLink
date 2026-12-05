@@ -84,7 +84,7 @@ public class SettingsScreen extends Page {
                 switches(group(null), "Updates");
                 g = group(null);
                 add(g, command("Check now", "This phone has AlphaLink " + Updates.installedVersion(a), new Runnable() { public void run() { a.checkForUpdates(true); } }));
-                note("Updates come from the project's GitHub releases. The camera app is kept on the phone and sent to the camera over its Wi-Fi when the camera allows installs.");
+                note("Updates come from the project's GitHub releases. The camera app is kept on the phone and sent to the camera over its Wi-Fi, where the camera's own installer puts it in.");
             } else if (topic.equals("Google Photos")) {
                 g = group(null);
                 add(g, command("Back up with Google Photos", "Opens Photos. Turn on your AlphaLink folders there; RAW is optional", new Runnable() { public void run() { a.openGooglePhotos(); } }));
@@ -128,6 +128,7 @@ public class SettingsScreen extends Page {
             }));
             g = group("Built on");
             add(g, info("OpenMemories and Sony-PMCA-RE", "Running apps on Sony cameras, and how OpenMemories Tweak turns on Wi-Fi"));
+            add(g, info("OpenMemories App Store", "How the camera's own installer is given an app, used for camera updates over Wi-Fi"));
             add(g, info("dcraw and LibRaw", "How Sony RAW files are read, and the white-balance data inside them"));
             add(g, info("Adobe DNG specification", "The DNG files AlphaLink saves"));
 

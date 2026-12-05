@@ -2,6 +2,14 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.5
+
+- **Camera updates over Wi-Fi, fixed.** The camera app now wraps the new version in Sony's app package format and opens it with the camera's own installer, the way OpenMemories App Store installs apps. No special rights are needed. The installer shows its screen on the camera while it works.
+- **The phone says how it went:** "AlphaLink on the camera is now 5.x", or why the camera didn't update (not enough space, battery too low, too hot, or the package couldn't be read).
+- **Correction:** the 5.3 and 5.4 notes said Wi-Fi camera updates were confirmed working. They weren't. The install ran without the settings Android's package manager needs to start, so it never went in, and the test only checked that the command could run. Install 5.5 on the camera once with the computer; updates after that go over Wi-Fi.
+- The old route (installing with system rights through the message bus) stays as a fallback, now with the right settings and a log the phone can read.
+- Credits: OpenMemories App Store, in Settings → About and the README.
+
 ## 5.4
 
 - **Camera:** the Wi-Fi update path (run installs through the message bus) is confirmed working on the a5100 and is now the default. Removed the on-screen update-access self-test that was only there to prove it.

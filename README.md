@@ -27,7 +27,7 @@ It is two small apps that work as a pair: one runs on the camera, one on the pho
 - **A gallery that works like the big ones.** Pinch to change the thumbnail size, long-press and drag to select a range, a fast scroller with the month, swipe down to close a photo.
 - **Several cameras.** Each one is remembered with its own name, history and folder.
 - **S Pen.** Hover over a thumbnail for a bigger preview. Hold the pen button to select with a tap, or drag across the sheet to select many.
-- **Updates itself.** The phone app updates from this project's releases, and can send the new camera app to the camera over Wi-Fi when the camera allows it.
+- **Updates itself.** The phone app updates from this project's releases, and sends the new camera app to the camera over Wi-Fi, where the camera's own installer puts it in.
 - **Fast and exact.** Its own Wi-Fi transfer protocol recovers lost packets without starting over and checks every file bit for bit. Two files move at once, and interrupted transfers resume.
 - **Check focus before you keep a shot.** Zoom up to 100×, at full resolution. RAW files are developed on the phone, so even RAW-only shots can be inspected.
 - **Burst stacks.** Shots fired in a row collapse into one stack. Tap it and swipe through to pick the keeper.
@@ -107,7 +107,7 @@ If NFC doesn't work, tap **Enter Wi-Fi details** on the phone and type what the 
 - **The camera can't shoot while AlphaLink is open on it.** Sony's camera runs one app at a time. Shoot, then open AlphaLink.
 - **The phone app replaces Imaging Edge Mobile,** for the reason under [Install](#on-the-phone).
 - **DNG files are about 48 MB** each for now, because they're stored uncompressed.
-- **Camera updates over Wi-Fi** need the camera to allow app installs (for example a root shell from OpenMemories Tweak). Otherwise install new camera versions with the computer as before.
+- **Camera updates over Wi-Fi** work from 5.5 on: the phone sends the new camera app, and the camera's own installer puts it in, the way OpenMemories App Store does. The camera shows the installer's screen while it works. Versions 5.3 and 5.4 couldn't update this way, so install 5.5 on the camera once with the computer; later versions then arrive over Wi-Fi.
 - **Background transfer** (shots arriving while you keep shooting) exists in the code but is switched off. It needs the camera and phone on a shared network, such as the phone's hotspot.
 
 ## Build it yourself
@@ -149,6 +149,7 @@ docs/           how it works, and the images in this README
 AlphaLink stands on the work of others:
 
 - [OpenMemories](https://github.com/ma1co) and [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) by ma1co, who opened Sony cameras to custom apps.
+- [OpenMemories App Store](https://github.com/ma1co/OpenMemories-AppStore) by ma1co, which showed how to hand an app to the camera's own installer. Camera updates over Wi-Fi use its app package format.
 - [PMCA-RE RELOADED](https://github.com/masterflai/pmca-re-reloaded), the installer that works today.
 - Dave Coffin's dcraw, for how Sony's compressed RAW and encrypted white balance are laid out. [LibRaw](https://www.libraw.org) was used to check AlphaLink's RAW decoding bit for bit.
 
