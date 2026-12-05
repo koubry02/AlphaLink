@@ -1,6 +1,7 @@
-# AlphaLink 5.7
+# AlphaLink 5.8
 
-Finishes the 5.6 redesign. Install the phone app; the camera app only changes its version number.
+Design fixes from the screen review. Install the phone app; the camera app only changes its version number.
 
-- **Settings:** one list of topics, each with its value: Getting shots, Editing, Gallery, Cameras, Location, Battery, Updates, Backup. Transfer tuning switches are folded under Advanced.
-- **Masks with the S Pen:** once the pen has painted, a finger or palm no longer paints by accident.
+- **Editor, closer to the design:** the drag picker no longer stays on screen when you change tools. Panels are only as tall as what's in them. Curve, Mix and Grading chips look like the setting chips next to them. Looks has one row of groups, with Presets as one of them. Masks offers Brush, Gradient, Radial and Sky straight away.
+- **Looks grid** fits three columns on the screen.
+- **Capture screens** now includes the photo itself in editor screenshots.

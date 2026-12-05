@@ -161,6 +161,7 @@ final class ScreenCapture {
         if (d == null || !d.isShowing()) return base;
         Window dw = d.getWindow();
         Bitmap top = dw == null ? null : copy(dw);
+        if (top != null && d == Editor.shown && Editor.current != null) overlaySurface(a, top, Editor.current.surface());
         if (top == null) return base;
         if (base == null || top.getHeight() >= base.getHeight() - 4) { if (base != null) base.recycle(); return top; }
         Bitmap out = base.copy(Bitmap.Config.ARGB_8888, true);
@@ -177,6 +178,44 @@ final class ScreenCapture {
         c.drawBitmap(top, at[0] - origin[0], at[1] - origin[1], null);
         top.recycle();
         return out;
+    }
+
+    /** A SurfaceView draws outside its window: copy it and lay it in its place. */
+    private static void overlaySurface(MainActivity a, Bitmap onto, View v) {
+        if (!(v instanceof android.view.SurfaceView) || v.getWidth() <= 0) return;
+        final Bitmap b = Bitmap.createBitmap(v.getWidth(), v.getHeight(), Bitmap.Config.ARGB_8888);
+        final Object lock = new Object();
+        final int[] result = { -1 };
+        try {
+            PixelCopy.request((android.view.SurfaceView) v, b, new PixelCopy.OnPixelCopyFinishedListener() {
+                public void onPixelCopyFinished(int r) { synchronized (lock) { result[0] = r; lock.notifyAll(); } }
+            }, new Handler(Looper.getMainLooper()));
+        } catch (Throwable t) { return; }
+        synchronized (lock) {
+            long end = System.currentTimeMillis() + 2000;
+            while (result[0] < 0 && System.currentTimeMillis() < end)
+                try { lock.wait(200); } catch (InterruptedException e) { break; }
+        }
+        if (result[0] != PixelCopy.SUCCESS) { b.recycle(); return; }
+        final int[] at = new int[2];
+        v.getLocationInWindow(at);
+        final Canvas c = new Canvas(onto);
+        c.drawBitmap(b, at[0], at[1], null);
+        b.recycle();
+        // what floats over the photo (picker, tips, compare) is drawn again on top of it
+        final android.view.ViewGroup stage = (android.view.ViewGroup) v.getParent();
+        onUi(a, new Runnable() {
+            public void run() {
+                for (int k = 0; k < stage.getChildCount(); k++) {
+                    View ch = stage.getChildAt(k);
+                    if (ch == stage.getChildAt(0) || ch.getVisibility() != View.VISIBLE) continue;
+                    c.save();
+                    c.translate(at[0] + ch.getLeft(), at[1] + ch.getTop());
+                    ch.draw(c);
+                    c.restore();
+                }
+            }
+        });
     }
 
     /** Copies a window's surface, GPU drawing included. Waits up to two seconds. */

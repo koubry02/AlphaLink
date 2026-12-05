@@ -861,7 +861,6 @@ final class Editor {
     private static String[] parts(String t) {
         if (t.equals("Light")) return new String[] { "Curve" };
         if (t.equals("Colour")) return new String[] { "Mix", "Grading" };
-        if (t.equals("Looks")) return new String[] { "Looks", "Presets" };
         return new String[0];
     }
 
@@ -969,6 +968,7 @@ final class Editor {
         panel.removeAllViews();
         chipValues.clear();
         sliders.clear();
+        hideHud.run();
         refreshTips();
         refreshDots();
         if (!open) return;
@@ -980,10 +980,7 @@ final class Editor {
         if (ks.size() + parts.length > 1) {
             LinearLayout row = chipRow(col);
             for (Knob k : ks) knobChip(row, k);
-            for (final String part : parts) {
-                TextView c = chipIn(row, part, mode.equals(part), new Runnable() { public void run() { mode = part; sub = ""; refresh(); } });
-                c.setMinHeight(dp(48));
-            }
+            for (final String part : parts) partChip(row, part);
         }
         Knob cur = null;
         for (Knob k : ks) if (k.name.equals(mode)) cur = k;
@@ -997,14 +994,15 @@ final class Editor {
         if (mode.equals("Curve")) curvePanel(col);
         else if (mode.equals("Mix")) mixPanel(col);
         else if (mode.equals("Grading")) gradingPanel(col);
-        else if (mode.equals("Presets")) presetsPanel(col);
         else if (t.equals("Looks")) looksPanel(col);
         else if (t.equals("Auto")) autoPanel(col);
         else if (t.equals("Crop")) cropPanel(col);
         else if (t.equals("Masks")) masksPanel(col);
-        ScrollView sv = new ScrollView(a);
+        ScrollView sv = new ScrollView(a) {
+            @Override protected void onMeasure(int w, int h) { super.onMeasure(w, MeasureSpec.makeMeasureSpec(dp(236), MeasureSpec.AT_MOST)); }
+        };
         sv.addView(col);
-        panel.addView(sv, new FrameLayout.LayoutParams(Ui.MATCH, dp(236)));
+        panel.addView(sv, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
     }
 
     /** A setting as a chip: its value over its name, lit when it's the one the slider changes. */
@@ -1029,6 +1027,26 @@ final class Editor {
         lp.rightMargin = dp(8);
         row.addView(c, lp);
         refreshChip(k);
+    }
+
+    /** A part with several settings (Curve, Mix, Grading): same shape as a setting's chip. */
+    private void partChip(LinearLayout row, final String part) {
+        boolean on = part.equals(mode);
+        LinearLayout c = Ui.column(a);
+        c.setGravity(Gravity.CENTER);
+        c.setPadding(dp(14), dp(5), dp(14), dp(6));
+        c.setMinimumHeight(dp(48));
+        c.setBackground(Ui.round(on ? Ui.MARKER : Ui.SURFACE, dp(14)));
+        TextView v = Ui.text(a, 14, on ? Ui.ON_MARKER : Ui.TEXT, true);
+        v.setText(part);
+        c.addView(v);
+        TextView n = Ui.text(a, 11.5f, on ? Ui.ON_MARKER : Ui.SECONDARY, false);
+        n.setText(part.equals("Curve") ? "Tone curve" : part.equals("Mix") ? "8 colours" : "Shadows to highlights");
+        c.addView(n);
+        c.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { mode = part; sub = ""; refresh(); } });
+        LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
+        lp.rightMargin = dp(8);
+        row.addView(c, lp);
     }
 
     private void refreshChip(Knob k) {
@@ -1260,7 +1278,7 @@ final class Editor {
 
     // ---------------------------------------------------------------- looks
 
-    private static final String[] LOOK_GROUPS = { "For this photo", "Favourites", "Recent", "Film", "B&W", "Cinematic", "Warm", "Moody" };
+    private static final String[] LOOK_GROUPS = { "For this photo", "Favourites", "Recent", "Film", "B&W", "Cinematic", "Warm", "Moody", "Presets" };
     private String lookGroup = "For this photo";
     private boolean strengthOpen;
 
@@ -1281,6 +1299,7 @@ final class Editor {
             chipIn(groups, g, g.equals(lookGroup), new Runnable() { public void run() { lookGroup = g; refresh(); } });
         }
         chipIn(groups, "Browse all", false, new Runnable() { public void run() { browseLooks(); } });
+        if (lookGroup.equals("Presets")) { presetsPanel(col); return; }
         HorizontalScrollView hs = new HorizontalScrollView(a);
         hs.setHorizontalScrollBarEnabled(false);
         final LinearLayout strip = Ui.row(a);
@@ -1721,7 +1740,10 @@ final class Editor {
             final int k = i;
             chipIn(row, (i + 1) + ". " + label(params.masks.get(i).type), activeMask == i, new Runnable() { public void run() { activeMask = k; repaintMasks(); push(); refresh(); } });
         }
-        if (params.masks.size() < 4)
+        if (params.masks.isEmpty()) {
+            final String[] types = { "Brush", "Linear", "Radial", "Sky" };
+            for (final String ty : types) chipIn(row, "+ " + (ty.equals("Linear") ? "Gradient" : ty), false, new Runnable() { public void run() { addMask(ty); } });
+        } else if (params.masks.size() < 4)
             chipIn(row, "+ Add", false, new Runnable() {
                 public void run() {
                     final String[] types = { "Brush", "Linear", "Radial", "Sky" };
@@ -1741,7 +1763,7 @@ final class Editor {
                 }
             });
         if (activeMask < 0 || activeMask >= params.masks.size()) {
-            note(col, params.masks.isEmpty() ? "Masks change one part of the photo: a sky, a face, a corner. Add one to start." : "Choose a mask to change it.");
+            note(col, params.masks.isEmpty() ? "Masks change one part of the photo: a sky, a face, a corner. Pick a kind to start." : "Choose a mask to change it.");
             return;
         }
         final EditParams.Mask m = params.masks.get(activeMask);
@@ -1769,6 +1791,19 @@ final class Editor {
         slider(col, "Saturation", -1, 1, 0, "%", new Get() { public float get() { return m.saturation; } public void set(float v) { m.saturation = v; } });
         slider(col, "Clarity", -1, 1, 0, "%", new Get() { public float get() { return m.clarity; } public void set(float v) { m.clarity = v; } });
     }
+
+    private void addMask(String type) {
+        EditParams.Mask m = new EditParams.Mask();
+        m.type = type;
+        if (m.type.equals("Radial")) { m.x0 = 0.5f; m.y0 = 0.5f; m.x1 = 0.25f; m.y1 = 0.25f * mw / Math.max(1f, mh); }
+        params.masks.add(m);
+        activeMask = params.masks.size() - 1;
+        showMaskOverlay = true;
+        repaintMasks(); push(); remember(); refresh();
+    }
+
+    /** The photo's own surface, for the screen capture. */
+    View surface() { return gl; }
 
     private static String label(String type) {
         return type.equals("Linear") ? "Linear" : type;

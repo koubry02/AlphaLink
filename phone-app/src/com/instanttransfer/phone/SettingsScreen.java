@@ -120,7 +120,7 @@ public class SettingsScreen extends Page {
             switches(card, group, false);
             if (hidden == 0) return;
             if (!advanced) {
-                add(card, action("Advanced", hidden + " more settings", new Runnable() { public void run() { advanced = true; refresh(); } }));
+                add(card, action("Advanced", hidden + (hidden == 1 ? " more setting" : " more settings"), new Runnable() { public void run() { advanced = true; refresh(); } }));
                 return;
             }
             switches(group("Advanced"), group, true);

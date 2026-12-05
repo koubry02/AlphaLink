@@ -2,6 +2,12 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.8
+
+- **Editor, closer to the design:** the drag picker no longer stays on screen when you change tools. Panels are only as tall as what's in them. Curve, Mix and Grading chips look like the setting chips next to them. Looks has one row of groups, with Presets as one of them. Masks offers Brush, Gradient, Radial and Sky straight away.
+- **Looks grid** fits three columns on the screen.
+- **Capture screens** now includes the photo itself in editor screenshots.
+
 ## 5.7
 
 - **Settings:** one list of topics, each with its value: Getting shots, Editing, Gallery, Cameras, Location, Battery, Updates, Backup. Transfer tuning switches are folded under Advanced.

@@ -186,7 +186,7 @@ final class LooksPage extends Page {
     }
 
     private int tileSize() {
-        int w = a.getResources().getDisplayMetrics().widthPixels - dp(32) - 2 * dp(8);
+        int w = a.getResources().getDisplayMetrics().widthPixels - dp(48) - 2 * dp(8);
         return Math.max(dp(80), w / 3);
     }
 
