@@ -508,8 +508,35 @@ final class Editor {
         private long lastTap;
         private final Runnable hold = new Runnable() { public void run() { gesture = 4; showOriginal(true); } };
 
+        private float span0, z0, p0x, p0y, f0x, f0y;
+
+        /** Two fingers: pinch to zoom, move to look around. Returns true while they're down. */
+        private boolean pinch(MotionEvent e) {
+            int act = e.getActionMasked();
+            if (e.getPointerCount() < 2) {
+                if (gesture == 7 && (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL)) { gesture = 0; return true; }
+                return gesture == 7;
+            }
+            float fx = (e.getX(0) + e.getX(1)) / 2, fy = (e.getY(0) + e.getY(1)) / 2;
+            float span = (float) Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1));
+            if (act == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() == 2) {
+                ui.removeCallbacks(hold);
+                if (gesture == 4) showOriginal(false);
+                if (gesture == 1) { changed(current(dragKnobs()), true); refresh(); }
+                gesture = 7;
+                span0 = Math.max(1, span); z0 = zoom; p0x = panX; p0y = panY; f0x = fx; f0y = fy;
+                return true;
+            }
+            if (act == MotionEvent.ACTION_MOVE && gesture == 7) {
+                zoomAround(z0 * span / span0, z0, p0x, p0y, f0x, f0y, fx, fy);
+                showZoom();
+            }
+            return gesture == 7;
+        }
+
         public boolean onTouch(View v, MotionEvent e) {
             int act = e.getActionMasked();
+            if (pinch(e)) return true;
             if (e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS && (e.getButtonState() & MotionEvent.BUTTON_STYLUS_PRIMARY) != 0) {
                 showOriginal(act != MotionEvent.ACTION_UP && act != MotionEvent.ACTION_CANCEL);
                 return true;
@@ -531,6 +558,9 @@ final class Editor {
                             changed(k, true);
                             showHud(k);
                             ui.postDelayed(hideHud, 900);
+                        } else { // no setting here: double-tap zooms in on that spot, or back out
+                            if (zoom > 1) setZoom(1, 0, 0); else zoomAround(3, 1, 0, 0, sx, sy, sx, sy);
+                            showZoom();
                         }
                         return true;
                     }
@@ -542,7 +572,7 @@ final class Editor {
                     if (gesture == 0 && Math.hypot(dx, dy) > dp(10)) {
                         ui.removeCallbacks(hold);
                         if (tab.equals("Crop")) gesture = 3;
-                        else if (ks.isEmpty()) gesture = 6;
+                        else if (ks.isEmpty()) gesture = zoom > 1 ? 8 : 6;
                         else if (Math.abs(dx) > Math.abs(dy)) { gesture = 1; startValue = current(ks).g.get(); sx = e.getX(); }
                         else { gesture = 2; startIndex = ks.indexOf(current(ks)); sy = e.getY(); showPicker(ks, startIndex); }
                     }
@@ -560,6 +590,8 @@ final class Editor {
                             v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
                             showPicker(ks, i);
                         }
+                    } else if (gesture == 8) {
+                        setZoom(zoom, panX + e.getX() - lx, panY + e.getY() - ly);
                     } else if (gesture == 3) {
                         params.panX = clamp(params.panX - (e.getX() - lx) / (v.getWidth() * 0.25f), -1, 1);
                         params.panY = clamp(params.panY - (e.getY() - ly) / (v.getHeight() * 0.25f), -1, 1);
@@ -595,6 +627,42 @@ final class Editor {
     }
 
     private static float clamp(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+    // ---------------------------------------------------------------- zoom (on screen only, never saved)
+
+    private float zoom = 1, panX, panY; // pan in screen pixels
+
+    private void setZoom(float z, float px, float py) {
+        z = clamp(z, 1, 8);
+        float mx = (z - 1) * gl.getWidth() / 2f, my = (z - 1) * gl.getHeight() / 2f;
+        zoom = z;
+        panX = z == 1 ? 0 : clamp(px, -mx, mx);
+        panY = z == 1 ? 0 : clamp(py, -my, my);
+        engine.setView(zoom, 2 * panX / Math.max(1, gl.getWidth()), -2 * panY / Math.max(1, gl.getHeight()));
+        gl.requestRender();
+    }
+
+    /** Zooms so the point under (fx, fy) at (z0, p0) lands under (x, y) at z. */
+    private void zoomAround(float z, float z0, float p0x, float p0y, float fx, float fy, float x, float y) {
+        float cx = gl.getWidth() / 2f, cy = gl.getHeight() / 2f;
+        float bx = cx + (fx - cx - p0x) / z0, by = cy + (fy - cy - p0y) / z0;
+        z = clamp(z, 1, 8);
+        setZoom(z, x - cx - (bx - cx) * z, y - cy - (by - cy) * z);
+    }
+
+    private void showZoom() {
+        ui.removeCallbacks(hideHud);
+        hud.setText(Math.round(zoom * 100) + "%");
+        hud.setVisibility(View.VISIBLE);
+        picker.setVisibility(View.GONE);
+        ui.postDelayed(hideHud, 800);
+    }
+
+    /** A point on screen to where it is on the unzoomed photo. */
+    private float[] unzoom(float x, float y) {
+        float cx = gl.getWidth() / 2f, cy = gl.getHeight() / 2f;
+        return new float[] { cx + (x - cx - panX) / zoom, cy + (y - cy - panY) / zoom };
+    }
 
     /** For the screen capture: opens a tool, and with demo shows what a vertical drag shows. */
     void tool(String t, boolean demo) {
@@ -921,6 +989,7 @@ final class Editor {
     }
 
     private void openTool(String t) {
+        if (t.equals("Crop") && zoom > 1) setZoom(1, 0, 0);
         toolStart = params.copy();
         mode = t.equals("Looks") ? "Looks" : "";
         List<Knob> ks = knobs(t);
@@ -1811,6 +1880,9 @@ final class Editor {
 
     /** A point on screen to the photo as stored (0..1), through crop and turns. */
     private float[] toSource(float x, float y) {
+        float[] u0 = unzoom(x, y);
+        x = u0[0];
+        y = u0[1];
         int sw = engine.sourceWidth(), sh = engine.sourceHeight();
         float[] g = params.geometry(sw, sh);
         float vw = gl.getWidth(), vh = gl.getHeight();

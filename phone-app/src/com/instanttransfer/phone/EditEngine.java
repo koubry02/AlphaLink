@@ -20,8 +20,8 @@ import javax.microedition.khronos.opengles.GL10;
 final class EditEngine implements GLSurfaceView.Renderer {
     private static final String VS =
             "#version 300 es\n" +
-            "in vec2 aPos; in vec2 aUv; out vec2 vUv; uniform vec2 uScale; uniform float uFlipY;\n" +
-            "void main(){ vUv = aUv; gl_Position = vec4(aPos.x * uScale.x, aPos.y * uScale.y * uFlipY, 0.0, 1.0); }\n";
+            "in vec2 aPos; in vec2 aUv; out vec2 vUv; uniform vec2 uScale; uniform vec2 uOffset; uniform float uFlipY;\n" +
+            "void main(){ vUv = aUv; gl_Position = vec4(aPos.x * uScale.x + uOffset.x, (aPos.y * uScale.y + uOffset.y) * uFlipY, 0.0, 1.0); }\n";
 
     private static final String FS =
             "#version 300 es\n" +
@@ -317,6 +317,12 @@ final class EditEngine implements GLSurfaceView.Renderer {
         }
     }
 
+    // looking closer on screen only: how much, and where (in -1..1 screen units); never saved
+    private volatile float viewZoom = 1, viewX, viewY;
+    private float offX, offY;
+
+    void setView(float zoom, float x, float y) { viewZoom = zoom; viewX = x; viewY = y; }
+
     @Override
     public void onSurfaceChanged(GL10 unused, int w, int h) {
         viewW = w;
@@ -335,8 +341,12 @@ final class EditEngine implements GLSurfaceView.Renderer {
         float aspect = g[0] / g[1], viewAspect = viewW / (float) Math.max(1, viewH);
         float sx = aspect > viewAspect ? 1 : aspect / viewAspect, sy = aspect > viewAspect ? viewAspect / aspect : 1;
         // texels of the screen copy per screen pixel (for sharpening and noise reduction)
-        float pixel = Math.max(1f, (g[0] * preview.getWidth() / (float) srcW) / (viewW * sx));
-        draw(original ? neutral(p) : p, g, sx, sy, 1, pixel, preview.getWidth(), preview.getHeight(), original ? -1 : showMask);
+        float z = viewZoom;
+        float pixel = Math.max(1f, (g[0] * preview.getWidth() / (float) srcW) / (viewW * sx * z));
+        offX = viewX;
+        offY = viewY;
+        draw(original ? neutral(p) : p, g, sx * z, sy * z, 1, pixel, preview.getWidth(), preview.getHeight(), original ? -1 : showMask);
+        offX = offY = 0;
     }
 
     /** The same crop and turn, nothing else: what "hold to compare" shows. */
@@ -361,6 +371,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
         bind(3, GLES30.GL_TEXTURE_2D, curveTex, "uCurve");
         bind(4, GLES30.GL_TEXTURE_2D, maskTex, "uMask");
         GLES30.glUniform2f(u("uScale"), sx, sy);
+        GLES30.glUniform2f(u("uOffset"), offX, offY);
         GLES30.glUniform1f(u("uFlipY"), flipY);
         // geometry works in full-size pixels; the texture is sampled in 0..1, whatever its size
         GLES30.glUniform2f(u("uSrcSize"), srcW, srcH);

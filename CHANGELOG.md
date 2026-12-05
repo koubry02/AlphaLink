@@ -2,6 +2,10 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.9
+
+- **Zoom in the editor:** pinch to zoom up to 800%, move two fingers to look around. With no tool open, double-tap zooms in on that spot and double-tap again zooms out; one finger moves around while zoomed. Zoom is only for looking: it isn't saved and doesn't crop. Masks are painted where you see them at any zoom.
+
 ## 5.8
 
 - **Editor, closer to the design:** the drag picker no longer stays on screen when you change tools. Panels are only as tall as what's in them. Curve, Mix and Grading chips look like the setting chips next to them. Looks has one row of groups, with Presets as one of them. Masks offers Brush, Gradient, Radial and Sky straight away.
