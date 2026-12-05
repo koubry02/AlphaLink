@@ -167,6 +167,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                     0x02000000 /* FLAG_MUTABLE: NFC fills in the tag */);
             nfc.enableForegroundDispatch(this, pi, null, null);
         }
+        // back in the app and not connected: connect by itself, no tap needed
+        if (!userDisconnected && store.ssid() != null && store.opt("autoConnect") && !link.isUp() && !link.joining() && !link.isLan()) {
+            quiet = true;
+            connect();
+        }
         refreshGrid();
     }
 
@@ -223,10 +228,8 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 final SonyNfc.Credentials c = SonyNfc.fromIntent(intent);
                 ui.post(new Runnable() {
                     public void run() {
-                        if (c != null) {
-                            store.setCamera(c.ssid, c.password);
-                            attempts = 0;
-                        }
+                        if (c != null) store.setCamera(c.ssid, c.password);
+                        attempts = 0; // a tap means the camera is right here: start again from the first try
                         if (store.ssid() != null) {
                             userDisconnected = false;
                             connect();
@@ -379,9 +382,15 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (userDisconnected)
             return;
-        if (attempts >= 6 && (everListed || quiet)) { // not around: stop trying until asked, the library stays usable
-            setConn(Ui.SECONDARY, cameraLabel() + " not found. Open AlphaLink on it, then tap Connect");
+        if (attempts >= 6 && (everListed || quiet)) { // not around: keep looking, slowly, while the app is open
+            setConn(Ui.SECONDARY, cameraLabel() + " not found. Looking again; open AlphaLink on the camera");
             refreshGrid();
+            if (store.opt("autoReconnect") && store.ssid() != null)
+                ui.postDelayed(new Runnable() {
+                    public void run() {
+                        if (visible && !userDisconnected && !link.isUp() && !link.joining()) { quiet = true; connect(); }
+                    }
+                }, 20000);
             return;
         }
         if (store.opt("autoReconnect") && store.ssid() != null) {

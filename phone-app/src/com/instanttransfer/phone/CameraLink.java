@@ -111,15 +111,20 @@ public class CameraLink {
 
                 // API 26+; overrides at runtime even though the compile-time jar doesn't have it
                 public void onUnavailable() {
+                    try { cm.unregisterNetworkCallback(this); } catch (Exception ignored) {}
+                    if (callback == this) callback = null; // the request is over: a new one may be made
                     post(false, "Could not join " + "camera Wi-Fi (declined or not in range)");
                 }
             };
-            cm.requestNetwork(request, callback);
+            cm.requestNetwork(request, callback, 30000); // gives up after 30 s (onUnavailable), so the app can try again
         } catch (Exception e) {
             Throwable t = e instanceof java.lang.reflect.InvocationTargetException ? e.getCause() : e;
             post(false, "Wi-Fi request failed: " + t);
         }
     }
+
+    /** A join is asked for and still waiting on Android. */
+    public boolean joining() { return callback != null && network == null; }
 
     public void disconnect() {
         if (callback != null) {

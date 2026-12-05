@@ -51,6 +51,8 @@ public class FastReceiver {
     private static long tokenAt = 0;
     private final Random rnd = new Random();
     public String lastError;
+    /** Set from another thread to stop: the camera is told to stop sending too. */
+    public volatile boolean cancelled;
 
     public FastReceiver(InetAddress camera, int port) {
         this.camera = camera;
@@ -83,6 +85,7 @@ public class FastReceiver {
             long t0 = System.currentTimeMillis(), lastReq = 0;
             while (size < 0) {
                 long now = System.currentTimeMillis();
+                if (cancelled) { lastError = "stopped"; return false; }
                 if (now - t0 > 2500) { lastError = "camera didn't answer"; return false; }
                 if (now - lastReq > 300) {
                     s.send(new DatagramPacket(req.array(), req.position(), camera, port));
@@ -117,6 +120,11 @@ public class FastReceiver {
 
             while (true) {
                 long now = System.currentTimeMillis();
+                if (cancelled) { // stopped on the phone: tell the camera, so it stops sending now
+                    for (int i = 0; i < 3; i++) send(s, T_DONE, id, new byte[0]);
+                    lastError = "stopped";
+                    return false;
+                }
                 if (now - lastPacket > STALL_MS) { lastError = "transfer stalled"; return false; }
 
                 if (receive(s, in)) {

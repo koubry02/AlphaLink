@@ -175,10 +175,25 @@ public class Importer {
         return !active.isEmpty();
     }
 
+    /** What's moving now, to stop it mid-file: a fast receiver or an HTTP connection. */
+    private final java.util.Map<Job, Object> inFlight = new java.util.HashMap<Job, Object>();
+
+    /** Stops everything: the queue, and the files moving now, on the phone and on the camera. */
     public synchronized void cancelAll() {
         queue.clear();
         pending.clear();
         queuedBytes = 0;
+        for (final Object o : inFlight.values()) {
+            if (o instanceof FastReceiver) ((FastReceiver) o).cancelled = true;
+            else if (o instanceof HttpURLConnection) // closing the connection stops the camera's sending
+                new Thread(new Runnable() { public void run() { try { ((HttpURLConnection) o).disconnect(); } catch (Throwable ignored) {} } }).start();
+        }
+    }
+
+    private synchronized boolean wanted(Job j) { return pending.contains(j.key()); }
+
+    private synchronized void flying(Job j, Object o) {
+        if (o == null) inFlight.remove(j); else inFlight.put(j, o);
     }
 
     /** A new connection: give fast transfer another chance. */
@@ -210,7 +225,7 @@ public class Importer {
             String error = null;
             Uri uri = null;
             int tries = store.opt("retry") ? MAX_TRIES : 1;
-            for (int attempt = 1; attempt <= tries && running; attempt++) {
+            for (int attempt = 1; attempt <= tries && running && wanted(job); attempt++) {
                 try {
                     while (!link.isUp() && running)
                         Thread.sleep(500);
@@ -274,8 +289,10 @@ public class Importer {
         // fast transfer first, for whole files; a partial file from HTTP resumes over HTTP
         if (store.opt("fastTransfer") && fastFailures < 2 && have == 0 && fast(job, part))
             return part;
+        if (!wanted(job)) throw new IOException("Stopped");
 
         HttpURLConnection c = link.open("/file/" + job.folder + "/" + job.fileName(), 30000);
+        flying(job, c);
         try {
             if (have > 0) {
                 c.setRequestProperty("Range", "bytes=" + have + "-");
@@ -318,6 +335,8 @@ public class Importer {
         } catch (IOException e) {
             c.disconnect(); // a broken connection must not go back to the keep-alive pool
             throw e;
+        } finally {
+            flying(job, null);
         }
     }
 
@@ -333,6 +352,8 @@ public class Importer {
                 }
             };
             final long[] last = {0};
+            flying(job, r);
+            if (!wanted(job)) return false;
             boolean ok = r.fetch(job.folder + "/" + job.fileName(), part, new FastReceiver.Progress() {
                 public void progress(long bytes, long total) {
                     Importer.this.progress(job, bytes, bytes - last[0]);
@@ -340,10 +361,13 @@ public class Importer {
                 }
             });
             if (ok) {
+                flying(job, null);
                 fastFailures = 0;
                 marker.delete();
                 return true;
             }
+            flying(job, null);
+            if (r.cancelled) { part.delete(); marker.delete(); return false; } // stopped, not a failure
             fastFailures++;
             android.util.Log.w("AlphaLink", "fast transfer of " + job.fileName() + " failed: " + r.lastError + ", using HTTP");
         } catch (IOException e) {
