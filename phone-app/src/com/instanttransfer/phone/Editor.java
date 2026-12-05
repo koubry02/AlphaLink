@@ -63,13 +63,18 @@ final class Editor {
     static void open(MainActivity a, Photo p) { open(a, p, true); }
 
     /** Opens the editor; for a RAW + JPG pair first asks which to edit, unless you said not to. */
-    static void open(final MainActivity a, final Photo p, boolean ask) {
+    static void open(MainActivity a, Photo p, boolean ask) { open(a, p, ask, CURRENT); }
+
+    /** Which edit to open: the one last worked on, a new one from the original, or one by number. */
+    static final int CURRENT = -1, NEW = -2;
+
+    static void open(final MainActivity a, final Photo p, boolean ask, int version) {
         if (!a.store.anyImported(p) && !a.thumbs.live(p)) {
             a.toast("Connect to the camera, or get this shot first");
             return;
         }
-        final Editor e = new Editor(a, p);
-        if (ask && p.hasRaw() && p.hasJpg() && saved(a, p.id) == null) {
+        final Editor e = new Editor(a, p, version);
+        if (ask && p.hasRaw() && p.hasJpg() && e.fresh) {
             String pref = a.store.str("editSource");
             if ("raw".equals(pref) || "jpg".equals(pref)) { e.startFrom("raw".equals(pref)); return; }
             whichFile(a, new Chose() { public void chose(boolean raw) { e.startFrom(raw); } }).show();
@@ -112,7 +117,10 @@ final class Editor {
         return "raw".equals(s) ? "Edit the RAW" : "jpg".equals(s) ? "Edit the JPG" : "Ask each time";
     }
 
-    private Editor(MainActivity a, Photo p) {
+    private int ver;        // which of the photo's edits this is
+    private boolean fresh;  // a new edit, not one already kept
+
+    private Editor(MainActivity a, Photo p, int version) {
         this.a = a;
         this.p = p;
         // back (button or gesture) closes the open tool first, then asks before leaving
@@ -121,7 +129,10 @@ final class Editor {
         };
         d.setCancelable(false);
         baseQuarter = Math.round(a.thumbs.rotation(p) / 90f) % 4;
-        params = saved(a, p.id);
+        org.json.JSONArray vs = Edits.all(a.store, p.id);
+        ver = version == NEW || vs.length() == 0 ? vs.length() : version == CURRENT ? Edits.current(a.store, p.id, vs) : Math.min(version, vs.length() - 1);
+        params = ver < vs.length() ? Edits.params(vs, ver) : null;
+        fresh = params == null;
         if (params == null) {
             params = new EditParams();
             params.quarter = baseQuarter;
@@ -306,6 +317,9 @@ final class Editor {
         bl.leftMargin = dp(4);
         top.addView(badge, bl);
         top.addView(new View(a), Ui.weight(1));
+        View edits = Ui.iconButton(a, Icon.COPY, Ui.TEXT, "Edits of this photo");
+        edits.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showEdits(); } });
+        top.addView(edits, Ui.lp(dp(48), dp(48)));
         undoBtn = Ui.iconButton(a, Icon.UNDO, Ui.TEXT, "Undo");
         undoBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { undo(); } });
         top.addView(undoBtn, Ui.lp(dp(48), dp(48)));
@@ -796,9 +810,75 @@ final class Editor {
         try {
             EditParams neutral = new EditParams();
             neutral.quarter = baseQuarter;
-            if (params.json().toString().equals(neutral.json().toString())) a.store.setStr("edit:" + p.id, null);
-            else a.store.setStr("edit:" + p.id, params.json().toString());
+            neutral.raw = params.raw;
+            org.json.JSONArray vs = Edits.all(a.store, p.id);
+            boolean empty = same(params, neutral);
+            if (ver < vs.length()) {
+                if (empty && Edits.uri(vs, ver) == null) { Edits.remove(a.store, p.id, ver); ver = Edits.count(a.store, p.id); fresh = true; return; }
+                vs.getJSONObject(ver).put("p", params.json().toString());
+            } else {
+                if (empty) return; // nothing to keep yet
+                org.json.JSONObject o = new org.json.JSONObject();
+                o.put("p", params.json().toString());
+                o.put("t", System.currentTimeMillis());
+                vs.put(o);
+                ver = vs.length() - 1;
+                fresh = false;
+            }
+            Edits.put(a.store, p.id, vs, ver);
         } catch (Exception ignored) {}
+    }
+
+    /** After Save: this edit's copy is the one just written. */
+    private void markSaved() {
+        try {
+            String u = a.store.str("edited:" + p.id);
+            org.json.JSONArray vs = Edits.all(a.store, p.id);
+            if (u == null || ver >= vs.length()) return;
+            vs.getJSONObject(ver).put("uri", u);
+            Edits.put(a.store, p.id, vs, ver);
+        } catch (Exception ignored) {}
+    }
+
+    /** This photo's edits: switch, start a new one, copy this one. */
+    private void showEdits() {
+        keep();
+        final org.json.JSONArray vs = Edits.all(a.store, p.id);
+        final Sheet s = new Sheet(a);
+        s.title("Edits of this photo", null, null);
+        s.note("Each edit is kept on its own and saves its own copy. The original never changes.");
+        for (int i = 0; i < vs.length(); i++) {
+            final int k = i;
+            String sub = (Edits.uri(vs, i) != null ? "Saved" : "Not saved yet") + (i == ver ? " · open now" : "");
+            s.action(i == ver ? Icon.CHECK : Icon.EDIT, "Edit " + (i + 1), sub, i == ver ? Ui.MARKER : Ui.TEXT, new Runnable() {
+                public void run() { s.dismiss(); if (k != ver) reopen(k); }
+            });
+        }
+        s.action(Icon.PLUS, "New edit from the original", null, Ui.TEXT, new Runnable() { public void run() { s.dismiss(); reopen(NEW); } });
+        if (ver < vs.length())
+            s.action(Icon.COPY, "Copy this edit", "Start a new edit from this one", Ui.TEXT, new Runnable() {
+                public void run() {
+                    s.dismiss();
+                    try {
+                        org.json.JSONArray v2 = Edits.all(a.store, p.id);
+                        org.json.JSONObject o = new org.json.JSONObject();
+                        o.put("p", params.json().toString());
+                        o.put("t", System.currentTimeMillis());
+                        v2.put(o);
+                        Edits.put(a.store, p.id, v2, v2.length() - 1);
+                        reopen(v2.length() - 1);
+                    } catch (Exception ignored) {}
+                }
+            });
+        s.show();
+    }
+
+    /** Opens another edit of this photo in place of this one; this one is kept as it is. */
+    private void reopen(int version) {
+        keep();
+        d.dismiss();
+        a.refreshGrid();
+        open(a, p, version == NEW, version);
     }
 
     private EditParams savedAs; // what the last saved copy was made from
@@ -817,7 +897,9 @@ final class Editor {
         neutral.raw = params.raw;
         boolean savedNow = savedAs != null && same(params, savedAs);
         // ask whenever there's an edit with no copy saved of it: new changes, or an earlier edit never saved
-        if (savedNow || same(params, neutral) || (same(params, opened) && a.store.str("edited:" + p.id) != null)) { close(); return; }
+        org.json.JSONArray vsNow = Edits.all(a.store, p.id);
+        boolean thisSaved = ver < vsNow.length() && Edits.uri(vsNow, ver) != null;
+        if (savedNow || same(params, neutral) || (same(params, opened) && thisSaved)) { close(); return; }
         final Sheet s = new Sheet(a);
         s.title("Save your changes?", null, null);
         s.note("Save writes an edited copy to " + FOLDER.replaceAll("/$", "") + ". The original stays as it is either way.");
@@ -827,6 +909,7 @@ final class Editor {
                 s.dismiss();
                 params = opened.copy();
                 close();
+                if (fresh) { org.json.JSONArray v = Edits.all(a.store, p.id); if (ver < v.length() && Edits.uri(v, ver) == null) Edits.remove(a.store, p.id, ver); a.refreshGrid(); }
             }
         });
         s.secondary("Keep editing", new Runnable() { public void run() { s.dismiss(); } });
@@ -874,6 +957,7 @@ final class Editor {
                 status.setVisibility(View.GONE);
                 a.toast(m);
                 a.refreshGrid();
+                markSaved();
                 if (closeAfterSave) { closeAfterSave = false; close(); }
             }
         });

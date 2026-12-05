@@ -32,6 +32,13 @@ public class FrameCell extends FrameLayout {
     private ValueAnimator anim;
     private String boundId;
     private int flag;
+    private boolean edited;
+    private android.graphics.drawable.Drawable pencil;
+
+    /** A small pencil, bottom right: this shot has edits (the cell still shows the original). */
+    public void setEdited(boolean e) {
+        if (e != edited) { edited = e; invalidate(); }
+    }
     private final Paint flagInk = new Paint(Paint.ANTI_ALIAS_FLAG);
     /** Index in the gallery's list, and the shot shown (for taps and the S Pen). */
     public int position = -1;
@@ -168,6 +175,14 @@ public class FrameCell extends FrameLayout {
             Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
             ink.setColor(Ui.ON_MARKER);
             c.drawPath(st, ink);
+        }
+        if (edited) {
+            float r = 9 * d, cx = getWidth() - 5 * d - r, cy = getHeight() - 5 * d - r;
+            c.drawCircle(cx, cy, r, tickBg);
+            if (pencil == null) pencil = new Icon(Icon.EDIT, Ui.MARKER);
+            int h = Math.round(5.5f * d);
+            pencil.setBounds(Math.round(cx) - h, Math.round(cy) - h, Math.round(cx) + h, Math.round(cy) + h);
+            pencil.draw(c);
         }
         if (drawn > 0 && measure != null) {
             partial.reset();

@@ -2072,6 +2072,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         boolean label = stack != null || (store.opt("badges") && !p.badge().equals(commonBadge));
         if (stack != null && !store.opt("badges")) badge = stack.size() + " shots";
         c.bind(p.id, badge, label, sel, onPhone, queued, store.flag(p.id), away);
+        c.setEdited(store.str("edit:" + p.id) != null || store.str("versions:" + p.id) != null);
         c.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { cellTapped(c.position); } });
         c.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { cellLongPressed(c.position); return true; } });
     }

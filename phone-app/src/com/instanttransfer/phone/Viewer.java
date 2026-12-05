@@ -173,7 +173,12 @@ public class Viewer implements ZoomImageView.Listener {
         bottom.addView(stripScroll);
         LinearLayout bar = Ui.row(a);
         bar.setPadding(dp(8), dp(10), dp(8), 0);
-        barAction(bar, Icon.EDIT, "Edit", Ui.TEXT, new Runnable() { public void run() { Editor.open(a, photo()); } });
+        barAction(bar, Icon.EDIT, "Edit", Ui.TEXT, new Runnable() {
+            public void run() { // with edits already: their own gallery, to pick one or start a new one
+                if (Edits.count(a.store, photo().id) > 0) new EditsPage(a, photo()).show();
+                else Editor.open(a, photo());
+            }
+        });
         pickAct = barAction(bar, Icon.STAR, "Pick", Ui.TEXT, new Runnable() { public void run() { setFlag(a.store.flag(photo().id) == 1 ? 0 : 1); } });
         rejectAct = barAction(bar, Icon.REJECT, "Reject", Ui.TEXT, new Runnable() { public void run() { setFlag(a.store.flag(photo().id) == -1 ? 0 : -1); } });
         barAction(bar, Icon.SHARE, "Share", Ui.TEXT, new Runnable() { public void run() { a.shareShot(photo()); } });
