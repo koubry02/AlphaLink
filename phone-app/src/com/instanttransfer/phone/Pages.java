@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/** The pages behind AlphaLink's menus: More, cameras, filters, sort, shoots, Wi-Fi. */
+/** Full pages behind AlphaLink's sheets: cameras, shoots, Wi-Fi, first connection. */
 final class Pages {
     private Pages() {}
 
@@ -78,67 +78,6 @@ final class Pages {
                 String.valueOf(a.store.columns()), parent, new Page.Pick() {
             public void picked(int w) { a.store.setColumns(Integer.parseInt(c[w])); a.refreshGrid(); }
         }).show();
-    }
-
-    // ---------------------------------------------------------------- More
-
-    static class More extends Page {
-        More(MainActivity a) { super(a, "More"); }
-
-        @Override
-        protected void build() {
-            boolean live = a.link.isUp() && Hub.liveCam != null;
-            LinearLayout g = group(a.store.ssid() == null ? "Camera" : a.cameraLabel());
-            if (live) {
-                add(g, info("Connected", a.connectedLine()));
-                add(g, command("Update the camera app", "Sends the newest AlphaLink to the camera over its Wi-Fi", new Runnable() {
-                    public void run() { close(); a.updateCamera(true); }
-                }));
-                add(g, command("Disconnect", "Closes AlphaLink on the camera and turns its Wi-Fi off", new Runnable() {
-                    public void run() { close(); a.disconnectCamera(); }
-                }));
-            } else if (a.store.ssid() != null) {
-                add(g, command("Connect", "Open AlphaLink on the camera first", new Runnable() {
-                    public void run() { close(); a.connectAgain(); }
-                }));
-            }
-            add(g, action("Cameras", "All cameras this phone knows", new Runnable() { public void run() { new CamerasPage(a).show(); } }));
-
-            int picks = 0, rejects = 0;
-            for (Photo p : a.all) {
-                if (!a.thumbs.live(p)) continue;
-                int f = a.store.flag(p.id);
-                if (f == 1 && !a.store.isPhotoImported(p)) picks++;
-                if (f == -1) rejects++;
-            }
-            g = group("Picks and rejects");
-            if (picks == 0 && rejects == 0) {
-                add(g, info("Nothing marked on the connected camera", "Mark shots with Pick or Reject in the viewer, or with the S Pen button"));
-            }
-            if (picks > 0) {
-                add(g, command("Get " + picks + (picks == 1 ? " pick" : " picks"), "The picks that aren't on the phone yet", new Runnable() {
-                    public void run() { close(); a.getPicks(); }
-                }));
-            }
-            if (rejects > 0) {
-                add(g, danger("Delete " + rejects + (rejects == 1 ? " reject" : " rejects") + " from the camera", "Asks first", new Runnable() {
-                    public void run() { close(); a.deleteRejects(); }
-                }));
-            }
-
-            if (a.store.opt("location")) {
-                g = group("Location");
-                add(g, toggle("Record location", "For shots taken without the app open. Stops after 6 hours", TrackService.running(), new Flip() {
-                    public void set(boolean on) { if (on != TrackService.running()) a.toggleTrack(); }
-                }));
-            }
-
-            g = group("AlphaLink");
-            add(g, command("Check for updates", "This phone has " + Updates.installedVersion(a), new Runnable() {
-                public void run() { a.checkForUpdates(true); }
-            }));
-            add(g, action("Settings", null, new Runnable() { public void run() { close(); new SettingsScreen(a).show(); } }));
-        }
     }
 
     // ---------------------------------------------------------------- cameras
@@ -242,52 +181,6 @@ final class Pages {
             if (m < 60) return m + " min";
             if (m < 48 * 60) return (m / 60) + " h " + (m % 60) + " min";
             return (m / 1440) + " days";
-        }
-    }
-
-    // ---------------------------------------------------------------- filter
-
-    static class Filter extends Page {
-        private final Set<String> f;
-
-        Filter(MainActivity a) {
-            super(a, "Filter");
-            f = a.filters();
-        }
-
-        @Override
-        protected void build() {
-            LinearLayout g = group("Marks");
-            box(g, "Picks", "Only shots you picked");
-            box(g, "Hide rejects", null);
-            g = group("Files");
-            box(g, "RAW+JPG", null);
-            box(g, "JPG only", null);
-            box(g, "RAW only", null);
-            g = group("Other");
-            box(g, "Turned by you", "Shots you rotated");
-            box(g, "Bursts", "Only burst stacks");
-            box(g, "With a place", "Shots with a location");
-            box(g, "Edited", "Shots you changed in the editor");
-            List<Cameras.Cam> cams = Cameras.all(a.store);
-            if (cams.size() > 1) {
-                g = group("Cameras");
-                for (final Cameras.Cam c : cams) {
-                    final String k = "cam:" + c.id;
-                    add(g, check(c.label(), null, f.contains(k), new Flip() {
-                        public void set(boolean on) { if (on) f.add(k); else f.remove(k); a.saveFilters(f); }
-                    }));
-                }
-            }
-            primary(f.isEmpty() ? "Show all" : "Clear filters", new Runnable() {
-                public void run() { f.clear(); a.saveFilters(f); close(); }
-            });
-        }
-
-        private void box(LinearLayout g, final String k, String sub) {
-            add(g, check(k, sub, f.contains(k), new Flip() {
-                public void set(boolean on) { if (on) f.add(k); else f.remove(k); a.saveFilters(f); }
-            }));
         }
     }
 

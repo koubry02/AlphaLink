@@ -11,6 +11,7 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - Originals are never changed.
 - Few taps, plain words, the same black-and-yellow look.
 - Public-ready: no personal details in the repo; open-source credits shown in the app.
+- Quick wins first: small changes with a big effect ship before big projects.
 
 ## Batch 1 (4.0, released)
 - [x] Camera: delete through Sony's image database (AvindexStore), with plain file delete as the fallback (to confirm on the camera)
@@ -65,6 +66,27 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 ## 5.5
 - [x] Camera updates over Wi-Fi through the camera's own installer (.spk), root route kept as a fallback; the phone says whether the camera updated
 - [ ] Confirm on the camera: install 5.5 with the computer, then a Wi-Fi update to a 5.5.1 test build
+
+## 5.6: redesign (in progress)
+- [~] Library is home: camera pill and camera sheet, quick chips (All, New, Picks, Edited), filter and sort sheet, selection bar (Get, Pick, Edit, Share, Delete), first-run card; More is gone
+- [ ] Viewer: icon bar, edge swipe to pick or reject, details sheet
+- [ ] Editor: seven tools, drag on the photo, Save, RAW or JPG asked at the door
+- [ ] Looks: previews on your photo, tap again for strength, favourites, grid browser
+- [ ] S Pen: hover previews, side-button actions, mask brush
+- [ ] Settings: topics with their values, Advanced folded away
+- [x] Capture screens (Settings, About) walks the app by itself: library, selecting, sheets, viewer, editor, pages
+
+## Quick wins
+- [ ] Share sized for the app it goes to: WhatsApp, Instagram and Facebook resize and recompress, so send them the size they keep instead of 24 MP
+- [ ] Save copy as Ultra HDR JPEG (a JPG with a gain map: Android 14+ shows it brighter on HDR screens, every other viewer sees a normal JPG)
+
+## Photo formats
+- [ ] Research the formats Android and iOS now read and write (Ultra HDR / ISO gain-map JPEG, HEIC/HEIF, AVIF, JPEG XL), and what Instagram, WhatsApp and Facebook accept and keep (HDR kept or flattened, size limits, recompression)
+- [ ] Offer the ones that help as Save copy and Share options, with plain names ("HDR photo", "Smaller file")
+
+## HDR from RAW
+- [ ] Auto true HDR from a single RAW: use the RAW's extra highlight range to build an HDR photo (gain map) instead of only pulling highlights down
+- [ ] Look at learned RAW-to-HDR reconstruction, e.g. RawHDR (github.com/yunhao-zou/RawHDR); check its licence and whether a model can run on the phone offline
 
 ## Next
 - [ ] Install the camera app from the phone over a USB OTG cable (first-time setup without a computer; port of the Sony-PMCA-RE USB install)

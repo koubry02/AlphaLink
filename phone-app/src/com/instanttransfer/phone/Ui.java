@@ -240,6 +240,135 @@ public final class Ui {
         }
     }
 
+    // ---------------------------------------------------------------- redesign building blocks
+
+    /** A round 48 dp button holding one icon; desc is read out by TalkBack and shown on S Pen hover. */
+    public static View iconButton(Context c, String icon, int color, String desc) {
+        View v = new View(c);
+        Icon ic = new Icon(icon, color);
+        int pad = dp(c, 13);
+        android.graphics.drawable.InsetDrawable in = new android.graphics.drawable.InsetDrawable(ic, pad);
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), in, round(0xFFFFFFFF, dp(c, 24))));
+        v.setContentDescription(desc);
+        v.setTooltipText(desc);
+        v.setClickable(true);
+        v.setFocusable(true);
+        v.setMinimumWidth(dp(c, 48));
+        v.setMinimumHeight(dp(c, 48));
+        return v;
+    }
+
+    /** A filter chip, 36 dp tall: white when on, outlined when off. */
+    public static TextView toggleChip(Context c, String label, boolean on) {
+        TextView b = text(c, 14, on ? BLACK : TEXT, on);
+        b.setText(label);
+        b.setGravity(Gravity.CENTER);
+        b.setSingleLine(true);
+        b.setMinHeight(dp(c, 36));
+        b.setPadding(dp(c, 14), 0, dp(c, 14), 0);
+        setChipOn(b, on);
+        b.setClickable(true);
+        return b;
+    }
+
+    public static void setChipOn(TextView b, boolean on) {
+        Context c = b.getContext();
+        b.setTextColor(on ? BLACK : TEXT);
+        b.setTypeface(on ? MEDIUM : REGULAR);
+        press(b, on ? round(TEXT, dp(c, 18)) : outline(0x00000000, LINE, dp(c, 1), dp(c, 18)), on ? 0x33000000 : 0x22FFFFFF);
+    }
+
+    /** An icon over a short label, for bottom bars (48 dp wide at least). */
+    public static LinearLayout barAction(Context c, String icon, String label, int color) {
+        LinearLayout l = column(c);
+        l.setGravity(Gravity.CENTER);
+        l.setMinimumWidth(dp(c, 56));
+        l.setMinimumHeight(dp(c, 56));
+        l.setPadding(dp(c, 6), dp(c, 6), dp(c, 6), dp(c, 6));
+        View i = new View(c);
+        i.setBackground(new Icon(icon, color));
+        l.addView(i, new LinearLayout.LayoutParams(dp(c, 24), dp(c, 24)));
+        TextView t = text(c, 12, color, true);
+        t.setText(label);
+        t.setSingleLine(true);
+        t.setPadding(0, dp(c, 5), 0, 0);
+        l.addView(t);
+        press(l, round(0x00000000, dp(c, 16)), 0x22FFFFFF);
+        l.setClickable(true);
+        l.setContentDescription(label);
+        return l;
+    }
+
+    /** Lays children out left to right and wraps to new lines: chips. */
+    public static class Flow extends ViewGroup {
+        private final int gap;
+
+        public Flow(Context c, float gapDp) {
+            super(c);
+            gap = dp(c, gapDp);
+        }
+
+        @Override
+        protected void onMeasure(int ws, int hs) {
+            int max = MeasureSpec.getSize(ws) - getPaddingLeft() - getPaddingRight();
+            int x = 0, y = 0, line = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                if (v.getVisibility() == GONE) continue;
+                v.measure(MeasureSpec.makeMeasureSpec(max, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                if (x > 0 && x + v.getMeasuredWidth() > max) { x = 0; y += line + gap; line = 0; }
+                x += v.getMeasuredWidth() + gap;
+                line = Math.max(line, v.getMeasuredHeight());
+            }
+            setMeasuredDimension(MeasureSpec.getSize(ws), y + line + getPaddingTop() + getPaddingBottom());
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int max = r - l - getPaddingLeft() - getPaddingRight();
+            int x = 0, y = 0, line = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                if (v.getVisibility() == GONE) continue;
+                if (x > 0 && x + v.getMeasuredWidth() > max) { x = 0; y += line + gap; line = 0; }
+                v.layout(getPaddingLeft() + x, getPaddingTop() + y, getPaddingLeft() + x + v.getMeasuredWidth(), getPaddingTop() + y + v.getMeasuredHeight());
+                x += v.getMeasuredWidth() + gap;
+                line = Math.max(line, v.getMeasuredHeight());
+            }
+        }
+    }
+
+    /** Segmented control: one of a few, the chosen one filled. */
+    public interface Picked { void picked(int which); }
+
+    public static LinearLayout segments(final Context c, final String[] labels, int chosen, final Picked p) {
+        final LinearLayout seg = row(c);
+        seg.setBackground(round(SURFACE_2, dp(c, 22)));
+        seg.setPadding(dp(c, 3), dp(c, 3), dp(c, 3), dp(c, 3));
+        for (int i = 0; i < labels.length; i++) {
+            final int k = i;
+            final TextView t = text(c, 13.5f, i == chosen ? TEXT : SECONDARY, i == chosen);
+            t.setText(labels[i]);
+            t.setGravity(Gravity.CENTER);
+            t.setSingleLine(true);
+            t.setMinHeight(dp(c, 40));
+            t.setBackground(i == chosen ? round(LINE, dp(c, 20)) : null);
+            t.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    for (int j = 0; j < seg.getChildCount(); j++) {
+                        TextView o = (TextView) seg.getChildAt(j);
+                        o.setBackground(j == k ? round(LINE, dp(c, 20)) : null);
+                        o.setTextColor(j == k ? TEXT : SECONDARY);
+                        o.setTypeface(j == k ? MEDIUM : REGULAR);
+                    }
+                    p.picked(k);
+                }
+            });
+            seg.addView(t, weight(1));
+        }
+        return seg;
+    }
+
     public static int alpha(int color, float a) {
         return Color.argb(Math.round(255 * a), Color.red(color), Color.green(color), Color.blue(color));
     }

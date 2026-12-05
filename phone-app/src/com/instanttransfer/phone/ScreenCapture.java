@@ -1,10 +1,15 @@
 package com.instanttransfer.phone;
 
+import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.PixelCopy;
 import android.view.View;
+import android.view.Window;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -12,75 +17,107 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Renders AlphaLink's own screens to PNGs and shares them, so the design can be reviewed without
- * the phone being in front of anyone. Every screen is drawn from the live UI code: the screen on
- * top of the app right now, plus each settings and tool page laid out off-screen at full height.
- * (The editor isn't included: it draws on the GPU, which a view snapshot can't capture.)
+ * Captures AlphaLink's screens as PNGs and shares them, so the design can be reviewed away from
+ * the phone. It walks through the app by itself: the library, selecting, the camera and filter
+ * sheets, the viewer and the editor on the newest shot, then each settings and tool page. Screens
+ * are copied from their windows (PixelCopy), so the editor's GPU drawing comes out too; sheets
+ * are drawn over the dimmed screen behind them. Long pages are drawn whole, off-screen. Nothing is
+ * changed: what it opens it closes, and a selection it makes is cleared.
  */
 final class ScreenCapture {
     private ScreenCapture() {}
 
-    interface Make { Page page(); }
+    /** Opens a screen and returns its window (null: the activity's own), or null to skip it. */
+    interface Open { Dialog open(); }
+
+    private static final class Step {
+        final String name;
+        final Open open;
+        final long waitMs;
+        Step(String name, long waitMs, Open open) { this.name = name; this.waitMs = waitMs; this.open = open; }
+    }
+
+    private static final Dialog ACTIVITY = null;
 
     static void run(final MainActivity a) {
-        a.toast("Rendering the screens...");
+        a.toast("Capturing the screens. Leave the phone for a moment");
         final int w = a.getResources().getDisplayMetrics().widthPixels;
-        final int screenH = a.getResources().getDisplayMetrics().heightPixels;
-        final int maxH = screenH * 4;   // allow a long page, but cap it
+        final int maxH = a.getResources().getDisplayMetrics().heightPixels * 4;
+        final List<Step> steps = new ArrayList<Step>();
+        steps.add(new Step("library", 600, new Open() { public Dialog open() { a.selected.clear(); a.refreshGrid(); a.scrollToTop(); return ACTIVITY; } }));
+        steps.add(new Step("library-selecting", 600, new Open() {
+            public Dialog open() {
+                for (int i = 0; i < Math.min(3, a.shown.size()); i++) a.selected.add(a.shown.get(i).id);
+                a.refreshGrid();
+                return ACTIVITY;
+            }
+        }));
+        steps.add(new Step("camera-sheet", 700, new Open() { public Dialog open() { a.selected.clear(); a.refreshGrid(); return a.showCameraSheet().d; } }));
+        steps.add(new Step("filter-sheet", 700, new Open() { public Dialog open() { return a.showFilters().d; } }));
+        steps.add(new Step("get-which-files", 700, new Open() { public Dialog open() { return a.chooseFormat().d; } }));
+        steps.add(new Step("viewer", 1800, new Open() {
+            public Dialog open() {
+                if (a.shown.isEmpty()) return null;
+                Viewer v = new Viewer(a, 0);
+                v.show();
+                return v.dialog();
+            }
+        }));
+        steps.add(new Step("editor", 3500, new Open() {
+            public Dialog open() {
+                for (Photo p : a.shown)
+                    if (a.store.anyImported(p) || a.thumbs.live(p)) {
+                        Editor.shown = null;
+                        Editor.open(a, p);
+                        return Editor.shown;
+                    }
+                return null;
+            }
+        }));
+
         new Thread(new Runnable() {
             public void run() {
                 final List<Uri> uris = new ArrayList<Uri>();
-                // the live screen behind About (the gallery, or the tap screen)
-                try {
-                    View decor = a.getWindow().getDecorView();
-                    if (decor.getWidth() > 0) {
-                        Bitmap b = Bitmap.createBitmap(decor.getWidth(), decor.getHeight(), Bitmap.Config.ARGB_8888);
-                        decor.draw(new Canvas(b));
-                        add(a, uris, "00-current-screen", b);
-                    }
-                } catch (Throwable ignored) {}
-
-                String[][] names = {
-                        { "Settings" }, { "Getting shots" }, { "Gallery" }, { "Location" },
-                        { "Connection" }, { "Battery" }, { "Updates" },
-                        { "Cameras" }, { "Camera Wi-Fi" }, { "Filter" }, { "Looks" }, { "Look packs" }, { "About" },
-                };
                 int i = 1;
-                for (String[] n : names) {
-                    final String name = n[0];
-                    final Page[] page = { null };
-                    final Object lock = new Object();
-                    // pages touch views, so build them on the UI thread
-                    a.runOnUiThread(new Runnable() {
+                for (final Step st : steps) {
+                    final Dialog[] dlg = { null };
+                    final boolean[] opened = { false };
+                    onUi(a, new Runnable() {
                         public void run() {
-                            synchronized (lock) { page[0] = build(a, name); lock.notifyAll(); }
+                            try { dlg[0] = st.open.open(); opened[0] = true; } catch (Throwable ignored) {}
                         }
                     });
-                    synchronized (lock) {
-                        try { while (page[0] == null) lock.wait(2000); } catch (InterruptedException e) { break; }
-                    }
-                    if (page[0] == null) continue;
-                    final Page p = page[0];
+                    boolean activityOnly = st.name.startsWith("library");
+                    if (!opened[0] || (dlg[0] == null && !activityOnly)) continue;
+                    sleep(st.waitMs);
+                    Bitmap b = capture(a, dlg[0]);
+                    if (b != null) add(a, uris, String.format(java.util.Locale.US, "%02d-%s", i++, st.name), b);
+                    onUi(a, new Runnable() {
+                        public void run() {
+                            if (dlg[0] != null) try { dlg[0].dismiss(); } catch (Throwable ignored) {}
+                            a.selected.clear();
+                            a.refreshGrid();
+                        }
+                    });
+                    sleep(300);
+                }
+
+                // pages, drawn whole even when taller than the screen
+                String[] names = { "Settings", "Getting shots", "Gallery", "Location", "Connection", "Battery", "Updates",
+                        "Cameras", "Camera Wi-Fi", "Looks", "Look packs", "About" };
+                for (final String name : names) {
                     final Bitmap[] out = { null };
-                    final Object lock2 = new Object();
-                    a.runOnUiThread(new Runnable() {
+                    onUi(a, new Runnable() {
                         public void run() {
-                            Bitmap b = null;
-                            try { b = p.snapshot(w, maxH); } catch (Throwable ignored) {}
-                            synchronized (lock2) { out[0] = b == null ? NONE : b; lock2.notifyAll(); }
+                            try { Page p = build(a, name); if (p != null) out[0] = p.snapshot(w, maxH); } catch (Throwable ignored) {}
                         }
                     });
-                    synchronized (lock2) {
-                        try { while (out[0] == null) lock2.wait(4000); } catch (InterruptedException e) { break; }
-                    }
-                    if (out[0] != null && out[0] != NONE)
-                        add(a, uris, String.format(java.util.Locale.US, "%02d-%s", i, name.toLowerCase(java.util.Locale.US).replace(' ', '-')), out[0]);
-                    i++;
+                    if (out[0] != null) add(a, uris, String.format(java.util.Locale.US, "%02d-%s", i++, name.toLowerCase(java.util.Locale.US).replace(' ', '-')), out[0]);
                 }
 
                 a.runOnUiThread(new Runnable() {
                     public void run() {
-                        if (uris.isEmpty()) { a.toast("Couldn't render the screens"); return; }
+                        if (uris.isEmpty()) { a.toast("Couldn't capture the screens"); return; }
                         Intent share = new Intent(Intent.ACTION_SEND_MULTIPLE);
                         share.setType("image/png");
                         share.putParcelableArrayListExtra(Intent.EXTRA_STREAM, new ArrayList<Uri>(uris));
@@ -97,7 +134,75 @@ final class ScreenCapture {
         }, "screen-capture").start();
     }
 
-    private static final Bitmap NONE = Bitmap.createBitmap(1, 1, Bitmap.Config.ALPHA_8);
+    /**
+     * The screen as you'd see it: the activity's window, and over it, dimmed, the dialog's window
+     * at its place (a bottom sheet) or the dialog alone when it fills the screen.
+     */
+    private static Bitmap capture(MainActivity a, Dialog d) {
+        Bitmap base = copy(a.getWindow());
+        if (d == null || !d.isShowing()) return base;
+        Window dw = d.getWindow();
+        Bitmap top = dw == null ? null : copy(dw);
+        if (top == null) return base;
+        if (base == null || top.getHeight() >= base.getHeight() - 4) { if (base != null) base.recycle(); return top; }
+        Bitmap out = base.copy(Bitmap.Config.ARGB_8888, true);
+        base.recycle();
+        Canvas c = new Canvas(out);
+        float dim = (dw.getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND) != 0 ? dw.getAttributes().dimAmount : 0;
+        if (dim > 0) c.drawColor(android.graphics.Color.argb(Math.round(255 * dim), 0, 0, 0));
+        int[] at = new int[2];
+        int[] origin = new int[2];
+        try {
+            dw.getDecorView().getLocationOnScreen(at);
+            a.getWindow().getDecorView().getLocationOnScreen(origin);
+        } catch (Throwable ignored) {}
+        c.drawBitmap(top, at[0] - origin[0], at[1] - origin[1], null);
+        top.recycle();
+        return out;
+    }
+
+    /** Copies a window's surface, GPU drawing included. Waits up to two seconds. */
+    private static Bitmap copy(final Window win) {
+        final View v = win.getDecorView();
+        if (v.getWidth() <= 0 || v.getHeight() <= 0) return null;
+        final Bitmap b = Bitmap.createBitmap(v.getWidth(), v.getHeight(), Bitmap.Config.ARGB_8888);
+        final Object lock = new Object();
+        final int[] result = { -1 };
+        try {
+            PixelCopy.request(win, b, new PixelCopy.OnPixelCopyFinishedListener() {
+                public void onPixelCopyFinished(int r) { synchronized (lock) { result[0] = r; lock.notifyAll(); } }
+            }, new Handler(Looper.getMainLooper()));
+        } catch (Throwable t) {
+            return null;
+        }
+        synchronized (lock) {
+            long end = System.currentTimeMillis() + 2000;
+            while (result[0] < 0 && System.currentTimeMillis() < end)
+                try { lock.wait(200); } catch (InterruptedException e) { break; }
+        }
+        if (result[0] != PixelCopy.SUCCESS) { b.recycle(); return null; }
+        return b;
+    }
+
+    /** Runs on the UI thread and waits for it (up to five seconds). */
+    private static void onUi(MainActivity a, final Runnable r) {
+        final Object lock = new Object();
+        final boolean[] done = { false };
+        a.runOnUiThread(new Runnable() {
+            public void run() {
+                try { r.run(); } finally { synchronized (lock) { done[0] = true; lock.notifyAll(); } }
+            }
+        });
+        synchronized (lock) {
+            long end = System.currentTimeMillis() + 5000;
+            while (!done[0] && System.currentTimeMillis() < end)
+                try { lock.wait(200); } catch (InterruptedException e) { return; }
+        }
+    }
+
+    private static void sleep(long ms) {
+        try { Thread.sleep(ms); } catch (InterruptedException ignored) {}
+    }
 
     /** Builds a page by name with whatever data exists (empty states are fine to review). */
     private static Page build(MainActivity a, String name) {
@@ -105,7 +210,6 @@ final class ScreenCapture {
             if (name.equals("Settings")) return new SettingsScreen(a);
             if (name.equals("Cameras")) return new Pages.CamerasPage(a);
             if (name.equals("Camera Wi-Fi")) return new Pages.Wifi(a);
-            if (name.equals("Filter")) return new Pages.Filter(a);
             if (name.equals("Look packs")) return new PacksPage(a);
             if (name.equals("About")) return new SettingsScreen.About(a);
             if (name.equals("Looks")) return new LooksPage(a, null, new LooksPage.Chosen() { public void chose(String s) {} });

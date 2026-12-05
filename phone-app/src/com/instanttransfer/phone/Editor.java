@@ -94,7 +94,11 @@ final class Editor {
     private boolean linear;   // editing the RAW's full range
     private final EditParams autoBase = new EditParams(); // what Auto would do, to learn your style against
 
+    /** The editor on screen, for the screen capture. */
+    static Dialog shown;
+
     private void load() {
+        shown = d;
         build();
         status.setText("Opening " + p.base);
         status.setVisibility(View.VISIBLE);

@@ -44,22 +44,24 @@ public class FrameCell extends FrameLayout {
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
         image.setBackgroundColor(0xFF1E1F21);
         addView(image, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        label = Ui.text(c, 10, Ui.TEXT, true);
-        label.setShadowLayer(Ui.dp(c, 2), 0, 0, 0xE6000000);
-        LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.LEFT);
-        lp.setMargins(Ui.dp(c, 5), 0, 0, Ui.dp(c, 4));
+        label = Ui.text(c, 9.5f, 0xFFFFFFFF, true);
+        label.setLetterSpacing(0.04f);
+        label.setBackground(Ui.round(0x99000000, Ui.dp(c, 4)));
+        label.setPadding(Ui.dp(c, 4), Ui.dp(c, 2), Ui.dp(c, 4), Ui.dp(c, 2));
+        LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT);
+        lp.setMargins(Ui.dp(c, 5), Ui.dp(c, 5), 0, 0);
         addView(label, lp);
 
         loopPaint.setStyle(Paint.Style.STROKE);
         loopPaint.setColor(Ui.MARKER);
         loopPaint.setStrokeCap(Paint.Cap.ROUND);
         loopPaint.setStrokeWidth(Ui.dp(c, 3.2f));
-        tickBg.setColor(0xEBF1F1F1);
+        tickBg.setColor(0x8C000000);
         tickInk.setStyle(Paint.Style.STROKE);
         tickInk.setStrokeWidth(Ui.dp(c, 1.8f));
         tickInk.setStrokeCap(Paint.Cap.ROUND);
         tickInk.setStrokeJoin(Paint.Join.ROUND);
-        tickInk.setColor(0xFF000000);
+        tickInk.setColor(0xFFFFFFFF);
         queuedInk.setColor(Ui.MARKER);
         flagInk.setColor(Ui.MARKER);
         setOnHoverListener(new OnHoverListener() { // S Pen hover: bigger preview
@@ -140,8 +142,8 @@ public class FrameCell extends FrameLayout {
     protected void dispatchDraw(Canvas c) {
         super.dispatchDraw(c);
         float d = Ui.dp(getContext(), 1);
-        if (onPhone) {
-            float r = 8 * d, cx = getWidth() - 4 * d - r, cy = 4 * d + r;
+        if (onPhone) { // a small tick: the exception (most shots stay on the camera until you get them)
+            float r = 9 * d, cx = getWidth() - 5 * d - r, cy = 5 * d + r;
             c.drawCircle(cx, cy, r, tickBg);
             Path t = new Path();
             t.moveTo(cx - 3.6f * d, cy + 0.2f * d);
@@ -152,13 +154,13 @@ public class FrameCell extends FrameLayout {
             float r = 4 * d;
             c.drawCircle(getWidth() - 6 * d - r, 6 * d + r, r, queuedInk);
         }
-        if (flag == 1) { // a pick: a marker dot with a dark star cut, top left
-            float r = 7 * d, cx = 4 * d + r, cy = 4 * d + r;
+        if (flag == 1) { // a pick: a marker dot with a dark star, bottom left
+            float r = 9 * d, cx = 5 * d + r, cy = getHeight() - 5 * d - r;
             c.drawCircle(cx, cy, r, flagInk);
             Path st = new Path();
             for (int k = 0; k < 10; k++) {
                 double ang = Math.PI / 2 + k * Math.PI / 5;
-                float rr = (k % 2 == 0 ? 4.6f : 2f) * d;
+                float rr = (k % 2 == 0 ? 5.4f : 2.3f) * d;
                 float px = cx + (float) Math.cos(ang) * rr, py = cy - (float) Math.sin(ang) * rr;
                 if (k == 0) st.moveTo(px, py); else st.lineTo(px, py);
             }

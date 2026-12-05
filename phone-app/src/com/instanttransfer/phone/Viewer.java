@@ -253,6 +253,8 @@ public class Viewer implements ZoomImageView.Listener {
         });
     }
 
+    Dialog dialog() { return d; }
+
     public void show() {
         a.viewer = this;
         load();

@@ -25,7 +25,7 @@ public class SettingsScreen extends Page {
         g = group("Other");
         add(g, action("Google Photos", "Back up your AlphaLink folders", open("Google Photos")));
         add(g, action("Feedback", "Vibration, screen, speed", open("Feedback")));
-        add(g, action("About", "Version, credits", new Runnable() { public void run() { new About(a).show(); } }));
+        add(g, action("About", "Version, credits", new Runnable() { public void run() { new About(a, SettingsScreen.this).show(); } }));
     }
 
     private Runnable open(final String topic) {
@@ -115,7 +115,11 @@ public class SettingsScreen extends Page {
 
     /** Version and the open-source work AlphaLink builds on. */
     static class About extends Page {
-        About(MainActivity a) { super(a, "About"); }
+        private final Page parent;
+
+        About(MainActivity a) { this(a, null); }
+
+        About(MainActivity a, Page parent) { super(a, "About"); this.parent = parent; }
 
         @Override
         protected void build() {
@@ -133,8 +137,8 @@ public class SettingsScreen extends Page {
             add(g, info("Adobe DNG specification", "The DNG files AlphaLink saves"));
 
             g = group("Development");
-            add(g, command("Capture screens for review", "Renders AlphaLink's screens to images and shares them", new Runnable() {
-                public void run() { close(); ScreenCapture.run(a); }
+            add(g, command("Capture screens for review", "Opens the main screens by itself, the editor and sheets too, and shares them as images. Takes about half a minute", new Runnable() {
+                public void run() { close(); if (parent != null) parent.close(); ScreenCapture.run(a); }
             }));
         }
     }
