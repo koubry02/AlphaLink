@@ -290,6 +290,30 @@ public class ThumbLoader {
         }
     }
 
+    // behind what's on screen: one at a time, so visible thumbnails always go first
+    private final java.util.concurrent.ExecutorService behind = java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    /**
+     * Keeps a shot's thumbnail on the phone and in memory ahead of time: the other shots of a
+     * burst, so swiping through it or its filmstrip shows them at once, even offline later.
+     */
+    public void prefetchThumb(final Photo p) {
+        final String key = key(p, "thumb", 1);
+        if (cache.get(key) != null || !inflight.add(key)) return;
+        behind.execute(new Runnable() {
+            public void run() {
+                try {
+                    if (Library.readThumb(p) == null && !live(p)) return; // nothing to get it from yet
+                    Bitmap b = fetch(p, "thumb", 1); // saved on the phone as it comes from the camera
+                    if (b != null) cache.put(key, b);
+                } catch (Exception ignored) {
+                } finally {
+                    inflight.remove(key);
+                }
+            }
+        });
+    }
+
     /** Loads a preview into the cache ahead of time, so swiping to it shows it at once. */
     public void prefetchPreview(final Photo p, final int maxSide) {
         final String path = "/preview/" + p.path();

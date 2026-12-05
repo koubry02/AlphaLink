@@ -2052,6 +2052,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         boolean sel = selected.contains(p.id), onPhone = store.isPhotoImported(p), live = thumbs.live(p);
         if (stack != null) { // a burst: count on the label, selected/on phone only when all of it is
             badge = stack.size() + " shots  " + badge;
+            for (int i = 1; i < stack.size(); i++) thumbs.prefetchThumb(stack.get(i)); // the rest of the burst, not only its cover
             for (Photo q : stack) {
                 sel &= selected.contains(q.id);
                 onPhone &= store.isPhotoImported(q);

@@ -1,6 +1,5 @@
-# AlphaLink 5.11
+# AlphaLink 5.12
 
 Install the phone app; the camera app only changes its version number.
 
-- **Editor, Back:** Back (button or gesture) now closes the open tool, like its Cancel, instead of leaving the editor. A second Back leaves.
-- **Leaving with changes** asks first: Save a copy, Discard changes, or Keep editing. Nothing is asked when nothing changed since you opened the photo or last saved.
+- **Bursts:** the thumbnails of every shot in a burst are now fetched and kept on the phone, not only the first one. Opening a burst shows all its shots at once, and they stay there after the camera disconnects. They load after what's on screen, so the library stays quick.
