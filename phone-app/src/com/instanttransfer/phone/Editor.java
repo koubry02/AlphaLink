@@ -1789,6 +1789,7 @@ final class Editor {
     }
 
     private float[] downAt;
+    private boolean penPaints;
 
     /** Brush, gradient or oval from a touch on the photo, in Masks. */
     private boolean maskTouch(MotionEvent e) {
@@ -1798,6 +1799,9 @@ final class Editor {
         float[] s = toSource(e.getX(), e.getY());
         int act = e.getActionMasked();
         if (m.type.equals("Brush")) {
+            // once the S Pen has painted, only the pen paints: a finger or palm doesn't
+            if (e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) penPaints = true;
+            else if (penPaints) return false;
             if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
                 boolean pen = e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS;
                 float pressure = pen ? Math.max(0.15f, Math.min(1f, e.getPressure())) : 0.8f;

@@ -2,6 +2,11 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.7
+
+- **Settings:** one list of topics, each with its value: Getting shots, Editing, Gallery, Cameras, Location, Battery, Updates, Backup. Transfer tuning switches are folded under Advanced.
+- **Masks with the S Pen:** once the pen has painted, a finger or palm no longer paints by accident.
+
 ## 5.6
 
 - **Looks:** previews on your photo in groups (For this photo, Favourites, Recent, Film, B&W, Cinematic, Warm, Moody). Tap a look to try it, tap it again for its strength. Long-press for Favourites. Browse all is a grid, with the downloadable packs right under it. With the S Pen, hovering a look shows it on the photo.

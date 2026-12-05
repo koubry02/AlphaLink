@@ -121,7 +121,7 @@ final class ScreenCapture {
                 }
 
                 // pages, drawn whole even when taller than the screen
-                String[] names = { "Settings", "Getting shots", "Editing", "Gallery", "Location", "Connection", "Battery", "Updates",
+                String[] names = { "Settings", "Getting shots", "Editing", "Gallery", "Location", "Connection", "Battery", "Updates", "Google Photos", "Feedback",
                         "Cameras", "Camera Wi-Fi", "Looks", "Look packs", "About" };
                 for (final String name : names) {
                     final Bitmap[] out = { null };

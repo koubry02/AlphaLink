@@ -72,8 +72,8 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [x] Viewer: icon bar, edge swipe to pick or reject, details sheet
 - [x] Editor: seven tools, drag on the photo, Save, undo and redo, RAW or JPG asked at the door (Settings, Editing)
 - [x] Looks: previews on your photo, tap again for strength, favourites, grid browser
-- [ ] S Pen: hover previews, side-button actions, mask brush
-- [ ] Settings: topics with their values, Advanced folded away
+- [x] S Pen: hover previews, side-button actions, mask brush
+- [x] Settings: topics with their values, Advanced folded away
 - [x] Capture screens (Settings, About) walks the app by itself: library, selecting, sheets, viewer, editor, pages
 
 ## Quick wins

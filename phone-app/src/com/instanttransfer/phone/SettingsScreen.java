@@ -11,20 +11,18 @@ public class SettingsScreen extends Page {
 
     @Override
     protected void build() {
-        LinearLayout g = group("Shots");
+        LinearLayout g = group(null);
         add(g, action("Getting shots", a.store.format() + ", " + a.store.folders().toLowerCase(java.util.Locale.ROOT) + " folders", open("Getting shots")));
         add(g, action("Editing", "RAW + JPG shots: " + Editor.sourceSetting(a).toLowerCase(java.util.Locale.ROOT), open("Editing")));
         add(g, action("Gallery", a.store.columns() + " columns, " + a.store.sort().toLowerCase(java.util.Locale.ROOT), open("Gallery")));
-        add(g, action("Location", a.store.opt("location") ? (a.store.opt("stripLocation") ? "On, removed when sharing" : "On") : "Off", open("Location")));
-
-        g = group("Phone and camera");
         int n = Cameras.all(a.store).size();
-        add(g, action("Cameras and connection", n + (n == 1 ? " camera" : " cameras"), open("Connection")));
+        add(g, action("Cameras", n + (n == 1 ? " camera" : " cameras") + (a.store.ssid() == null ? "" : ", Wi-Fi set"), open("Connection")));
+        add(g, action("Location", a.store.opt("location") ? (a.store.opt("stripLocation") ? "On, removed when sharing" : "On") : "Off", open("Location")));
         add(g, action("Battery", a.store.opt("batterySaver") ? "Battery saver on" : "Battery saver off", open("Battery")));
         add(g, action("Updates", "AlphaLink " + Updates.installedVersion(a) + (a.store.opt("autoUpdate") ? ", checks daily" : ""), open("Updates")));
+        add(g, action("Backup", "Google Photos keeps your AlphaLink folders", open("Google Photos")));
 
-        g = group("Other");
-        add(g, action("Google Photos", "Back up your AlphaLink folders", open("Google Photos")));
+        g = group("More");
         add(g, action("Feedback", "Vibration, screen, speed", open("Feedback")));
         add(g, action("About", "Version, credits", new Runnable() { public void run() { new About(a, SettingsScreen.this).show(); } }));
     }
@@ -41,7 +39,7 @@ public class SettingsScreen extends Page {
         private final Page parent;
 
         Topic(MainActivity a, String topic, Page parent) {
-            super(a, topic.equals("Connection") ? "Cameras and connection" : topic);
+            super(a, topic.equals("Connection") ? "Cameras" : topic.equals("Google Photos") ? "Backup" : topic);
             this.topic = topic;
             this.parent = parent;
         }
@@ -110,9 +108,27 @@ public class SettingsScreen extends Page {
             }
         }
 
+        private boolean advanced;
+
+        /** Switches for people who tune transfers; folded away until asked for. */
+        private static final java.util.List<String> ADVANCED = java.util.Arrays.asList(
+                "fastTransfer", "parallel", "compress", "resume", "retry", "bigThumbs", "prefetch", "autoReconnect", "stats");
+
         private void switches(LinearLayout card, String group) {
+            int hidden = 0;
+            for (String[] o : Store.OPTIONS) if (o[3].equals(group) && ADVANCED.contains(o[0])) hidden++;
+            switches(card, group, false);
+            if (hidden == 0) return;
+            if (!advanced) {
+                add(card, action("Advanced", hidden + " more settings", new Runnable() { public void run() { advanced = true; refresh(); } }));
+                return;
+            }
+            switches(group("Advanced"), group, true);
+        }
+
+        private void switches(LinearLayout card, String group, boolean adv) {
             for (final String[] o : Store.OPTIONS) {
-                if (!o[3].equals(group)) continue;
+                if (!o[3].equals(group) || ADVANCED.contains(o[0]) != adv) continue;
                 add(card, toggle(o[1], o[4], a.store.opt(o[0]), new Flip() {
                     public void set(boolean on) {
                         a.store.setOpt(o[0], on);
