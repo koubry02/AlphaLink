@@ -1150,10 +1150,10 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         formatChip.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { chooseFormat(); } });
         dock.addView(formatChip);
         primaryBtn = Ui.primary(this, "Get");
-        primaryBtn.setMinHeight(dp(56));
         primaryBtn.setTextSize(17);
-        primaryBtn.setSingleLine(true);
+        primaryBtn.setSingleLine(true); // sets one line as the minimum height: set the real minimum after it
         primaryBtn.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        primaryBtn.setMinHeight(dp(56));
         primaryBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { primaryClicked(); }
         });
