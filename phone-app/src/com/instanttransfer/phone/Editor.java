@@ -51,6 +51,7 @@ final class Editor {
     private TextView undoBtn, status, compare;
     private String tab = "Tips";
     private EditParams params;
+    private EditParams opened; // as it was when the editor opened
     private int baseQuarter;
     private final List<EditParams> history = new ArrayList<EditParams>();
     private int[] small; // ~256 px copy for analysis, tips and look previews
@@ -76,6 +77,7 @@ final class Editor {
             params = new EditParams();
             params.quarter = baseQuarter;
         }
+        opened = params.copy();
     }
 
     static EditParams saved(MainActivity a, String id) {
@@ -180,7 +182,7 @@ final class Editor {
         m.postRotate(baseQuarter * 90);
         thumbBase = Bitmap.createBitmap(s, 0, 0, smallW, smallH, m, true);
         synchronized (lookThumbs) { lookThumbs.clear(); }
-        AutoEdit.apply(autoBase, small);
+        AutoEdit.apply(autoBase, small, lin);
         tips = tipsFor();
         int[] ms = MaskPainter.size(fw, fh);
         mw = ms[0];
@@ -404,7 +406,8 @@ final class Editor {
 
     private void close() {
         keep();
-        if (small != null && history.size() > 1) AutoEdit.learn(a.store, small, autoBase, params);
+        // learn only from light and colour you set yourself, not from a crop or a look alone
+        if (small != null && history.size() > 1 && AutoEdit.toneChanged(opened, params)) AutoEdit.learn(a.store, small, autoBase, params);
         d.dismiss();
         a.refreshGrid();
     }
@@ -592,43 +595,35 @@ final class Editor {
     private List<Tip> tipsFor() {
         List<Tip> out = new ArrayList<Tip>();
         if (small == null) return out;
-        int[] hist = new int[256];
-        float satSum = 0;
-        int clipped = 0, crushed = 0, n = small.length;
-        for (int q : small) {
-            int r = q >> 16 & 0xFF, g = q >> 8 & 0xFF, b = q & 0xFF;
-            int l = (int) (0.2126f * r + 0.7152f * g + 0.0722f * b);
-            hist[Math.min(255, l)]++;
-            if (Math.max(r, Math.max(g, b)) >= 252) clipped++;
-            if (l <= 6) crushed++;
-            int mx = Math.max(r, Math.max(g, b)), mn = Math.min(r, Math.min(g, b));
-            satSum += mx > 0 ? (mx - mn) / (float) mx : 0;
-        }
-        float med = pct(hist, n, 0.5f), p5 = pct(hist, n, 0.05f), p95 = pct(hist, n, 0.95f), p20 = pct(hist, n, 0.2f);
-        float sat = satSum / n;
-        final EditParams auto = new EditParams();
-        AutoEdit.apply(auto, small);
-        if (clipped > n * 0.02f && params.highlights > -0.3f)
-            out.add(new Tip("Bright parts are losing detail (" + Math.round(clipped * 100f / n) + "% of the photo). Pull the highlights down.",
-                    "Highlights −40", new Runnable() { public void run() { params.highlights = -0.4f; } }));
-        if (med < 70 && params.exposure < 0.3f)
-            out.add(new Tip("The photo is dark overall.", String.format(Locale.US, "Exposure +%.1f", Math.max(0.3f, auto.exposure)),
-                    new Runnable() { public void run() { params.exposure = Math.max(0.3f, auto.exposure); } }));
-        else if (med > 190 && params.exposure > -0.3f)
-            out.add(new Tip("The photo is bright overall.", String.format(Locale.US, "Exposure %.1f", Math.min(-0.3f, auto.exposure)),
-                    new Runnable() { public void run() { params.exposure = Math.min(-0.3f, auto.exposure); } }));
-        if (p20 < 30 && crushed < n * 0.3f && params.shadows < 0.2f)
-            out.add(new Tip("The shadows are deep. Lifting them shows what's in there.", "Shadows +35",
-                    new Runnable() { public void run() { params.shadows = 0.35f; } }));
-        if (p95 - p5 < 120 && params.contrast < 0.15f)
+        // measure the photo as it looks now, with this edit, and compare with what Auto would do
+        ToneSim now = new ToneSim(small, linear);
+        now.render(params);
+        float med = now.pct(0.5f), p10 = now.pct(0.1f), spread = now.pct(0.95f) - now.pct(0.05f);
+        float blown = linear ? now.blown() : now.blownByEdit();
+        final EditParams auto = autoBase;
+        if (blown > 0.02f && auto.highlights < params.highlights - 0.1f)
+            out.add(new Tip("Bright parts are losing detail (" + Math.round(blown * 100) + "% of the photo). Pull the highlights down.",
+                    "Highlights " + signed(auto.highlights * 100), new Runnable() { public void run() { params.highlights = auto.highlights; } }));
+        if (med < 0.28f && auto.exposure > params.exposure + 0.2f)
+            out.add(new Tip("The photo is dark overall.", String.format(Locale.US, "Exposure +%.1f", auto.exposure),
+                    new Runnable() { public void run() { params.exposure = auto.exposure; if (auto.highlights < params.highlights) params.highlights = auto.highlights; } }));
+        else if (med > 0.72f && auto.exposure < params.exposure - 0.2f)
+            out.add(new Tip("The photo is bright overall.", String.format(Locale.US, "Exposure %.1f", auto.exposure),
+                    new Runnable() { public void run() { params.exposure = auto.exposure; } }));
+        if (p10 < 0.06f && auto.shadows > params.shadows + 0.1f)
+            out.add(new Tip("The shadows are deep. Lifting them shows what's in there.", "Shadows " + signed(auto.shadows * 100),
+                    new Runnable() { public void run() { params.shadows = auto.shadows; } }));
+        if (spread < 0.45f && params.contrast < 0.1f)
             out.add(new Tip("The light is flat, so the photo looks a little grey.", "Contrast +20, Clarity +15",
-                    new Runnable() { public void run() { params.contrast = 0.2f; params.clarity = 0.15f; } }));
-        if (Math.abs(auto.temp) > 0.15f || Math.abs(auto.tint) > 0.12f) {
-            String cast = auto.temp > 0.15f ? "yellow-orange" : auto.temp < -0.15f ? "blue" : auto.tint > 0 ? "magenta" : "green";
+                    new Runnable() { public void run() { params.contrast = 0.2f; params.clarity = Math.max(params.clarity, 0.15f); } }));
+        float dt = auto.temp - params.temp, di = auto.tint - params.tint;
+        if (Math.abs(dt) > 0.15f || Math.abs(di) > 0.12f) {
+            // Auto warms a photo that is too blue, and takes green out of one that is too green
+            String cast = Math.abs(dt) >= Math.abs(di) * 1.4f ? (dt > 0 ? "blue" : "yellow-orange") : (di > 0 ? "green" : "magenta");
             out.add(new Tip("There's a " + cast + " cast. Neutral white balance takes it out (keep it if it's the mood you want).", "Fix white balance",
                     new Runnable() { public void run() { params.temp = auto.temp; params.tint = auto.tint; } }));
         }
-        if (sat < 0.18f && sat > 0.04f && params.vibrance < 0.2f)
+        if (now.meanSat() < 0.15f && now.meanSat() > 0.03f && params.vibrance < 0.2f)
             out.add(new Tip("Colours are muted. Vibrance lifts the dull colours and leaves skin alone.", "Vibrance +30",
                     new Runnable() { public void run() { params.vibrance = 0.3f; } }));
         final float tilt = AutoEdit.straighten(rotatedSmall(), thumbBase.getWidth(), thumbBase.getHeight());
@@ -647,17 +642,16 @@ final class Editor {
         return out;
     }
 
+    private static String signed(float v) {
+        int i = Math.round(v);
+        return i > 0 ? "+" + i : i < 0 ? "\u2212" + (-i) : "0";
+    }
+
     private int[] rotatedSmall() {
         int w = thumbBase.getWidth(), h = thumbBase.getHeight();
         int[] px = new int[w * h];
         thumbBase.getPixels(px, 0, w, 0, 0, w, h);
         return px;
-    }
-
-    private static float pct(int[] hist, int n, float f) {
-        int want = (int) (n * f), acc = 0;
-        for (int i = 0; i < 256; i++) { acc += hist[i]; if (acc >= want) return i; }
-        return 255;
     }
 
     private void tipsPanel(LinearLayout col) {
@@ -699,7 +693,7 @@ final class Editor {
         col.addView(h);
         button(actions(col), "Auto edit", true, new Runnable() {
             public void run() {
-                AutoEdit.apply(params, small);
+                AutoEdit.apply(params, small, linear);
                 int n = AutoEdit.applyLearned(a.store, params, small);
                 push(); remember();
                 a.toast(n > 0 ? "Auto edit, adjusted to how you edit similar photos" : "Auto edit applied. It learns from your edits as you go");

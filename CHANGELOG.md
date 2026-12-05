@@ -2,6 +2,14 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## Next
+
+- **Auto edit, rebuilt.** It now checks each step on the photo as the editor will show it, so the sliders stop working against each other. Exposure is set last, so the other sliders can't undo it. Nothing new is pushed to white, including a sky that clips in one colour. Night shots, snow and sunsets keep their mood.
+- **White balance in Auto** only goes by parts of the photo that should be grey. A forest or a sunset is no longer tinted. A blue cast in shade is taken out, and a warm room keeps some warmth.
+- **RAW:** Auto knows the editor shows a RAW brighter and with more contrast. It brings back highlights that look clipped but are still in the file.
+- **Tips:** they read the photo as it looks with your edit and offer Auto's values. They used to offer fixed amounts. The colour cast is named the right way round, so it no longer says "blue" when the photo is orange.
+- **Learning:** Auto learns only from light and colour you change yourself, not from a crop or a look. Earlier learning is reset once.
+
 ## 5.5
 
 - **Camera updates over Wi-Fi, fixed.** The camera app now wraps the new version in Sony's app package format and opens it with the camera's own installer, the way OpenMemories App Store installs apps. No special rights are needed. The installer shows its screen on the camera while it works.

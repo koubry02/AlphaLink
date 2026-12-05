@@ -810,7 +810,9 @@ public final class RawDeveloper {
             sb.put(half(rgb[i * 3] * k)); sb.put(half(rgb[i * 3 + 1] * k)); sb.put(half(rgb[i * 3 + 2] * k)); sb.put((short) 0x3C00);
         }
         bb.position(0);
-        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.RGBA_F16);
+        // tagged as linear light, so measuring it (getPixels gives sRGB) sees what the editor shows
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.RGBA_F16, true,
+                android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.LINEAR_EXTENDED_SRGB));
         b.copyPixelsFromBuffer(bb);
         return b;
     }

@@ -32,3 +32,13 @@ for n in 1000 1048576 2500000; do
   $JAVA -cp out SpkTest out/test.apk out/test.spk
   python3 spk_check.py out/test.apk out/test.spk
 done
+echo "== Auto edit on made-up scenes (phone app; needs RES_JAR, an API 30+ android.jar)"
+if [ -n "$RES_JAR" ]; then
+  PH=../phone-app/src/com/instanttransfer/phone
+  mkdir -p out/auto
+  $JAVAC -nowarn -encoding UTF-8 -cp "$RES_JAR" -d out/auto fakes/com/instanttransfer/phone/Store.java \
+    $PH/EditParams.java $PH/ToneSim.java $PH/AutoEdit.java harness/AutoEditTest.java
+  $JAVA -cp "out/auto:$RES_JAR" com.instanttransfer.phone.AutoEditTest
+else
+  echo "skipped: set RES_JAR"
+fi
