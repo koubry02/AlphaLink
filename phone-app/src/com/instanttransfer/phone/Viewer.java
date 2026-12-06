@@ -38,6 +38,8 @@ public class Viewer implements ZoomImageView.Listener {
     private final List<Photo> items;   // snapshot: the grid may re-filter while the viewer is open
     private boolean jpgOn, rawOn, barsShown = true;
     private boolean fullLoaded, fullLoading;
+    /** Opened on a stack (a burst or similar shots): its shots, else null. */
+    private final java.util.List<Photo> stack;
 
     /** Opens on one burst only: swipe through it to pick the keeper. */
     public Viewer(MainActivity activity, List<Photo> only, int start) {
@@ -52,6 +54,7 @@ public class Viewer implements ZoomImageView.Listener {
         a = activity;
         index = start;
         items = new java.util.ArrayList<Photo>(only != null ? only : a.shown);
+        stack = only != null && only.size() > 1 ? new java.util.ArrayList<Photo>(only) : null;
         String f = a.store.format();
         jpgOn = f.equals(Store.FORMAT_JPG) || f.equals(Store.FORMAT_BOTH);
         rawOn = f.equals(Store.FORMAT_RAW) || f.equals(Store.FORMAT_BOTH);
@@ -359,7 +362,8 @@ public class Viewer implements ZoomImageView.Listener {
         boolean haveJ = a.store.isImported(p.id + ".JPG"), haveR = a.store.isImported(p.id + ".ARW");
         String files = p.hasJpg() && p.hasRaw() ? "RAW + JPG" : p.hasRaw() ? "RAW" : "JPG";
         String here = haveJ && haveR ? "both on phone" : haveJ ? "JPG on phone" : haveR ? "RAW on phone" : a.thumbs.live(p) ? "on the camera" : "on a camera that isn't connected";
-        when.setText(files + " · " + here);
+        String inStack = stack == null ? "" : (index + 1) + " of " + stack.size() + (a.topPick(stack) == p ? " · top pick" : "") + " · ";
+        when.setText(inStack + files + " · " + here);
 
         boolean wantJ = jpgOn && p.hasJpg(), wantR = rawOn && p.hasRaw();
         if (!wantJ && !wantR) { wantJ = p.hasJpg(); wantR = !p.hasJpg(); } // the format asks for a file this shot doesn't have
@@ -410,6 +414,21 @@ public class Viewer implements ZoomImageView.Listener {
         final Photo p = photo();
         final Sheet s = new Sheet(a);
         s.title("More", null, null);
+        if (stack != null) {
+            boolean top = a.topPick(stack) == p;
+            if (!top) s.action(Icon.STAR, "Make this the top pick", "The library shows this one on the stack", Ui.MARKER, new Runnable() {
+                public void run() { s.dismiss(); a.setTopPick(stack, p); a.toast("Top pick of " + stack.size()); }
+            });
+            s.action(Icon.CHECK, "Keep this one only", "Top pick and picked; the other " + (stack.size() - 1) + " are rejected (nothing is deleted)", Ui.TEXT, new Runnable() {
+                public void run() {
+                    s.dismiss();
+                    for (Photo q : stack) a.store.setFlag(q.id, q == p ? 1 : -1);
+                    a.setTopPick(stack, p);
+                    a.toast("Kept 1, rejected " + (stack.size() - 1));
+                    refresh();
+                }
+            });
+        }
         final Uri u = uri(p);
         if (u != null) s.action(Icon.FILE, "Open in Gallery", "The phone's own copy", Ui.TEXT, new Runnable() { public void run() { s.dismiss(); a.openInGallery(u, mime(p)); } });
         if (EditView.latest(a.store, p.id) != null) s.action(Icon.EDIT, "See the edited copies", "Look at and share your saved edits, without the editor", Ui.TEXT,

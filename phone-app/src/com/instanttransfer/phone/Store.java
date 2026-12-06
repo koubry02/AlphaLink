@@ -147,7 +147,7 @@ public class Store {
             {"deleteAfter", "Delete from the camera after saving", "0", "Getting shots", "Only once the copy on the phone is checked and saved. Only the files you got: JPG only leaves the RAW"},
             {"retry", "Retry failed transfers", "1", "Getting shots", ""},
             {"badges", "Show RAW and JPG labels", "1", "Gallery", ""},
-            {"bursts", "Group bursts", "1", "Gallery", "Shots fired in a row become one stack. Tap it to swipe through, long-press to select it all"},
+            {"bursts", "Stack bursts and similar shots", "1", "Gallery", "Shots fired in a row, or taken seconds apart that look alike, become one stack showing the top pick. Tap it to swipe through, long-press to select it all"},
             {"bigThumbs", "Sharper thumbnails", "0", "Gallery", "Uses more of the camera's Wi-Fi"},
             {"tapPreview", "Tap opens the photo", "1", "Gallery", "Off: tap selects"},
             {"swipe", "Swipe between photos", "1", "Gallery", ""},

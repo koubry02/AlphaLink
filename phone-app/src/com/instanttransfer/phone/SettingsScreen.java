@@ -21,6 +21,7 @@ public class SettingsScreen extends Page {
         add(g, action("Battery", a.store.opt("batterySaver") ? "Battery saver on" : "Battery saver off", open("Battery")));
         add(g, action("Updates", "AlphaLink " + Updates.installedVersion(a) + (a.store.opt("autoUpdate") ? ", checks daily" : ""), open("Updates")));
         add(g, action("Backup", "Google Photos keeps your AlphaLink folders", open("Google Photos")));
+        add(g, action("Downloads", "AI models, look packs, space used", new Runnable() { public void run() { new DownloadsPage(a, SettingsScreen.this).show(); } }));
 
         g = group("More");
         add(g, action("Feedback", "Vibration, screen, speed", open("Feedback")));

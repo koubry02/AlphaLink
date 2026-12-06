@@ -33,7 +33,8 @@ public class FrameCell extends FrameLayout {
     private String boundId;
     private int flag;
     private boolean edited;
-    private android.graphics.drawable.Drawable pencil;
+    private android.graphics.drawable.Drawable pencil, check;
+    private Paint stackInk;
 
     private boolean gone;
     private android.graphics.drawable.Drawable phone;
@@ -59,6 +60,19 @@ public class FrameCell extends FrameLayout {
         if (h != hdr) { hdr = h; invalidate(); }
     }
     private final Paint flagInk = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private boolean selectMode;
+    private int stackSize;
+    private final Paint ringInk = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    /** While anything is selected every frame shows its circle, like Google Photos. */
+    public void setSelectMode(boolean on) {
+        if (on != selectMode) { selectMode = on; label.setAlpha(on ? 0f : 1f); invalidate(); }
+    }
+
+    /** A burst or set of similar shots shown as one: a stack mark and the count, top right. */
+    public void setStack(int n) {
+        if (n != stackSize) { stackSize = n; invalidate(); }
+    }
     /** Index in the gallery's list, and the shot shown (for taps and the S Pen). */
     public int position = -1;
     public Photo photo;
@@ -90,6 +104,15 @@ public class FrameCell extends FrameLayout {
         tickInk.setColor(0xFFFFFFFF);
         queuedInk.setColor(Ui.MARKER);
         flagInk.setColor(Ui.MARKER);
+        ringInk.setStyle(Paint.Style.STROKE);
+        ringInk.setStrokeWidth(Ui.dp(c, 1.8f));
+        ringInk.setColor(0xFFFFFFFF);
+        image.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            public void getOutline(android.view.View v, android.graphics.Outline o) {
+                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), selected ? Ui.dp(getContext(), 12) : 0);
+            }
+        });
+        image.setClipToOutline(true);
         setOnHoverListener(new OnHoverListener() { // S Pen hover: bigger preview
             public boolean onHover(android.view.View v, android.view.MotionEvent e) {
                 if (e.getToolType(0) != android.view.MotionEvent.TOOL_TYPE_STYLUS || !(getContext() instanceof MainActivity)) return false;
@@ -127,7 +150,8 @@ public class FrameCell extends FrameLayout {
         if (sel == selected && (drawn == (sel ? 1f : 0f)))
             return;
         selected = sel;
-        float scale = sel ? 0.86f : 1f;
+        image.invalidateOutline();
+        float scale = sel ? 0.84f : 1f;
         if (anim != null) anim.cancel();
         if (!animate) {
             drawn = sel ? 1f : 0f;
@@ -168,8 +192,30 @@ public class FrameCell extends FrameLayout {
     protected void dispatchDraw(Canvas c) {
         super.dispatchDraw(c);
         float d = Ui.dp(getContext(), 1);
+        float stackW = 0;
+        if (stackSize > 1) { // stacked: two offset squares and the count
+            if (stackInk == null) {
+                stackInk = new Paint(Paint.ANTI_ALIAS_FLAG);
+                stackInk.setColor(0xFFFFFFFF);
+                stackInk.setTextSize(11 * d);
+                stackInk.setFakeBoldText(true);
+            }
+            String n = String.valueOf(stackSize);
+            float tw = stackInk.measureText(n), h = 18 * d, w = tw + 26 * d, right = getWidth() - 5 * d, top = 5 * d;
+            stackW = w + 4 * d;
+            c.drawRoundRect(new RectF(right - w, top, right, top + h), h / 2, h / 2, tickBg);
+            Paint sq = new Paint(Paint.ANTI_ALIAS_FLAG);
+            sq.setStyle(Paint.Style.STROKE);
+            sq.setStrokeWidth(1.4f * d);
+            sq.setColor(0xFFFFFFFF);
+            float x0 = right - w + 6 * d, y0 = top + 5 * d;
+            c.drawRoundRect(new RectF(x0 + 2.5f * d, y0 - 1.5f * d, x0 + 10 * d, y0 + 6 * d), 1.5f * d, 1.5f * d, sq);
+            sq.setStyle(Paint.Style.FILL);
+            c.drawRoundRect(new RectF(x0, y0 + 1 * d, x0 + 7.5f * d, y0 + 8.5f * d), 1.5f * d, 1.5f * d, sq);
+            c.drawText(n, x0 + 13 * d, top + h / 2 + 3.8f * d, stackInk);
+        }
         if (onPhone) { // a small tick: the exception (most shots stay on the camera until you get them)
-            float r = 9 * d, cx = getWidth() - 5 * d - r, cy = 5 * d + r;
+            float r = 9 * d, cx = getWidth() - 5 * d - r - stackW, cy = 5 * d + r;
             c.drawCircle(cx, cy, r, tickBg);
             Path t = new Path();
             t.moveTo(cx - 3.6f * d, cy + 0.2f * d);
@@ -178,7 +224,7 @@ public class FrameCell extends FrameLayout {
             c.drawPath(t, tickInk);
         } else if (queued) {
             float r = 4 * d;
-            c.drawCircle(getWidth() - 6 * d - r, 6 * d + r, r, queuedInk);
+            c.drawCircle(getWidth() - 6 * d - r - stackW, 6 * d + r, r, queuedInk);
         }
         if (flag == 1) { // a pick: a marker dot with a dark star, bottom left
             float r = 9 * d, cx = 5 * d + r, cy = getHeight() - 5 * d - r;
@@ -235,10 +281,20 @@ public class FrameCell extends FrameLayout {
             phone.setBounds(Math.round(cx) - h, Math.round(cy) - h, Math.round(cx) + h, Math.round(cy) + h);
             phone.draw(c);
         }
-        if (drawn > 0 && measure != null) {
-            partial.reset();
-            measure.getSegment(0, measure.getLength() * drawn, partial, true);
-            c.drawPath(partial, loopPaint);
+        if (selectMode || drawn > 0) { // Google Photos' circle, top left: a ring, filled with a tick when selected
+            float r = 11 * d, cx = 6 * d + r, cy = 6 * d + r;
+            if (drawn < 1) {
+                c.drawCircle(cx, cy, r, tickBg);
+                c.drawCircle(cx, cy, r, ringInk);
+            }
+            if (drawn > 0) {
+                c.drawCircle(cx, cy, r * (0.6f + 0.4f * drawn), flagInk);
+                if (check == null) check = new Icon(Icon.CHECK, Ui.ON_MARKER, 3);
+                int h = Math.round(6.5f * d);
+                check.setAlpha(Math.round(255 * drawn));
+                check.setBounds(Math.round(cx) - h, Math.round(cy) - h, Math.round(cx) + h, Math.round(cy) + h);
+                check.draw(c);
+            }
         }
     }
 }

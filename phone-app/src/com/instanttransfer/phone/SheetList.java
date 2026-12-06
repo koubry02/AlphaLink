@@ -34,7 +34,103 @@ public class SheetList extends ListView {
                 return true;
             }
         });
-        setFastScrollEnabled(true);
+        setFastScrollEnabled(false); // the system one grabs taps on the right-hand column: ours only answers on its thumb
+        setVerticalScrollBarEnabled(false);
+        thumbInk.setColor(Ui.MARKER);
+        bubbleInk.setColor(Ui.SURFACE);
+        bubbleText.setColor(Ui.TEXT);
+        bubbleText.setTextSize(Ui.dp(a, 15));
+        bubbleText.setFakeBoldText(true);
+        setOnScrollListener(new OnScrollListener() {
+            private int lastPos = -1, lastTop;
+            public void onScrollStateChanged(android.widget.AbsListView v, int state) {}
+            public void onScroll(android.widget.AbsListView v, int first, int visible, int total) {
+                View c = getChildAt(0);
+                if (c == null) return;
+                int top = c.getTop();
+                if (lastPos >= 0) {
+                    int dy = first == lastPos ? lastTop - top : (first > lastPos ? Ui.dp(getContext(), 40) : -Ui.dp(getContext(), 40));
+                    if (dy != 0) { SheetList.this.a.sheetScrolled(dy, first == 0 && top >= getPaddingTop() - 1); wake(); }
+                }
+                lastPos = first;
+                lastTop = top;
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- fast scroller
+
+    private final android.graphics.Paint thumbInk = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+    private final android.graphics.Paint bubbleInk = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+    private final android.graphics.Paint bubbleText = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+    private boolean thumbShown, dragging;
+    private float dragOffset;
+    private final Runnable hideThumb = new Runnable() {
+        public void run() { if (!dragging) { thumbShown = false; invalidate(); } }
+    };
+
+    /** The thumb appears while the sheet moves, then fades after a moment. Only on long sheets. */
+    private void wake() {
+        if ((getLastVisiblePosition() - getFirstVisiblePosition() + 1) * 3 > getCount()) return; // short sheet: no need
+        thumbShown = true;
+        removeCallbacks(hideThumb);
+        postDelayed(hideThumb, 1500);
+        invalidate();
+    }
+
+    private float thumbH() { return Ui.dp(getContext(), 52); }
+    private float trackTop() { return Ui.dp(getContext(), 8); }
+    private float trackBottom() { return getHeight() - getPaddingBottom() - Ui.dp(getContext(), 8); }
+
+    private float fraction() {
+        int range = computeVerticalScrollRange() - computeVerticalScrollExtent();
+        return range <= 0 ? 0 : Math.max(0, Math.min(1, computeVerticalScrollOffset() / (float) range));
+    }
+
+    private float thumbY() { return trackTop() + fraction() * (trackBottom() - trackTop() - thumbH()); }
+
+    private boolean onThumb(float x, float y) {
+        float ty = thumbY(), pad = Ui.dp(getContext(), 14);
+        return thumbShown && x >= getWidth() - Ui.dp(getContext(), 44) && y >= ty - pad && y <= ty + thumbH() + pad;
+    }
+
+    private void dragTo(float y) {
+        float f = (y - dragOffset - trackTop()) / Math.max(1, trackBottom() - trackTop() - thumbH());
+        f = Math.max(0, Math.min(1, f));
+        int n = getCount();
+        if (n == 0) return;
+        int pos = Math.round(f * (n - 1));
+        setSelectionFromTop(pos, 0);
+        invalidate();
+    }
+
+    private String bubbleLabel() {
+        android.widget.ListAdapter ad = getAdapter();
+        if (ad instanceof android.widget.HeaderViewListAdapter) ad = ((android.widget.HeaderViewListAdapter) ad).getWrappedAdapter();
+        if (!(ad instanceof android.widget.SectionIndexer)) return null;
+        android.widget.SectionIndexer si = (android.widget.SectionIndexer) ad;
+        Object[] secs = si.getSections();
+        int pos = getFirstVisiblePosition() - getHeaderViewsCount();
+        if (secs == null || secs.length == 0) return null;
+        int s = si.getSectionForPosition(Math.max(0, pos));
+        return s >= 0 && s < secs.length ? String.valueOf(secs[s]) : null;
+    }
+
+    @Override
+    protected void dispatchDraw(android.graphics.Canvas c) {
+        super.dispatchDraw(c);
+        if (!thumbShown) return;
+        float d = Ui.dp(getContext(), 1), y = thumbY(), w = 6 * d, right = getWidth() - 4 * d;
+        c.drawRoundRect(new android.graphics.RectF(right - w, y, right, y + thumbH()), w / 2, w / 2, thumbInk);
+        if (dragging) {
+            String label = bubbleLabel();
+            if (label != null && label.length() > 0) {
+                float tw = bubbleText.measureText(label), bh = 40 * d, bw = tw + 32 * d;
+                float bx = right - w - 12 * d - bw, by = Math.max(0, y + thumbH() / 2 - bh / 2);
+                c.drawRoundRect(new android.graphics.RectF(bx, by, bx + bw, by + bh), bh / 2, bh / 2, bubbleInk);
+                c.drawText(label, bx + 16 * d, by + bh / 2 + 5 * d, bubbleText);
+            }
+        }
     }
 
     /**
@@ -67,6 +163,24 @@ public class SheetList extends ListView {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent e) {
+        if (dragging || (e.getActionMasked() == MotionEvent.ACTION_DOWN && e.getPointerCount() == 1 && onThumb(e.getX(), e.getY()))) {
+            int act = e.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+                dragging = true;
+                dragOffset = e.getY() - thumbY();
+                removeCallbacks(hideThumb);
+                cancelChildren(e);
+                performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                invalidate();
+            } else if (act == MotionEvent.ACTION_MOVE) {
+                dragTo(e.getY());
+            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                dragging = false;
+                postDelayed(hideThumb, 1200);
+                invalidate();
+            }
+            return true;
+        }
         if (e.getPointerCount() >= 2 && !penSelecting && !fingerSelecting) {
             if (!pinching) { pinching = true; pinchScale = 1f; cancelChildren(e); }
             pinch.onTouchEvent(e);

@@ -175,7 +175,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             nfc.enableForegroundDispatch(this, pi, null, null);
         }
         endIfStale();
-        ui.postDelayed(new Runnable() { public void run() { if (visible) Culling.auto(MainActivity.this, all, stacks.values()); } }, 4000);
+        ui.postDelayed(new Runnable() { public void run() { if (visible) { Culling.auto(MainActivity.this, all, stacks.values()); Similar.scan(MainActivity.this, all); } } }, 4000);
         if (store.opt("background")) bgTicker.run();
         // back in the app and not connected: connect by itself, no tap needed
         if (!userDisconnected && !offline() && !store.opt("background") && store.ssid() != null && store.opt("autoConnect") && !link.isUp() && !link.joining() && !link.isLan()) {
@@ -1011,6 +1011,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     public void onIdle() {
         Culling.auto(this, all, stacks.values()); // new shots get their score
+        Similar.scan(this, all); // and a fingerprint, to stack the ones that look alike
         int shots = sheet.batchShots(), failed = sheet.batchFailed();
         sheet.reset();
         sheet.hide();
@@ -1201,7 +1202,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         });
         snack.addView(open);
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM);
-        slp.setMargins(dp(14), 0, dp(14), dp(86));
+        slp.setMargins(dp(14), 0, dp(14), dp(72));
         snack.setVisibility(View.GONE);
         root.addView(snack, slp);
 
@@ -1379,7 +1380,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
         // top bar: the camera pill (opens the camera sheet), search and settings
         topBar = Ui.row(this);
-        topBar.setPadding(dp(16), dp(8), dp(8), 0);
+        topBar.setPadding(dp(12), dp(2), dp(4), 0);
         pill = Ui.row(this);
         pill.setPadding(dp(12), 0, dp(12), 0);
         pill.setMinimumHeight(dp(40));
@@ -1406,11 +1407,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         View gear = Ui.iconButton(this, Icon.GEAR, Ui.TEXT, "Settings");
         gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { new SettingsScreen(MainActivity.this).show(); } });
         topBar.addView(gear, Ui.lp(dp(48), dp(48)));
-        col.addView(topBar, Ui.lp(Ui.MATCH, dp(56)));
+        col.addView(topBar, Ui.lp(Ui.MATCH, dp(52)));
 
         // selecting: the same place holds Stop selecting, the count and All
         selRow = Ui.row(this);
-        selRow.setPadding(dp(4), dp(8), dp(8), 0);
+        selRow.setPadding(dp(4), dp(2), dp(8), 0);
         View stop = Ui.iconButton(this, Icon.CLOSE, Ui.TEXT, "Stop selecting");
         stop.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { selected.clear(); refreshGrid(); } });
         selRow.addView(stop, Ui.lp(dp(48), dp(48)));
@@ -1427,13 +1428,16 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         });
         selRow.addView(selAll);
         selRow.setVisibility(View.GONE);
-        col.addView(selRow, Ui.lp(Ui.MATCH, dp(56)));
+        col.addView(selRow, Ui.lp(Ui.MATCH, dp(52)));
+
+        // everything below scrolls away with the sheet, like the big gallery apps: only the bar above stays
+        LinearLayout listHead = Ui.column(this);
 
         // title and count on one line
         LinearLayout titleRow = Ui.row(this);
         titleRow.setGravity(Gravity.BOTTOM);
-        titleRow.setPadding(dp(20), dp(10), dp(20), 0);
-        title = Ui.text(this, 30, Ui.TEXT, true);
+        titleRow.setPadding(dp(16), dp(2), dp(16), 0);
+        title = Ui.text(this, 24, Ui.TEXT, true);
         title.setText("Library");
         titleRow.addView(title);
         sub = Ui.text(this, 14, Ui.SECONDARY, false);
@@ -1441,7 +1445,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
         sub.setPadding(dp(10), 0, 0, dp(4));
         titleRow.addView(sub, Ui.weight(1));
-        col.addView(titleRow, Ui.lp(Ui.MATCH, Ui.WRAP));
+        listHead.addView(titleRow, Ui.lp(Ui.MATCH, Ui.WRAP));
 
         // search, when asked for
         searchBox = new android.widget.EditText(this);
@@ -1460,14 +1464,14 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         });
         searchBox.setVisibility(View.GONE);
         LinearLayout.LayoutParams sbl = Ui.lp(Ui.MATCH, dp(44));
-        sbl.setMargins(dp(16), dp(12), dp(16), 0);
+        sbl.setMargins(dp(16), dp(4), dp(16), dp(6));
         col.addView(searchBox, sbl);
 
         // quick views as chips, then filter and sort
         android.widget.HorizontalScrollView chipScroll = new android.widget.HorizontalScrollView(this);
         chipScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout chips = Ui.row(this);
-        chips.setPadding(dp(16), dp(12), dp(16), dp(10));
+        chips.setPadding(dp(16), dp(8), dp(16), dp(8));
         chipAll = quickChip(chips, "All", null);
         chipNew = quickChip(chips, "New", "New");
         chipPicks = quickChip(chips, "Picks", "Picks");
@@ -1478,7 +1482,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         filterBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showFilters(); } });
         chips.addView(filterBtn, Ui.lp(Ui.WRAP, Ui.WRAP));
         chipScroll.addView(chips);
-        col.addView(chipScroll, Ui.lp(Ui.MATCH, Ui.WRAP));
+        listHead.addView(chipScroll, Ui.lp(Ui.MATCH, Ui.WRAP));
 
         // collections: the one shots go into now, then a row of them
         colStrip = Ui.row(this);
@@ -1504,37 +1508,38 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         Ui.haptic(colStrip);
         LinearLayout.LayoutParams csl = Ui.lp(Ui.MATCH, Ui.WRAP);
         csl.setMargins(dp(16), 0, dp(16), dp(8));
-        col.addView(colStrip, csl);
+        listHead.addView(colStrip, csl);
         android.widget.HorizontalScrollView colScroll = new android.widget.HorizontalScrollView(this);
         colScroll.setHorizontalScrollBarEnabled(false);
         colChips = Ui.row(this);
         colChips.setPadding(dp(16), 0, dp(16), dp(10));
         colScroll.addView(colChips);
-        col.addView(colScroll, Ui.lp(Ui.MATCH, Ui.WRAP));
+        listHead.addView(colScroll, Ui.lp(Ui.MATCH, Ui.WRAP));
 
         // first run: how to connect, in the library itself
         firstCard = buildFirstRun();
         LinearLayout.LayoutParams fcl = Ui.lp(Ui.MATCH, Ui.WRAP);
         fcl.setMargins(dp(16), dp(8), dp(16), 0);
-        col.addView(firstCard, fcl);
+        listHead.addView(firstCard, fcl);
 
         grid = new SheetList(this);
         grid.setDivider(null);
         grid.setDividerHeight(0);
-        grid.setPadding(0, 0, 0, dp(110));
+        grid.setPadding(0, 0, 0, dp(84));
         grid.setClipToPadding(false);
         grid.setSelector(new android.graphics.drawable.ColorDrawable(0));
+        grid.addHeaderView(listHead, null, false);
         grid.setAdapter(adapter);
         col.addView(grid, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
 
         // dock: what to get and the one main action, in the thumb zone
         dock = Ui.row(this);
-        dock.setPadding(dp(16), dp(36), dp(16), dp(20));
+        dock.setPadding(dp(12), dp(18), dp(12), dp(10));
         dock.setBackground(new android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[] { 0x00000000, 0xFF000000, 0xFF000000 }));
         formatChip = Ui.text(this, 14, Ui.TEXT, true);
         formatChip.setGravity(Gravity.CENTER);
-        formatChip.setMinHeight(dp(56));
+        formatChip.setMinHeight(dp(48));
         formatChip.setPadding(dp(16), 0, dp(14), 0);
         formatChip.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF),
                 Ui.round(Ui.SURFACE, dp(28)), null));
@@ -1546,10 +1551,10 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         formatChip.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { chooseFormat(); } });
         dock.addView(formatChip);
         primaryBtn = Ui.primary(this, "Get");
-        primaryBtn.setTextSize(17);
+        primaryBtn.setTextSize(16);
         primaryBtn.setSingleLine(true); // sets one line as the minimum height: set the real minimum after it
         primaryBtn.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        primaryBtn.setMinHeight(dp(56));
+        primaryBtn.setMinHeight(dp(48));
         primaryBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { primaryClicked(); }
         });
@@ -2113,7 +2118,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         Photo p = shown.get(pos);
         List<Photo> stack = stacks.get(p.id);
         if (!selected.isEmpty() || !store.opt("tapPreview")) toggle(p);
-        else if (stack != null) new Viewer(MainActivity.this, stack, 0).show(); // swipe through the burst
+        else if (stack != null) new Viewer(MainActivity.this, stack, Math.max(0, stack.indexOf(p))).show(); // swipe through the stack
         else new Viewer(MainActivity.this, pos).show();
     }
 
@@ -2164,12 +2169,23 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         refreshGrid();
     }
 
+    private boolean dockHidden;
+
+    /** The sheet moved by dy (down is positive): the dock slides away going down, back going up or at the top. */
+    void sheetScrolled(int dy, boolean atTop) {
+        if (dock == null || dock.getVisibility() != View.VISIBLE) return;
+        boolean hide = dy > dp(6) && !atTop;
+        boolean show = dy < -dp(6) || atTop;
+        if (hide && !dockHidden) { dockHidden = true; dock.animate().translationY(dock.getHeight()).setDuration(180).start(); }
+        else if (show && dockHidden) { dockHidden = false; dock.animate().translationY(0).setDuration(180).start(); }
+    }
+
     /** Pinch on the sheet: -1 bigger frames, +1 smaller. Keeps the first frame on screen in view. */
     void changeColumns(int delta) {
         int n = Math.max(2, Math.min(7, store.columns() + delta));
         if (n == store.columns()) return;
         int first = -1;
-        int row = grid.getFirstVisiblePosition();
+        int row = Math.max(0, grid.getFirstVisiblePosition() - grid.getHeaderViewsCount());
         for (int i = row; i < rows.size() && first < 0; i++) if (rows.get(i).head == null) first = rows.get(i).from;
         store.setColumns(n);
         refreshGrid();
@@ -2177,7 +2193,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         if (first >= 0)
             for (int i = 0; i < rows.size(); i++) {
                 Row r = rows.get(i);
-                if (r.head == null && first >= r.from && first < r.to) { grid.setSelection(i > 0 && rows.get(i - 1).head != null ? i - 1 : i); break; }
+                if (r.head == null && first >= r.from && first < r.to) { grid.setSelection(grid.getHeaderViewsCount() + (i > 0 && rows.get(i - 1).head != null ? i - 1 : i)); break; }
             }
     }
 
@@ -2203,37 +2219,63 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     }
 
     /**
-     * Shots in a row (consecutive file numbers in one folder, at most 2 s apart: the camera's
-     * clock steps in 2 s) collapse into one stack. Only in date order, where a row means a burst.
+     * Shots that belong together collapse into one stack, like Google Photos:
+     * - a burst: consecutive file numbers in one folder, at most 2 s apart (the camera's clock
+     *   steps in 2 s), three or more;
+     * - similar shots: taken within a few seconds of each other and looking alike (Similar),
+     *   two or more.
+     * Only in date order, where neighbours are moments apart. The stack shows its top pick.
      */
     private void groupBursts() {
         stacks.clear();
         if (!store.opt("bursts") || !dateSort()) return;
         List<Photo> out = new ArrayList<Photo>();
         List<Photo> run = new ArrayList<Photo>();
+        boolean alike = false;
         for (Photo p : shown) {
             if (!run.isEmpty()) {
                 Photo last = run.get(run.size() - 1);
                 int a = number(last), b = number(p);
-                boolean next = a >= 0 && b >= 0 && Math.abs(a - b) == 1 && last.folder.equals(p.folder)
+                boolean burst = a >= 0 && b >= 0 && Math.abs(a - b) == 1 && last.folder.equals(p.folder)
                         && last.cam.equals(p.cam) && Math.abs(last.time - p.time) <= 2000;
-                if (!next) { flushRun(run, out); run = new ArrayList<Photo>(); }
+                boolean similar = !burst && last.cam.equals(p.cam) && Math.abs(last.time - p.time) <= Similar.GAP_MS
+                        && Similar.alike(store, last, p);
+                if (!burst && !similar) { flushRun(run, out, alike); run = new ArrayList<Photo>(); alike = false; }
+                alike |= similar;
             }
             run.add(p);
         }
-        flushRun(run, out);
+        flushRun(run, out, alike);
         shown.clear();
         shown.addAll(out);
     }
 
-    private void flushRun(List<Photo> run, List<Photo> out) {
+    private void flushRun(List<Photo> run, List<Photo> out, boolean alike) {
         if (run.isEmpty()) return;
-        if (run.size() >= 3) { // two shots in a row is usually just two shots
-            out.add(run.get(0));
-            stacks.put(run.get(0).id, run);
+        if (run.size() >= 3 || (alike && run.size() >= 2)) { // two shots in a row is usually just two shots, unless they look alike
+            Photo top = topPick(run);
+            List<Photo> st = new ArrayList<Photo>(run); // in the order taken; the stack opens on its top pick
+            out.add(top);
+            stacks.put(top.id, st);
         } else {
             out.addAll(run);
         }
+    }
+
+    /** The shot a stack shows: the one you made top pick, else a pick, else the best score, else the first. */
+    Photo topPick(List<Photo> run) {
+        for (Photo q : run) if ("1".equals(store.str("top:" + q.id))) return q;
+        for (Photo q : run) if (store.flag(q.id) == 1) return q;
+        Photo best = null;
+        int bs = -1;
+        for (Photo q : run) { int sc = Culling.score(store, q.id); if (sc > bs) { bs = sc; best = q; } }
+        return best != null && bs >= 0 ? best : run.get(0);
+    }
+
+    /** Makes p the shot its stack shows. */
+    void setTopPick(List<Photo> stack, Photo p) {
+        for (Photo q : stack) store.setStr("top:" + q.id, q == p || q.id.equals(p.id) ? "1" : null);
+        refreshGrid();
     }
 
     // ---------------------------------------------------------------- filters
@@ -2634,6 +2676,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         if (primaryBtn == null) return;
         boolean selecting = !selected.isEmpty();
         dock.setVisibility(selecting ? View.GONE : View.VISIBLE);
+        if (selecting && dockHidden) { dockHidden = false; dock.setTranslationY(0); }
         selBar.setVisibility(selecting ? View.VISIBLE : View.GONE);
         formatChip.setText(store.format());
         int queued = importer.queued();
@@ -2732,7 +2775,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         if (v == null) {
             v = Ui.row(this);
             v.setTag("head");
-            v.setPadding(dp(20), dp(14), dp(8), dp(6));
+            v.setPadding(dp(16), dp(14), dp(4), dp(4));
             LinearLayout texts = Ui.column(this);
             t1 = Ui.text(this, 15, Ui.TEXT, true);
             t2 = Ui.text(this, 12.5f, Ui.SECONDARY, false);
@@ -2753,7 +2796,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         String pl = place(sh);
         java.text.SimpleDateFormat day = new java.text.SimpleDateFormat("EEE d MMM", Locale.getDefault());
         java.text.SimpleDateFormat hm = new java.text.SimpleDateFormat("HH:mm", Locale.getDefault());
-        String when = day.format(new java.util.Date(sh.start)) + " · " + partOfDay(sh.start);
+        String when = relativeDay(sh.start, day) + " · " + partOfDay(sh.start);
         t1.setText(title != null ? title : pl != null ? pl : when);
         StringBuilder b = new StringBuilder();
         if (title != null || pl != null) b.append(when).append(" · ");
@@ -2778,6 +2821,23 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         v.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { shootMenu(sh); } });
         v.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View x) { toggleShoot(sh); return true; } });
         return v;
+    }
+
+    /** Today, Yesterday, or the date (with the year when it isn't this year). */
+    private static String relativeDay(long t, java.text.SimpleDateFormat day) {
+        java.util.Calendar now = java.util.Calendar.getInstance(), c = java.util.Calendar.getInstance();
+        c.setTimeInMillis(t);
+        if (now.get(java.util.Calendar.YEAR) == c.get(java.util.Calendar.YEAR)
+                && now.get(java.util.Calendar.DAY_OF_YEAR) == c.get(java.util.Calendar.DAY_OF_YEAR)) return "Today";
+        if (isYesterday(now, c)) return "Yesterday";
+        String d = day.format(new java.util.Date(t));
+        return c.get(java.util.Calendar.YEAR) == now.get(java.util.Calendar.YEAR) ? d : d + " " + c.get(java.util.Calendar.YEAR);
+    }
+
+    private static boolean isYesterday(java.util.Calendar now, java.util.Calendar c) {
+        java.util.Calendar y = (java.util.Calendar) now.clone();
+        y.add(java.util.Calendar.DAY_OF_YEAR, -1);
+        return y.get(java.util.Calendar.YEAR) == c.get(java.util.Calendar.YEAR) && y.get(java.util.Calendar.DAY_OF_YEAR) == c.get(java.util.Calendar.DAY_OF_YEAR);
     }
 
     private static String partOfDay(long t) {
@@ -2824,11 +2884,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         if (row == null) {
             row = Ui.row(this);
             row.setTag("row");
-            row.setPadding(0, 0, 0, dp(3));
+            row.setPadding(0, 0, 0, dp(2));
             for (int k = 0; k < cols; k++) {
                 FrameCell c = new FrameCell(this);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.WRAP, 1);
-                if (k > 0) lp.leftMargin = dp(3);
+                if (k > 0) lp.leftMargin = dp(2);
                 row.addView(c, lp);
             }
         }
@@ -2857,7 +2917,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         boolean sel = selected.contains(p.id), onPhone = store.isPhotoImported(p), live = thumbs.live(p);
         if (stack != null) { // a burst: count on the label, selected/on phone only when all of it is
             badge = stack.size() + " shots  " + badge;
-            for (int i = 1; i < stack.size(); i++) thumbs.prefetchThumb(stack.get(i)); // the rest of the burst, not only its cover
+            for (Photo q : stack) if (q != p) thumbs.prefetchThumb(q); // the rest of the stack, not only its top pick
             for (Photo q : stack) {
                 sel &= selected.contains(q.id);
                 onPhone &= store.isPhotoImported(q);
@@ -2867,6 +2927,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         boolean away = !onPhone && !live && !store.anyImported(p);
         boolean label = stack != null || (store.opt("badges") && !p.badge().equals(commonBadge));
         if (stack != null && !store.opt("badges")) badge = stack.size() + " shots";
+        c.setSelectMode(!selected.isEmpty());
+        c.setStack(stack != null ? stack.size() : 0);
+        if (stack != null) { badge = p.badge(); label = store.opt("badges") && !p.badge().equals(commonBadge); }
         c.bind(p.id, badge, label, sel, onPhone, queued, store.flag(p.id), away);
         c.setEdited(store.str("edit:" + p.id) != null || store.str("versions:" + p.id) != null);
         c.setHdr(store.str("versions:" + p.id) != null && Edits.latestHdr(store, p.id));

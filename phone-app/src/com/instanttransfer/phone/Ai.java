@@ -52,10 +52,62 @@ final class Ai {
     }
 
     /** Downloads a model (about 6 MB for the subject, 4 MB for faces). Blocks; null when done. */
-    static String fetch(Context c, String model) {
-        if (have(c, model)) return null;
-        String url = model.equals(SUBJECT) ? BASE + "interactive_segmenter/magic_touch/float32/latest/magic_touch.tflite"
+    static String fetch(Context c, String model) { return fetch(c, model, false); }
+
+    static String url(String model) {
+        return model.equals(SUBJECT) ? BASE + "interactive_segmenter/magic_touch/float32/latest/magic_touch.tflite"
                 : BASE + "face_landmarker/face_landmarker/float16/latest/face_landmarker.task";
+    }
+
+    /** The files a model is kept as. */
+    static File[] files(Context c, String model) {
+        if (model.equals(FACES)) return new File[] { new File(dir(c), "face_detector.tflite"), new File(dir(c), "face_landmarks_detector.tflite") };
+        return new File[] { new File(dir(c), model) };
+    }
+
+    /** Bytes on the phone, 0 if not downloaded. */
+    static long size(Context c, String model) {
+        long n = 0;
+        for (File f : files(c, model)) n += f.length();
+        return n;
+    }
+
+    /** Removes a model from the phone; it downloads again when a feature needs it. */
+    static synchronized void delete(Context c, String model) {
+        release();
+        for (File f : files(c, model)) f.delete();
+        c.getSharedPreferences("alphalink", 0).edit().remove("model:" + model).apply();
+    }
+
+    /** Lets go of the loaded models (they reload on next use). */
+    static synchronized void release() {
+        for (Interpreter i : new Interpreter[] { subject, detector, landmarks }) if (i != null) try { i.close(); } catch (Throwable ignored) {}
+        subject = detector = landmarks = null;
+    }
+
+    /** What the download server says the model is now (size and date), or null if it can't be asked. */
+    static String remoteVersion(Context c, String model) {
+        try {
+            HttpURLConnection h = Updates.open(c, url(model));
+            h.setRequestMethod("HEAD");
+            int code = h.getResponseCode();
+            String v = code == 200 ? h.getHeaderField("Content-Length") + "/" + h.getHeaderField("Last-Modified") : null;
+            h.disconnect();
+            return v;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** The version downloaded, as remoteVersion said then, or null if unknown. */
+    static String localVersion(Context c, String model) {
+        return c.getSharedPreferences("alphalink", 0).getString("model:" + model, null);
+    }
+
+    /** Downloads a model; again even if it's there when force (an update). Blocks; null when done. */
+    static String fetch(Context c, String model, boolean force) {
+        if (!force && have(c, model)) return null;
+        String url = url(model);
         File part = new File(dir(c), model + ".part");
         try {
             if (Updates.internet(c) == null)
@@ -63,6 +115,7 @@ final class Ai {
             HttpURLConnection h = Updates.open(c, url); // through mobile data or an internet Wi-Fi, not the camera's
             h.setConnectTimeout(15000);
             h.setReadTimeout(30000);
+            String version = h.getHeaderField("Content-Length") + "/" + h.getHeaderField("Last-Modified");
             InputStream in = h.getInputStream();
             FileOutputStream o = new FileOutputStream(part);
             try {
@@ -73,6 +126,7 @@ final class Ai {
                 o.close();
                 in.close();
             }
+            synchronized (Ai.class) { release(); } // an update replaces files a loaded model may use
             if (model.equals(FACES)) { // a .task is a zip of the models it uses
                 ZipInputStream z = new ZipInputStream(new java.io.FileInputStream(part));
                 try {
@@ -94,7 +148,9 @@ final class Ai {
             } else {
                 part.renameTo(new File(dir(c), model));
             }
-            return have(c, model) ? null : "The download was incomplete";
+            if (!have(c, model)) return "The download was incomplete";
+            c.getSharedPreferences("alphalink", 0).edit().putString("model:" + model, version).apply();
+            return null;
         } catch (Throwable t) {
             part.delete();
             android.util.Log.w("AlphaLink", "model download " + model, t);

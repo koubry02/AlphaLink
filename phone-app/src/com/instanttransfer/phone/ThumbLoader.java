@@ -186,6 +186,13 @@ public class ThumbLoader {
     }
 
     /** Any thumbnail of this shot already in memory (the large grid one first), for an instant placeholder. */
+    /** The grid thumbnail now, from the cache, the phone or the camera. Off the main thread; null if none. */
+    public Bitmap thumbNow(Photo p) {
+        Bitmap b = cache.get(key(p, "thumb", 1));
+        if (b != null) return b;
+        try { return fetch(p, "thumb", 1); } catch (Throwable t) { return null; }
+    }
+
     public Bitmap cachedThumb(Photo p) {
         Bitmap b = cache.get(key(p, "preview", 480));
         return b != null ? b : cache.get(key(p, "thumb", 1));
