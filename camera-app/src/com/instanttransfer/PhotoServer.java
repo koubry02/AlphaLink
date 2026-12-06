@@ -270,7 +270,7 @@ public class PhotoServer {
             long utc = parseLong(req.query.get("utc"), -1);
             long tz = parseLong(req.query.get("tz"), Integer.MIN_VALUE);
             if (utc <= 0) { text(out, 400, "utc missing"); return; }
-            JSONObject r = SonyClock.set(utc, (int) tz);
+            JSONObject r = SonyClock.set(ctx, utc, (int) tz);
             Log.i("Clock: " + r);
             json(out, r);
         } else if (p.equals("/api/photos")) {

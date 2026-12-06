@@ -441,7 +441,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                         msg = "Camera clock set: " + cameraClockText();
                     } else {
                         why = r.optString("why", "The camera didn't take the new time");
-                        if (r.has("methods")) android.util.Log.w("AlphaLink", "camera clock: " + r);
+                        android.util.Log.w("AlphaLink", "camera clock: " + r);
+                        StringBuilder d = new StringBuilder(); // what the camera tried, for a screenshot
+                        if (r.has("diag")) d.append(r.optString("diag").trim());
+                        if (r.has("methods")) d.append(d.length() > 0 ? "\n" : "").append("TimeUtil: ").append(r.optJSONArray("methods").join(", ").replace("\"", ""));
+                        if (d.length() > 0) why += ".\n\nWhat the camera did:\n" + (d.length() > 1200 ? d.substring(0, 1200) + "…" : d);
                     }
                 } catch (Exception e) {
                     why = e.getMessage() != null && e.getMessage().contains("404")
@@ -451,7 +455,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 ui.post(new Runnable() {
                     public void run() {
                         if (m != null) toast(m);
-                        else Page.tell(MainActivity.this, "Camera clock not set", w + ".\n\nOn the camera: MENU > Setup (toolbox) > Date/Time Setup.");
+                        else {
+                            int k = w.indexOf("\n\nWhat the camera did:");
+                            String head = k < 0 ? w + "." : w.substring(0, k), tail = k < 0 ? "" : w.substring(k);
+                            Page.tell(MainActivity.this, "Camera clock not set", head + "\n\nOn the camera: MENU > Setup (toolbox) > Date/Time Setup." + tail);
+                        }
                     }
                 });
             }

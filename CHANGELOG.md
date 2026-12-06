@@ -2,6 +2,10 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.36
+
+- **Setting the camera's clock, second way:** the camera's firmware has no clock setting for apps, so AlphaLink now sets the camera's system clock and hardware clock itself, through the same system route it uses to install updates. If the camera's own clock (the one written into photos) doesn't follow at once, switch the camera off and on and connect again. When it doesn't work, the message shows what the camera did, for a screenshot.
+
 ## 5.35
 
 - **Fixed: checking for blur and closed eyes skipped RAW-only shots.** It now looks at whatever is on the phone: the JPG, the RAW's own preview, or, if that can't be read, the developed RAW. The RAW's preview is also read more reliably, so RAW-only shots show sharp in the library and the viewer, and stickers work from them too.

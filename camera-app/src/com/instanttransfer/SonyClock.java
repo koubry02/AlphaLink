@@ -109,16 +109,11 @@ final class SonyClock {
      * included) also sets the camera's time zone when it differs and the firmware can.
      * Returns what happened, for the phone.
      */
-    static JSONObject set(long utcMs, int tzMinutes) {
+    static JSONObject set(android.content.Context ctx, long utcMs, int tzMinutes) {
         JSONObject r = new JSONObject();
         try {
             Method m = setter();
-            if (m == null) {
-                r.put("ok", false);
-                r.put("why", "This camera's firmware has no way for apps to set the clock");
-                r.put("methods", methods());
-                return r;
-            }
+            if (m == null) return rootSet(ctx, utcMs, r);
             if (tzMinutes != Integer.MIN_VALUE && offsetMinutes() != tzMinutes) {
                 Method t = tzSetter();
                 if (t != null) try {
@@ -155,6 +150,64 @@ final class SonyClock {
             } catch (Exception ignored) {}
         }
         return r;
+    }
+
+    /**
+     * No setter for apps: sets the system clock and the hardware clock as the system, through the
+     * same route as installing updates (busybox date and hwclock), then reads Sony's clock again.
+     * Sony's clock may follow at once, or only after the camera restarts. What ran is returned in
+     * "diag", so the phone can show it.
+     */
+    private static JSONObject rootSet(android.content.Context ctx, long utcMs, JSONObject r) throws Exception {
+        r.put("methods", methods());
+        if (ctx == null || !RootExec.available(ctx)) {
+            r.put("ok", false);
+            r.put("why", "This camera's firmware has no way for apps to set the clock, and the system route isn't available"
+                    + (RootExec.lastError() != null ? " (" + RootExec.lastError() + ")" : ""));
+            return r;
+        }
+        java.io.File out = new java.io.File(ctx.getFilesDir(), "clock.txt");
+        out.delete();
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US);
+        f.setTimeZone(TimeZone.getTimeZone("UTC"));
+        String when = f.format(new java.util.Date(utcMs + 1500)); // the bus takes a moment
+        String path = out.getPath();
+        String cmd = "(echo '# before'; date -u; cat /sys/class/rtc/rtc0/since_epoch; ls /dev/rtc* /dev/alarm;"
+                + " echo '# set'; date -u -s '" + when + "'; echo date=$?; hwclock -u -w; echo hwclock=$?;"
+                + " echo '# after'; date -u; cat /sys/class/rtc/rtc0/since_epoch) > " + path + " 2>&1; chmod 666 " + path;
+        int rc = RootExec.run(ctx, cmd);
+        String diag = null;
+        for (int i = 0; i < 60 && rc >= 0; i++) {
+            if (out.exists() && out.length() > 0 && read(out).contains("# after")) { Thread.sleep(300); diag = read(out); break; }
+            Thread.sleep(100);
+        }
+        Thread.sleep(1000);
+        long now = utc();
+        boolean ok = now > 0 && Math.abs(now - utcMs) < 120000;
+        r.put("ok", ok);
+        r.put("via", "system date");
+        r.put("clock", now);
+        r.put("clockTz", offsetMinutes());
+        if (diag != null) r.put("diag", diag.length() > 1500 ? diag.substring(0, 1500) : diag);
+        if (!ok) r.put("why", rc < 0 ? "The system route refused the command (" + rc + ")"
+                : diag == null ? "The system route didn't answer"
+                : "The system clock was set, but the camera's own clock didn't follow yet. Switch the camera off and on, then connect: AlphaLink checks again");
+        return r;
+    }
+
+    private static String read(java.io.File f) {
+        try {
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            try {
+                byte[] b = new byte[(int) Math.min(f.length(), 8192)];
+                int n = in.read(b);
+                return n <= 0 ? "" : new String(b, 0, n, "UTF-8");
+            } finally {
+                in.close();
+            }
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private static Object newCalendar() throws Exception {
