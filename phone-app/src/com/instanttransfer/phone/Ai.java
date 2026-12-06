@@ -149,7 +149,7 @@ final class Ai {
      */
     static void unzip(File zip, File into, String... names) throws java.io.IOException {
         java.util.Set<String> want = new java.util.HashSet<String>(java.util.Arrays.asList(names));
-        java.io.RandomAccessFile f = new java.io.RandomAccessFile(zip, "r");
+        final java.io.RandomAccessFile f = new java.io.RandomAccessFile(zip, "r");
         try {
             long len = f.length();
             int tail = (int) Math.min(len, 65557);
@@ -172,7 +172,7 @@ final class Ai {
             for (int k = 0; k < count && p + 46 <= cd.length; k++) {
                 if (d.getInt(p) != 0x02014b50) break;
                 int method = d.getShort(p + 10) & 0xFFFF;
-                long csize = d.getInt(p + 20) & 0xFFFFFFFFL;
+                final long csize = d.getInt(p + 20) & 0xFFFFFFFFL;
                 int nl = d.getShort(p + 28) & 0xFFFF, el = d.getShort(p + 30) & 0xFFFF, cl = d.getShort(p + 32) & 0xFFFF;
                 long off = d.getInt(p + 42) & 0xFFFFFFFFL;
                 String name = new String(cd, p + 46, nl, "UTF-8");

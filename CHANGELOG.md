@@ -2,6 +2,10 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.43
+
+- **Fixed: 5.42 shipped the 5.41 phone app by mistake.** This is the real fix for the faces and eyes model (see 5.42).
+
 ## 5.42
 
 - **Fixed: the faces and eyes model never finished downloading** ("The download was incomplete"). Its file has a few bytes in front of the packed models, which Android's unpacker refuses; AlphaLink now unpacks it itself. Closed-eye checks work from now on: tap Download in Settings > Downloads, or just check shots again.
