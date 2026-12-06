@@ -433,6 +433,11 @@ public class Importer {
     }
 
     private Uri save(Job job, File part) throws IOException {
+        return save(context, store, job, part);
+    }
+
+    /** Saves a downloaded file where it belongs (its collection's folder, else by the Folders setting). */
+    static Uri save(Context context, Store store, Job job, File part) throws IOException {
         boolean raw = job.ext.equals("ARW");
         // a shot in a collection goes to the collection's folder; one saved while a collection is on joins it
         String col = Collections.of(store, job.id, job.cam, job.time);

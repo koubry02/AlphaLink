@@ -32,6 +32,18 @@ for n in 1000 1048576 2500000; do
   $JAVA -cp out SpkTest out/test.apk out/test.spk
   python3 spk_check.py out/test.apk out/test.spk
 done
+echo "== App store stand-in for installing over USB (phone app; needs RES_JAR)"
+if [ -n "$RES_JAR" ]; then
+  PH=../phone-app/src/com/instanttransfer/phone
+  mkdir -p out/usb
+  $JAVAC -nowarn -encoding UTF-8 -cp "$RES_JAR" -d out/usb fakes/android/util/Base64.java \
+    $PH/UsbPtp.java $PH/SonyUsb.java $PH/PmcaCert.java harness/UsbStoreTest.java
+  head -c 300000 /dev/urandom > out/usb.apk
+  $JAVA -cp "out/usb:$RES_JAR" com.instanttransfer.phone.UsbStoreTest out/usb.apk out/usb.spk | sed 's/^CIC = .*/CIC = (checksum)/'
+  python3 spk_check.py out/usb.apk out/usb.spk
+else
+  echo "skipped: set RES_JAR"
+fi
 echo "== Auto edit on made-up scenes (phone app; needs RES_JAR, an API 30+ android.jar)"
 if [ -n "$RES_JAR" ]; then
   PH=../phone-app/src/com/instanttransfer/phone

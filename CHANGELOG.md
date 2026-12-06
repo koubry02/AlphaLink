@@ -2,6 +2,15 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.45
+
+- **Camera on USB:** plug the camera into the phone with a USB cable (USB-C to Micro-USB, or an OTG adapter) and AlphaLink opens its Camera on USB page (also in Settings). No Wi-Fi involved.
+  - **Pictures:** with the camera's USB Connection set to MTP, the card is read straight away: every shot shows up in the library with its small picture, and "Get new shots" copies what the phone doesn't have yet, as JPG, RAW or both like Get does, into Pictures/AlphaLink.
+  - **Install or update AlphaLink on the camera, no computer needed:** the camera app now comes inside the phone app. The phone switches the camera's USB to app install mode and hands the app to the camera's own installer, the way Sony-PMCA-RE does. Works in MTP and Mass Storage mode, so it also does the very first install.
+  - **Camera details:** firmware, battery, free space on the card, lens firmware.
+  - **Free up the card:** deletes from the card only the files this phone has.
+  - **Turn the camera off** from the phone.
+
 ## 5.44
 
 - **Fixed: 5.42 and 5.43 shipped with the wrong version number in the phone app**, so it kept offering an update. Same fixes as 5.42: the faces and eyes model downloads and unpacks properly.

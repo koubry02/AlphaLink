@@ -54,7 +54,7 @@ Curious about the details? [docs/how-it-works.md](docs/how-it-works.md) covers t
 | --- | --- |
 | **Camera** | Sony α5100 (ILCE-5100). Other Sony cameras that run PlayMemories Camera Apps may work, but haven't been tried. |
 | **Phone** | Android 12 or newer, with NFC. Developed on a Galaxy S25 Ultra running Android 17. |
-| **Computer** | Windows, macOS or Linux, once, to install the camera app over USB. |
+| **Cable** | A USB cable from the phone to the camera (USB-C to Micro-USB, or an OTG adapter), once, to install the camera app. Or a computer with Windows, macOS or Linux. |
 
 ## Install
 
@@ -62,7 +62,11 @@ Download both APKs from the [Releases](../../releases) page.
 
 ### On the camera
 
-Sony closed its app store, but the camera can still install apps with community tools.
+Sony closed its app store, but the camera's own installer still takes apps over USB.
+
+**With the phone (no computer):** install the phone app first (below), then plug the camera into the phone with a USB cable and turn the camera on. Android offers to open AlphaLink; accept, then tap **Install or update AlphaLink** on the Camera on USB page (also in Settings). The camera switches its USB to app install mode and shows the installer's progress. Keep the cable in until the phone says it's done. Then do step 3 below.
+
+**With a computer:**
 
 1. Install [PMCA-RE RELOADED](https://github.com/masterflai/pmca-re-reloaded) on your computer.
 2. Connect the camera by USB. In PMCA-RE RELOADED, open **Apps**, choose **Install app** and pick `AlphaLink-camera.apk`. On Windows the tool may ask you to install a USB driver first; follow its prompt.
@@ -109,6 +113,7 @@ If NFC doesn't work, tap **Enter Wi-Fi details** on the phone and type what the 
 - **The phone app replaces Imaging Edge Mobile,** for the reason under [Install](#on-the-phone).
 - **DNG files are about 48 MB** each for now, because they're stored uncompressed.
 - **Camera updates over Wi-Fi** work from 5.5 on: the phone sends the new camera app, and the camera's own installer puts it in, the way OpenMemories App Store does. The camera shows the installer's screen while it works. Versions 5.3 and 5.4 couldn't update this way, so install 5.5 on the camera once with the computer; later versions then arrive over Wi-Fi.
+- **Camera on USB** (Settings, or just plug the camera in): with the camera's USB Connection set to MTP, the card's shots show up in the library with their small pictures, and **Get new shots** on that page copies them over the cable, faster than Wi-Fi and with no Wi-Fi at all. The page also shows the battery, free space on the card and the lens firmware, frees up the card (deletes only files the phone has), turns the camera off, and installs or updates AlphaLink on the camera in any USB mode. The phone powers the camera through the cable.
 - **Send as you shoot** (Settings > Getting shots): the phone hands the camera its own hotspot, or your home Wi-Fi, and each new shot arrives while you keep shooting. The camera only sees 2.4 GHz WPA2 networks.
 
 ## Build it yourself
@@ -151,6 +156,7 @@ AlphaLink stands on the work of others:
 
 - [OpenMemories](https://github.com/ma1co) and [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) by ma1co, who opened Sony cameras to custom apps.
 - [OpenMemories App Store](https://github.com/ma1co/OpenMemories-AppStore) by ma1co, which showed how to hand an app to the camera's own installer. Camera updates over Wi-Fi use its app package format.
+- Installing on the camera over USB from the phone is Sony-PMCA-RE's method (MIT licence), ported to Android, with its local test certificate.
 - [PMCA-RE RELOADED](https://github.com/masterflai/pmca-re-reloaded), the installer that works today.
 - Dave Coffin's dcraw, for how Sony's compressed RAW and encrypted white balance are laid out. [LibRaw](https://www.libraw.org) was used to check AlphaLink's RAW decoding bit for bit.
 

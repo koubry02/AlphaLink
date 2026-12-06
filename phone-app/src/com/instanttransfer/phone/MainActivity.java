@@ -56,6 +56,10 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     CameraLink link;
     Importer importer;
     ThumbLoader thumbs;
+    /** The Camera on USB page while it is open. */
+    UsbPage usbPage;
+    /** The USB camera the page was last opened for, so closing it doesn't bring it back. */
+    private String usbSeen;
     final Handler ui = new Handler();
 
     // screens
@@ -175,6 +179,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             nfc.enableForegroundDispatch(this, pi, null, null);
         }
         endIfStale();
+        checkUsb();
         ui.postDelayed(new Runnable() { public void run() { if (visible) { Culling.auto(MainActivity.this, all, stacks.values()); Similar.scan(MainActivity.this, all); } } }, 4000);
         if (store.opt("background")) bgTicker.run();
         // back in the app and not connected: connect by itself, no tap needed
@@ -201,6 +206,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         super.onNewIntent(intent);
         setIntent(intent);
         if (INSTALLED.equals(intent.getAction())) { installResult(intent); return; }
+        if (android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())) { openUsb(); return; }
         handleNfc(intent);
     }
 
@@ -3491,6 +3497,34 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     void showCameras() {
         new Pages.CamerasPage(this).show();
+    }
+
+    /** Opens the Camera on USB page (or brings it up to date). */
+    void openUsb() {
+        android.hardware.usb.UsbDevice dev = UsbCamera.find((android.hardware.usb.UsbManager) getSystemService(USB_SERVICE));
+        if (dev != null) usbSeen = dev.getDeviceName();
+        if (usbPage != null) { usbPage.look(); return; }
+        usbPage = new UsbPage(this);
+        usbPage.show();
+    }
+
+    /** A Sony camera plugged in while AlphaLink was open: show what it can do, once per plug-in. */
+    private void checkUsb() {
+        try {
+            android.hardware.usb.UsbDevice dev = UsbCamera.find((android.hardware.usb.UsbManager) getSystemService(USB_SERVICE));
+            if (dev == null) { usbSeen = null; return; }
+            if (usbPage == null && UsbCamera.isSony(dev) && !dev.getDeviceName().equals(usbSeen)) openUsb();
+        } catch (Throwable ignored) {}
+    }
+
+    /** The kept lists changed (a card read over USB): show them. */
+    void libraryChanged() {
+        all = new ArrayList<Photo>(Library.loadAll(store));
+        everListed = everListed || !all.isEmpty();
+        refreshGrid();
+        if (viewer != null) viewer.refresh();
+        Culling.auto(this, all, stacks.values());
+        Similar.scan(this, all);
     }
 
     void forgetCamera(String id) {

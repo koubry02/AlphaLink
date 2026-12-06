@@ -21,6 +21,7 @@ public class SettingsScreen extends Page {
         add(g, action("Battery", a.store.opt("batterySaver") ? "Battery saver on" : "Battery saver off", open("Battery")));
         add(g, action("Updates", "AlphaLink " + Updates.installedVersion(a) + (a.store.opt("autoUpdate") ? ", checks daily" : ""), open("Updates")));
         add(g, action("Backup", "Google Photos keeps your AlphaLink folders", open("Google Photos")));
+        add(g, action("Camera on USB", "Pictures, installing AlphaLink on the camera, camera details. With a cable, no Wi-Fi", new Runnable() { public void run() { a.openUsb(); } }));
         add(g, action("Downloads", "AI models, look packs, space used", new Runnable() { public void run() { new DownloadsPage(a, SettingsScreen.this).show(); } }));
 
         g = group("More");
@@ -244,7 +245,7 @@ public class SettingsScreen extends Page {
                 }
             }));
             g = group("Built on");
-            add(g, info("OpenMemories and Sony-PMCA-RE", "Running apps on Sony cameras, and how OpenMemories Tweak turns on Wi-Fi"));
+            add(g, info("OpenMemories and Sony-PMCA-RE (MIT)", "Running apps on Sony cameras, how OpenMemories Tweak turns on Wi-Fi, and installing apps on the camera over USB"));
             add(g, info("OpenMemories App Store", "How the camera's own installer is given an app, used for camera updates over Wi-Fi"));
             add(g, info("dcraw and LibRaw", "How Sony RAW files are read, and the white-balance data inside them"));
             add(g, info("Adobe DNG specification", "The DNG files AlphaLink saves"));

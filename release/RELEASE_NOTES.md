@@ -1,6 +1,7 @@
-# AlphaLink 5.44
+# AlphaLink 5.45
 
-Install the phone app; the camera app only changes its version number.
+- **Camera on USB:** plug the camera into the phone with a USB cable and AlphaLink opens its Camera on USB page (also in Settings). With the camera's USB Connection on MTP, the card's shots show up in the library and "Get new shots" copies them over the cable, no Wi-Fi.
+- **Install or update AlphaLink on the camera from the phone, no computer needed.** The camera app now comes inside the phone app and goes to the camera's own installer over the cable, in MTP or Mass Storage mode.
+- Camera details (firmware, battery, free space, lens), free up the card (only files the phone has), and turn the camera off, all over the cable.
 
-- **Fixed: the faces and eyes model never finished downloading** ("The download was incomplete"). Its file has a few bytes in front of the packed models, which Android's unpacker refuses; AlphaLink now unpacks it itself. Closed-eye checks work from now on: tap Download in Settings > Downloads, or just check shots again.
-- 5.42 and 5.43 had the wrong version number in the phone app; this one is right.
+Install both APKs: the phone app first, then the camera app over USB from the phone, or with a computer as before.

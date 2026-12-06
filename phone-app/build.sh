@@ -15,7 +15,12 @@ if [ ! -f "$RES_JAR" ]; then echo "Missing android.jar for API 30+ (set RES_JAR)
 $JAVAC -nowarn -Xlint:-options -source 1.7 -target 1.7 -encoding UTF-8 -bootclasspath "$RES_JAR" -cp "$(ls libs/*.jar | tr '\n' ':')" -d $OUT/classes $(find src -name '*.java')
 # libs/: LiteRT, the TensorFlow Lite runtime (Apache 2.0) for the on-device models: its jars go into the dex, its .so files into lib/
 dalvik-exchange --dex --min-sdk-version=24 --output=$OUT/dex/classes.dex $OUT/classes libs/*.jar
-aapt package -f -M AndroidManifest.xml -S res -I "$RES_JAR" -F $OUT/unaligned.apk -0 arsc
+# The camera app goes inside, so the phone can install it on the camera over USB with no internet.
+# Build camera-app first (or set CAMERA_APK); without it, the phone downloads the camera app instead.
+CAMERA_APK=${CAMERA_APK:-../camera-app/build/AlphaLink-camera.apk}
+mkdir -p $OUT/assets
+if [ -f "$CAMERA_APK" ]; then cp "$CAMERA_APK" $OUT/assets/AlphaLink-camera.apk; else echo "No camera APK to bundle ($CAMERA_APK)"; fi
+aapt package -f -M AndroidManifest.xml -S res -A $OUT/assets -I "$RES_JAR" -F $OUT/unaligned.apk -0 arsc -0 apk
 (cd $OUT/dex && aapt add ../unaligned.apk classes.dex >/dev/null)
 (cd libs && aapt add ../$OUT/unaligned.apk $(find lib -name '*.so') >/dev/null)
 zipalign -f -p 4 $OUT/unaligned.apk $OUT/aligned.apk
