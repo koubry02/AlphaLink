@@ -1,9 +1,8 @@
-# AlphaLink 5.39
+# AlphaLink 5.40
 
-Install both: the camera app only changes its hint about the N mark.
+Install both: the camera app is the one that now catches its errors.
 
-- **Delete from this phone:** Delete now asks where: from this phone (the JPG and RAW AlphaLink saved, your phone's own pictures included), from the camera, or both. Edited copies stay. Android asks once to confirm files AlphaLink didn't save itself. Works without the camera.
-- **Take out of AlphaLink:** shots that are no longer on the camera's card and were never saved can be taken out of the library; the files, if any, are left alone. Delete no longer says to connect when there's nothing on the camera.
-- **Work offline:** the camera menu has "Work offline" (or "Disconnect and work offline"), and the joining screen has "Work offline: stop trying to connect". AlphaLink then stops looking for the camera until you tap Connect, so you can view and edit in peace. The camera pill shows "offline".
-- **The library refreshes by itself:** when the camera's card changes (shots taken, deleted or the card swapped), the phone lists it again without a tap.
-- **N mark:** the camera's N mark doesn't answer while AlphaLink (or any camera app) is open on the camera; that's the camera's firmware. Tap it with AlphaLink closed, or, if it's already open on the camera, just open AlphaLink on the phone: it connects by itself. The camera and phone now say so.
+- **The camera app no longer goes down on an error.** Any error inside AlphaLink on the camera is now caught: the screen says "AlphaLink hit a problem and kept going" (Trash still exits), the transfer servers keep answering, and the Send as you shoot part on the camera keeps running or stops cleanly. If an error hits before the screen is up, AlphaLink closes quietly instead of leaving Android's "has stopped" box, which can't be closed on the camera.
+- **Switching the camera off is never held up by AlphaLink:** saying bye to the phone now takes under a second, all phones at once.
+- **See what went wrong:** errors the camera caught are kept in a small log. The camera's details page on the phone shows the last one; tap it to read or copy the log.
+- **Fixed: the face model didn't download while connected to the camera.** The download went through the camera's Wi-Fi, which has no internet. It now uses mobile data or a Wi-Fi with internet, like updates do, and says so when there's none. Shots checked before the model arrived get their eyes checked later by themselves.

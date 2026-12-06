@@ -119,12 +119,15 @@ final class Background {
     /** Asks a running service to stop. It turns Wi-Fi off unless keepWifi. */
     static void stop() { stop(false); }
 
-    static void stop(boolean keepWifi) {
+    static void stop(boolean keepWifi) { stop(keepWifi, 400, 1500); }
+
+    /** As stop, with the given timeouts. Never throws. */
+    static void stop(boolean keepWifi, int connectMs, int readMs) {
         try {
             HttpURLConnection c = (HttpURLConnection) new URL("http://127.0.0.1:" + PhotoServer.PORT + "/api/stop" + (keepWifi ? "?wifi=keep" : "")).openConnection();
-            c.setConnectTimeout(400);
-            c.setReadTimeout(1500);
+            c.setConnectTimeout(connectMs);
+            c.setReadTimeout(readMs);
             c.getInputStream().close();
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 }

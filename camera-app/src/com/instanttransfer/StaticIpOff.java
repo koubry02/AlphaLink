@@ -13,7 +13,7 @@ public class StaticIpOff extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (Intent.ACTION_SHUTDOWN.equals(intent.getAction())) {
-            Background.stop(true); // switching off: the background part says bye, so the phone goes back to normal at once
+            Background.stop(true, 200, 500); // switching off: the background part says bye, so the phone goes back to normal at once. Short: never hold up switching off
             return;
         }
         try {

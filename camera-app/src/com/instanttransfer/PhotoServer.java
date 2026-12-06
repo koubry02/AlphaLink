@@ -39,6 +39,7 @@ import java.util.zip.DeflaterOutputStream;
  *   POST /api/update                  body: a new AlphaLink camera APK; installs it if the camera allows
  *   GET /api/updatelog                the last update's outcome and the system install log (diagnostics)
  *   GET /api/stop                     background mode: stop and turn Wi-Fi off
+ *   GET /api/crashlog                 errors AlphaLink caught on the camera (diagnostics)
  *   GET /thumb/FOLDER/BASE            small JPEG (embedded thumbnail)
  *   GET /preview/FOLDER/BASE          ~1616x1080 JPEG (embedded preview, falls back to full JPG)
  *   GET /file/FOLDER/NAME.JPG|.ARW    original file; supports Range and adaptive deflate
@@ -109,9 +110,11 @@ public class PhotoServer {
                                 handle(s);
                             }
                         });
-                    } catch (IOException e) {
-                        if (running)
-                            Log.e("accept failed", e);
+                    } catch (Throwable e) { // never let the server's thread die: the camera would stop answering
+                        if (running) {
+                            Guard.record("accept", e);
+                            try { Thread.sleep(100); } catch (InterruptedException ignored) {}
+                        }
                     }
                 }
             }
@@ -166,15 +169,23 @@ public class PhotoServer {
                 String conn = req.headers.get("connection");
                 k[0] = req.version11 ? (conn == null || !conn.equalsIgnoreCase("close")) : (conn != null && conn.equalsIgnoreCase("keep-alive"));
                 k[1] = false;
-                route(req, in, out);
+                try {
+                    route(req, in, out);
+                } catch (IOException e) {
+                    throw e;
+                } catch (Throwable e) { // a bug or out of memory: answer with the error, keep serving
+                    Guard.record("request " + req.path, e);
+                    try { text(out, 500, "Camera error: " + e); } catch (Throwable ignored) {}
+                    return;
+                }
                 out.flush();
                 if (!k[0] || k[1])
                     return;
             }
         } catch (SocketException e) {
             // phone went away; normal
-        } catch (Exception e) {
-            Log.e("request failed", e);
+        } catch (Throwable e) {
+            Guard.record("request", e);
         } finally {
             try { socket.close(); } catch (IOException ignored) {}
         }
@@ -249,6 +260,10 @@ public class PhotoServer {
             SonyClock.describe(o); // the clock written into photos
             o.put("version", appVersion);
             o.put("versionName", appVersionName);
+            if (Guard.last() != null) { // an error AlphaLink caught on the camera, for the phone to show
+                o.put("problem", Guard.last());
+                o.put("problemAt", Guard.lastAt());
+            }
             if (ctx != null) {
                 String[] u = Updater.status(ctx);
                 if (u != null) {
@@ -312,6 +327,8 @@ public class PhotoServer {
                 o.put("log", Updater.rootLog(ctx));
             }
             json(out, o);
+        } else if (p.equals("/api/crashlog")) {
+            text(out, 200, Guard.read());
         } else if (p.equals("/api/dbprobe")) {
             json(out, Avindex.probe(ctx));
         } else if (p.startsWith("/thumb/") || p.startsWith("/preview/")) {

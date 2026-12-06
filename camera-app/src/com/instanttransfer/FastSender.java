@@ -94,8 +94,9 @@ public class FastSender {
                 }
             } catch (IOException e) {
                 if (running) Log.e("ALX receive", e);
-            } catch (RuntimeException e) {
-                Log.e("ALX bad packet", e);
+            } catch (Throwable e) { // a bad packet or out of memory: drop it and keep listening
+                Guard.record("fast transfer", e);
+                if (e instanceof OutOfMemoryError) try { Thread.sleep(200); } catch (InterruptedException ignored) {}
             }
         }
     }

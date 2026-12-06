@@ -302,6 +302,15 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
 
         screen = new StatusScreen(this);
         setContentView(screen.view());
+        Guard.install(getFilesDir(), true); // also done by App; here in case the system skipped it
+        Guard.onScreenError = new Runnable() {
+            public void run() {
+                problem = null;
+                last = "Error caught: " + Guard.last();
+                screen.setStatus(StatusScreen.BAD, "AlphaLink hit a problem and kept going. Trash: exit");
+                screen.setActivity(last, -1);
+            }
+        };
 
         wifiManager = (WifiManager) getSystemService(Context.WIFI_SERVICE);
         directManager = (DirectManager) getSystemService(DirectManager.WIFI_DIRECT_SERVICE);
@@ -476,6 +485,12 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
     }
 
     @Override
+    protected void onDestroy() {
+        Guard.onScreenError = null;
+        super.onDestroy();
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         resumed = false;
@@ -489,11 +504,10 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
         ui.removeCallbacks(idleCheck);
         ui.removeCallbacks(undim);
         setDim(false);
-        scanHandler.removeCallbacks(scanLoop);
-        scanThread.quit();
-        server.stop();
-        fast.stop();
-        unregisterReceiver(directReceiver);
+        if (scanHandler != null) scanHandler.removeCallbacks(scanLoop);
+        if (scanThread != null) scanThread.quit();
+        Guard.run("server stop", new Runnable() { public void run() { server.stop(); fast.stop(); } });
+        try { unregisterReceiver(directReceiver); } catch (Throwable ignored) {} // not registered if phone mode failed half-way
         if (!background) onWifi(new Runnable() {
             public void run() {
                 directManager.setDirectEnabled(false);

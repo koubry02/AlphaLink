@@ -58,18 +58,54 @@ public final class BackgroundMain {
     }
 
     public static void main(String[] args) {
+        java.io.File files = new java.io.File("/data/data/com.instanttransfer.camera/files");
+        Guard.install(files.isDirectory() ? files : null, false); // an error ends its own thread, never this process
+        try {
+            run(args);
+        } catch (Throwable t) { // something went badly wrong: stop cleanly rather than linger half-working
+            Guard.record("background", t);
+            stop("error: " + t);
+        }
+    }
+
+    /** Says the same thing to every phone at once, waiting at most ms in all: stopping must never hang. */
+    static void helloAll(final String what, long ms) {
+        String[] ps = phones;
+        if (ps == null || ps.length == 0) return;
+        Thread[] ts = new Thread[ps.length];
+        for (int i = 0; i < ps.length; i++) {
+            final String p = ps[i];
+            ts[i] = new Thread(new Runnable() { public void run() { try { hello(p, what); } catch (Throwable ignored) {} } }, "hello");
+            ts[i].setDaemon(true);
+            ts[i].start();
+        }
+        long end = System.currentTimeMillis() + ms;
+        for (Thread t : ts) {
+            long left = end - System.currentTimeMillis();
+            if (left <= 0) break;
+            try { t.join(left); } catch (InterruptedException ignored) {}
+        }
+    }
+
+    private static void run(String[] args) {
         long idleMs = (args.length > 0 ? parse(args[0], 10) : 10) * 60000L;
         if (args.length > 1 && !args[1].equals("-")) phones = args[1].split(",");
         Log.i("Background: starting, idle stop after " + idleMs / 60000 + " min");
         Runtime.getRuntime().addShutdownHook(new Thread() { // the camera switching off: tell the phone
             public void run() {
-                if (stopping || phones == null) return;
-                for (String p : phones) try { hello(p, "bye"); } catch (Throwable ignored) {}
+                if (stopping) return;
+                helloAll("bye", 800); // the camera waits for this hook: keep it short
             }
         });
 
         final CardScanner scanner = new CardScanner();
-        while (!scanner.scan()) sleep(2000);
+        for (int i = 0; ; i++) { // the card may not be readable yet; give up after 5 minutes
+            boolean ok = false;
+            try { ok = scanner.scan(); } catch (Throwable t) { Guard.record("background first scan", t); }
+            if (ok) break;
+            if (i > 150) { stop("the card can't be read"); return; }
+            sleep(2000);
+        }
 
         PhotoServer.Listener http = new PhotoServer.Listener() {
             public void onTransfer(String name, long bytes, long millis, boolean compressed) { lastActivity = System.currentTimeMillis(); }
@@ -95,8 +131,10 @@ public final class BackgroundMain {
         try {
             server.start();
             fast.start();
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.e("Background: ports busy, another copy is running", e);
+            server.stop();
+            fast.stop();
             System.exit(0);
         }
 
@@ -121,6 +159,7 @@ public final class BackgroundMain {
                 gen = g;
                 lastActivity = System.currentTimeMillis(); // a new shot keeps the service alive
             }
+            if (stopping) break;
             long last = Math.max(lastActivity, server.lastRequestAt);
             if (System.currentTimeMillis() - last > idleMs)
                 stop("idle for " + idleMs / 60000 + " min");
@@ -134,7 +173,7 @@ public final class BackgroundMain {
             s = new DatagramSocket();
             s.setBroadcast(true);
             InetAddress all = InetAddress.getByName("255.255.255.255");
-            while (!stopping) {
+            while (!stopping) try {
                 byte[] msg = ("ALPHALINK 2 " + Build.MODEL + " " + scanner.getGeneration()).getBytes("UTF-8");
                 try { // on a phone's hotspot the phone is the router: tell it directly too
                     InetAddress gw = gateway();
@@ -151,8 +190,11 @@ public final class BackgroundMain {
                         hello(p, String.valueOf(scanner.getGeneration()));
                     }
                 sleep(2000);
+            } catch (Throwable t) { // keep announcing whatever happens
+                Guard.record("beacon", t);
+                sleep(2000);
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.e("Background beacon", e);
         } finally {
             if (s != null) s.close();
@@ -184,7 +226,7 @@ public final class BackgroundMain {
         stopping = true;
         Log.i("Background: stopping, " + why);
         PhotoServer sv = server;
-        for (String p : phones) hello(p, "bye"); // the phone ends Send as you shoot and connects the usual way
+        try { helloAll("bye", 2500); } catch (Throwable ignored) {} // the phone ends Send as you shoot and connects the usual way
         try { // back to asking networks for an address (the app does it too when it opens)
             Runtime.getRuntime().exec(new String[] { "am", "broadcast", "-a", "com.instanttransfer.STATIC_IP_OFF" }); // no waiting: stopping must never hang
         } catch (Throwable t) {

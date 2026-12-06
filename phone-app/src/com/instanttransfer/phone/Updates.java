@@ -47,18 +47,30 @@ final class Updates {
         try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; } catch (Exception e) { return "0"; }
     }
 
+    /**
+     * A network that really reaches the internet (Android checked it): never the camera's Wi-Fi,
+     * which has none. Null if there's no such network right now.
+     */
+    static Network internet(Context c) {
+        ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return null;
+        Network bound = cm.getBoundNetworkForProcess();
+        Network act = cm.getActiveNetwork();
+        if (act != null && !act.equals(bound) && ok(cm, act)) return act;
+        for (Network k : cm.getAllNetworks()) if (!k.equals(bound) && ok(cm, k)) return k;
+        return null;
+    }
+
+    private static boolean ok(ConnectivityManager cm, Network n) {
+        android.net.NetworkCapabilities cap = cm.getNetworkCapabilities(n);
+        return cap != null && cap.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                && cap.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+    }
+
     /** The internet network, not the camera's Wi-Fi the app is bound to. */
     static HttpURLConnection open(Context c, String url) throws Exception {
         ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
-        Network n = cm.getActiveNetwork();
-        Network bound = cm.getBoundNetworkForProcess();
-        if (n != null && n.equals(bound)) n = null;
-        if (n == null) {
-            for (Network k : cm.getAllNetworks()) {
-                android.net.NetworkCapabilities cap = cm.getNetworkCapabilities(k);
-                if (cap != null && cap.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) && !k.equals(bound)) { n = k; break; }
-            }
-        }
+        Network n = internet(c);
         HttpURLConnection h = (HttpURLConnection) (n != null ? n.openConnection(new URL(url)) : new URL(url).openConnection());
         h.setConnectTimeout(10000);
         h.setReadTimeout(20000);

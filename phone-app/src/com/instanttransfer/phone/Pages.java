@@ -167,6 +167,13 @@ final class Pages {
             if (Math.abs(c.offset) > 90000)
                 add(g, info("Clock", "The camera's clock is " + human(c.offset) + (c.offset > 0 ? " behind" : " ahead") + ". AlphaLink corrects for it"));
 
+            final String prob = a.store.str("camProblem");
+            if (prob != null) {
+                add(g, action("Last error on the camera", prob + ". AlphaLink caught it and kept going. Tap to see the camera's error log", new Runnable() {
+                    public void run() { a.showCameraLog(); }
+                }));
+            }
+
             g = group(null);
             add(g, danger("Forget this camera", "Its Wi-Fi, shot list, picks and places go. Photos on the phone stay", new Runnable() {
                 public void run() {

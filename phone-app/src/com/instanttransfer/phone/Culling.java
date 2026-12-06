@@ -56,7 +56,9 @@ final class Culling {
                 boolean closed = false, any = false;
                 for (Ai.Face fc : fs) if (fc.size >= big && fc.score > 0) { any = true; closed |= fc.eyesClosed(); }
                 a.store.setStr("eyes:" + p.id, closed ? "1" : any ? "0" : "-");
-            } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {
+                a.store.setStr("eyes:" + p.id, "?"); // tried; not again
+            }
         } finally {
             b.recycle();
         }
@@ -151,7 +153,10 @@ final class Culling {
     static void auto(final MainActivity a, final List<Photo> all, final Collection<List<Photo>> bursts) {
         if (running || !a.store.opt("autoCheck") || !mayRun(a)) return;
         final List<Photo> todo = new ArrayList<Photo>();
-        for (Photo p : all) if (onPhone(a, p) && !measured(a.store, p)) todo.add(p);
+        // also shots checked before the face model arrived: their eyes weren't looked at
+        boolean eyesToo = Ai.have(a, Ai.FACES) || Updates.internet(a) != null;
+        for (Photo p : all)
+            if (onPhone(a, p) && (!measured(a.store, p) || (eyesToo && a.store.str("eyes:" + p.id) == null))) todo.add(p);
         if (todo.isEmpty()) return;
         Collections.sort(todo, new Comparator<Photo>() {
             public int compare(Photo x, Photo y) { return x.time > y.time ? -1 : x.time < y.time ? 1 : 0; }
@@ -166,6 +171,7 @@ final class Culling {
                     int done = 0;
                     for (Photo p : todo) {
                         if (!a.store.opt("autoCheck") || !mayRun(a)) break;
+                        if (!faces && measured(a.store, p)) continue; // only here for its eyes, and the face model isn't there
                         if (measure(a, p, faces)) done++;
                         else a.store.setStr("sharp:" + p.id, null);
                         if (done > 0 && done % 8 == 0) { judge(a.store, everyone, bs); a.runOnUiThread(new Runnable() { public void run() { a.refreshGrid(); } }); }

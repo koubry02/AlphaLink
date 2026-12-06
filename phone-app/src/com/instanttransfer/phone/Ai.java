@@ -58,7 +58,9 @@ final class Ai {
                 : BASE + "face_landmarker/face_landmarker/float16/latest/face_landmarker.task";
         File part = new File(dir(c), model + ".part");
         try {
-            HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+            if (Updates.internet(c) == null)
+                return "No internet right now (the camera's Wi-Fi has none). Turn on mobile data or join a Wi-Fi with internet, then check again";
+            HttpURLConnection h = Updates.open(c, url); // through mobile data or an internet Wi-Fi, not the camera's
             h.setConnectTimeout(15000);
             h.setReadTimeout(30000);
             InputStream in = h.getInputStream();
@@ -95,7 +97,8 @@ final class Ai {
             return have(c, model) ? null : "The download was incomplete";
         } catch (Throwable t) {
             part.delete();
-            return "Couldn't download it. Connect to the internet once, then try again";
+            android.util.Log.w("AlphaLink", "model download " + model, t);
+            return "Couldn't download it (" + t.getClass().getSimpleName() + "). Check the internet connection, then try again";
         }
     }
 

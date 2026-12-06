@@ -357,6 +357,15 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             cameraBattery = o.optInt("battery", -1);
             Hub.cameraBattery = cameraBattery;
             if (o.has("versionName")) cameraVersion = o.optString("versionName");
+            String pr = o.optString("problem", null); // an error the camera's AlphaLink caught and survived
+            if (pr != null && pr.length() > 0) {
+                String at = String.valueOf(o.optLong("problemAt"));
+                if (!at.equals(store.str("camProblemAt"))) {
+                    store.setStr("camProblemAt", at);
+                    store.setStr("camProblem", pr);
+                    android.util.Log.w("AlphaLink", "Camera caught an error: " + pr);
+                }
+            }
             long g = o.optLong("gen", -1); // the card changed (shot taken or deleted on the camera): list it again
             if (g >= 0) { if (cardGen >= 0 && g != cardGen) listedThisLink = false; cardGen = g; }
             reportCameraUpdate(o.optJSONObject("update"));
@@ -1671,7 +1680,8 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             public void run() {
                 while (Culling.busy()) try { Thread.sleep(300); } catch (InterruptedException e) { return; } // the background check finishes its shot
                 Culling.setBusy(true);
-                boolean faces = Ai.fetch(MainActivity.this, Ai.FACES) == null;
+                faceError = Ai.fetch(MainActivity.this, Ai.FACES);
+                boolean faces = faceError == null;
                 int seen = 0;
                 try {
                     for (Photo p : list) if (Culling.measure(MainActivity.this, p, faces)) seen++; // the JPG, the RAW's preview, or the RAW
@@ -1714,9 +1724,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         final Set<String> bad = new HashSet<String>(blur);
         bad.addAll(eyes);
         final Sheet s = new Sheet(this);
-        s.title(n == 0 ? "Nothing to check" : bad.isEmpty() ? "All " + n + " look good" : bad.size() + " of " + n + " need a look", null, null);
+        s.title(n == 0 ? "Nothing to check" : bad.isEmpty() ? (facesOk ? "All " + n + " look good" : "None of " + n + " blurry") : bad.size() + " of " + n + " need a look", null, null);
         if (n == 0) { s.note("Nothing to look at: get the shots (JPG or RAW), or connect to the camera, then check again."); s.show(); return; }
-        s.note(blur.size() + " blurry" + (facesOk ? ", " + eyes.size() + " with eyes closed" : ". Eyes weren't checked: the face model couldn't download"));
+        s.note(blur.size() + " blurry" + (facesOk ? ", " + eyes.size() + " with eyes closed" : ". Eyes weren't checked: the face model (4 MB, once) didn't download. " + faceError));
         if (!bad.isEmpty()) {
             s.action(Icon.FILTER, "Show them", "Filter: Needs a look", Ui.TEXT, new Runnable() {
                 public void run() { s.dismiss(); Set<String> f = filters(); f.add("Needs a look"); saveFilters(f); }
@@ -3367,6 +3377,33 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 });
             }
         }, "hand-over").start();
+    }
+
+    private volatile String faceError;
+
+    /** The errors the camera's AlphaLink caught (and survived), to read or copy for a bug report. */
+    void showCameraLog() {
+        final String known = store.str("camProblem");
+        new Thread(new Runnable() {
+            public void run() {
+                String log = null;
+                if (link.isUp() && !link.isLan()) try { log = new String(link.get("/api/crashlog", 5000), "UTF-8"); } catch (Exception ignored) {}
+                if (log == null || log.trim().length() == 0) log = known != null ? known : "No errors.";
+                if (log.length() > 4000) log = "…" + log.substring(log.length() - 4000);
+                final String text = log;
+                ui.post(new Runnable() {
+                    public void run() {
+                        Page.ask(MainActivity.this, "Errors on the camera", text, "Copy", false, new Runnable() {
+                            public void run() {
+                                android.content.ClipboardManager cb = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                                if (cb != null) cb.setPrimaryClip(android.content.ClipData.newPlainText("AlphaLink camera errors", text));
+                                toast("Copied");
+                            }
+                        }, "Close", null);
+                    }
+                });
+            }
+        }, "camera-log").start();
     }
 
     void disconnectCamera() {
