@@ -2,6 +2,10 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.42
+
+- **Fixed: the faces and eyes model never finished downloading** ("The download was incomplete"). Its file has a few bytes in front of the packed models, which Android's unpacker refuses; AlphaLink now unpacks it itself. Closed-eye checks work from now on: tap Download in Settings > Downloads, or just check shots again.
+
 ## 5.41
 
 - **Similar shots stack by themselves, like Google Photos:** besides bursts, shots taken seconds apart that look alike (several tries at the same picture) now become one stack. The stack shows its top pick: the one you choose, else your pick, else the best-scored. A stack mark with the count sits in the corner. Open it to swipe through; More > "Make this the top pick" or "Keep this one only" (the rest are rejected, nothing deleted). Settings > Gallery > "Stack bursts and similar shots".

@@ -128,22 +128,7 @@ final class Ai {
             }
             synchronized (Ai.class) { release(); } // an update replaces files a loaded model may use
             if (model.equals(FACES)) { // a .task is a zip of the models it uses
-                ZipInputStream z = new ZipInputStream(new java.io.FileInputStream(part));
-                try {
-                    ZipEntry e;
-                    while ((e = z.getNextEntry()) != null) {
-                        if (!e.getName().equals("face_detector.tflite") && !e.getName().equals("face_landmarks_detector.tflite")) continue;
-                        File t = new File(dir(c), e.getName() + ".tmp");
-                        FileOutputStream fo = new FileOutputStream(t);
-                        byte[] b = new byte[65536];
-                        int n;
-                        while ((n = z.read(b)) > 0) fo.write(b, 0, n);
-                        fo.close();
-                        t.renameTo(new File(dir(c), e.getName()));
-                    }
-                } finally {
-                    z.close();
-                }
+                unzip(part, dir(c), "face_detector.tflite", "face_landmarks_detector.tflite");
                 part.delete();
             } else {
                 part.renameTo(new File(dir(c), model));
@@ -155,6 +140,76 @@ final class Ai {
             part.delete();
             android.util.Log.w("AlphaLink", "model download " + model, t);
             return "Couldn't download it (" + t.getClass().getSimpleName() + "). Check the internet connection, then try again";
+        }
+    }
+
+    /**
+     * Takes the named files out of a zip, through its central directory. MediaPipe's .task files
+     * have bytes before the first entry, which the stream reader (and Android's ZipFile) refuse.
+     */
+    static void unzip(File zip, File into, String... names) throws java.io.IOException {
+        java.util.Set<String> want = new java.util.HashSet<String>(java.util.Arrays.asList(names));
+        java.io.RandomAccessFile f = new java.io.RandomAccessFile(zip, "r");
+        try {
+            long len = f.length();
+            int tail = (int) Math.min(len, 65557);
+            byte[] t = new byte[tail];
+            f.seek(len - tail);
+            f.readFully(t);
+            int eocd = -1;
+            for (int i = tail - 22; i >= 0; i--)
+                if (t[i] == 'P' && t[i + 1] == 'K' && t[i + 2] == 5 && t[i + 3] == 6) { eocd = i; break; }
+            if (eocd < 0) throw new java.io.IOException("not a zip");
+            java.nio.ByteBuffer e = java.nio.ByteBuffer.wrap(t, eocd, 22).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            int count = e.getShort(eocd + 10) & 0xFFFF;
+            long cdSize = e.getInt(eocd + 12) & 0xFFFFFFFFL;
+            long cdStart = (len - tail + eocd) - cdSize; // where the directory really is
+            byte[] cd = new byte[(int) cdSize];
+            f.seek(cdStart);
+            f.readFully(cd);
+            java.nio.ByteBuffer d = java.nio.ByteBuffer.wrap(cd).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            int p = 0;
+            for (int k = 0; k < count && p + 46 <= cd.length; k++) {
+                if (d.getInt(p) != 0x02014b50) break;
+                int method = d.getShort(p + 10) & 0xFFFF;
+                long csize = d.getInt(p + 20) & 0xFFFFFFFFL;
+                int nl = d.getShort(p + 28) & 0xFFFF, el = d.getShort(p + 30) & 0xFFFF, cl = d.getShort(p + 32) & 0xFFFF;
+                long off = d.getInt(p + 42) & 0xFFFFFFFFL;
+                String name = new String(cd, p + 46, nl, "UTF-8");
+                p += 46 + nl + el + cl;
+                if (!want.contains(name)) continue;
+                byte[] lh = new byte[30];
+                f.seek(off);
+                f.readFully(lh);
+                java.nio.ByteBuffer l = java.nio.ByteBuffer.wrap(lh).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                if (l.getInt(0) != 0x04034b50) throw new java.io.IOException("bad entry " + name);
+                long data = off + 30 + (l.getShort(26) & 0xFFFF) + (l.getShort(28) & 0xFFFF);
+                File tmp = new File(into, name + ".tmp");
+                FileOutputStream out = new FileOutputStream(tmp);
+                try {
+                    f.seek(data);
+                    InputStream in = new java.io.InputStream() { // exactly csize bytes from the archive
+                        long left = csize;
+                        public int read() throws java.io.IOException { byte[] one = new byte[1]; return read(one, 0, 1) < 0 ? -1 : one[0] & 255; }
+                        public int read(byte[] b, int o, int n) throws java.io.IOException {
+                            if (left <= 0) return -1;
+                            int r = f.read(b, o, (int) Math.min(n, left));
+                            if (r > 0) left -= r;
+                            return r;
+                        }
+                    };
+                    if (method == 8) in = new java.util.zip.InflaterInputStream(in, new java.util.zip.Inflater(true), 65536);
+                    else if (method != 0) throw new java.io.IOException("unsupported packing in " + name);
+                    byte[] b = new byte[65536];
+                    int n;
+                    while ((n = in.read(b)) > 0) out.write(b, 0, n);
+                } finally {
+                    out.close();
+                }
+                if (!tmp.renameTo(new File(into, name))) throw new java.io.IOException("couldn't keep " + name);
+            }
+        } finally {
+            f.close();
         }
     }
 
