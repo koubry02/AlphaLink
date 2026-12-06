@@ -167,6 +167,7 @@ public final class BackgroundMain {
         stopping = true;
         Log.i("Background: stopping, " + why);
         PhotoServer sv = server;
+        for (String p : phones) hello(p, "bye"); // the phone ends Send as you shoot and connects the usual way
         try { // back to asking networks for an address (the app does it too when it opens)
             Runtime.getRuntime().exec(new String[] { "am", "broadcast", "-a", "com.instanttransfer.STATIC_IP_OFF" }); // no waiting: stopping must never hang
         } catch (Throwable t) {

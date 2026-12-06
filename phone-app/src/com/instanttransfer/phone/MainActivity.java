@@ -141,6 +141,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         requestPermissions(perms.toArray(new String[0]), 1);
         checkForUpdates(false);
 
+        endIfStale();
         if (!handleNfc(getIntent())) {
             showGallery(); // the library is home; connecting is a state of it
             if (link.isLan()) onLinkUp(); // background mode already found the camera
@@ -171,6 +172,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                     0x02000000 /* FLAG_MUTABLE: NFC fills in the tag */);
             nfc.enableForegroundDispatch(this, pi, null, null);
         }
+        endIfStale();
         if (store.opt("background")) bgTicker.run();
         // back in the app and not connected: connect by itself, no tap needed
         if (!userDisconnected && !store.opt("background") && store.ssid() != null && store.opt("autoConnect") && !link.isUp() && !link.joining() && !link.isLan()) {
@@ -2881,9 +2883,10 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         public void run() {
             ui.removeCallbacks(this);
             if (!store.opt("background")) {
-                if (connFull != null && connFull.startsWith("Send as you shoot")) {
-                    setConn(Ui.SECONDARY, "Send as you shoot ended");
+                if (connFull != null && connFull.startsWith("Send as you shoot")) { // the service ended it: back to normal
+                    setConn(Ui.SECONDARY, Hub.bgState.startsWith("Send as you shoot ended") ? Hub.bgState : "Send as you shoot ended");
                     refreshGrid();
+                    backToNormal();
                 }
                 return;
             }
@@ -2897,6 +2900,31 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             if (visible) ui.postDelayed(this, 2000);
         }
     };
+
+    /** After Send as you shoot: connect the usual way, once the phone's hotspot has closed. */
+    private void backToNormal() {
+        if (!visible || store.ssid() == null || !store.opt("autoConnect") || link.isUp() || link.joining()) return;
+        ui.postDelayed(new Runnable() {
+            public void run() {
+                if (!visible || link.isUp() || link.joining() || store.opt("background")) return;
+                userDisconnected = false;
+                attempts = 0;
+                joinUntil = System.currentTimeMillis() + JOIN_WINDOW_MS;
+                connect();
+            }
+        }, 2000);
+    }
+
+    /** Send as you shoot left on, but the camera's been silent for minutes (switched off, or phone restarted): end it. */
+    private boolean endIfStale() {
+        if (!BackgroundService.stale(store)) return false;
+        store.setOpt("background", false);
+        BackgroundService.apply(this);
+        Hotspot.stop();
+        Hub.bgFound = false;
+        setConn(Ui.SECONDARY, "Send as you shoot ended: nothing from the camera for a while");
+        return true;
+    }
 
     private void turnOffSendAsYouShoot() {
         final String cam = link.isLan() ? link.host() : null;
@@ -2986,6 +3014,8 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                         link.disconnect();
                         Hub.liveCam = null;
                         store.setOpt("background", true);
+                        store.setStr("bgSince", String.valueOf(System.currentTimeMillis()));
+                        store.setStr("bgSeen", null);
                         BackgroundService.apply(MainActivity.this);
                         Hub.bgState = "Waiting for the camera to join " + (hotspot ? "this phone's hotspot" : ss);
                         Hub.bgFound = false;

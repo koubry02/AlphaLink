@@ -36,6 +36,38 @@ public class BackgroundService extends Service implements Importer.Listener {
     private volatile String helloFrom;
     private java.net.ServerSocket helloServer;
     private volatile String searched = "";
+    private volatile boolean bye; // the camera said it's going back to normal
+    private long seenSaved;
+    /** Nothing from the camera this long: it's off or back to normal, so Send as you shoot ends. */
+    static final long GIVE_UP_MS = 3 * 60000;
+
+    /** Send as you shoot is on but the camera hasn't been heard from for GIVE_UP_MS. */
+    static boolean stale(Store s) {
+        if (!s.opt("background")) return false;
+        long since = parse(s.str("bgSince")), seen = parse(s.str("bgSeen"));
+        return System.currentTimeMillis() - Math.max(since, seen) > GIVE_UP_MS;
+    }
+
+    private static long parse(String v) {
+        try { return v == null ? 0 : Long.parseLong(v); } catch (Exception e) { return 0; }
+    }
+
+    private void markSeen() {
+        long now = System.currentTimeMillis();
+        if (now - seenSaved < 20000) return;
+        seenSaved = now;
+        Hub.store.setStr("bgSeen", String.valueOf(now));
+    }
+
+    /** Back to normal: the hotspot closes, the service stops, the app connects the usual way. */
+    private void end(String why) {
+        Hub.bgState = "Send as you shoot ended: " + why;
+        Hub.bgFound = false;
+        Hub.store.setOpt("background", false);
+        running = false;
+        Hotspot.stop();
+        stopSelf();
+    }
     private static final int NOTE_ID = 7;
     private static final String CHANNEL = "background";
 
@@ -141,10 +173,12 @@ public class BackgroundService extends Service implements Importer.Listener {
                     c.setSoTimeout(2000);
                     byte[] b = new byte[128];
                     int n = c.getInputStream().read(b);
-                    if (n > 0 && new String(b, 0, n, "UTF-8").startsWith("ALPHALINK ")) {
+                    String msg = n > 0 ? new String(b, 0, n, "UTF-8").trim() : "";
+                    if (msg.startsWith("ALPHALINK ")) {
                         c.getOutputStream().write('K');
                         c.getOutputStream().flush();
-                        helloFrom = c.getInetAddress().getHostAddress();
+                        if (msg.endsWith(" bye")) bye = true; // AlphaLink opened on the camera, or it's stopping
+                        else helloFrom = c.getInetAddress().getHostAddress();
                     }
                 } catch (Exception ignored) {
                 } finally {
@@ -197,6 +231,8 @@ public class BackgroundService extends Service implements Importer.Listener {
                 ip = search();
                 how = "search";
             }
+            if (bye) { end("the camera went back to normal"); break; }
+            if (ip == null && stale(Hub.store)) { end("nothing from the camera for 3 minutes, it's off or back to normal"); break; }
             if (ip == null) {
                 long secs = (now - since) / 1000;
                 update("Waiting for the camera on " + network() + (secs >= 20 ? ", nothing heard for " + secs + " s" + searched : ""));
@@ -211,6 +247,8 @@ public class BackgroundService extends Service implements Importer.Listener {
             Hub.link.useLan(ip);
             Hub.importer.linkChanged();
             Hub.bgFound = true;
+            seenSaved = 0;
+            markSeen();
             update("Camera connected on " + network() + ". New shots come by themselves");
             String why = session();
             Hub.bgFound = false;
@@ -307,7 +345,7 @@ public class BackgroundService extends Service implements Importer.Listener {
             return "couldn't read its shots: " + e.getMessage();
         }
         int fails = 0;
-        while (running) {
+        while (running && !bye) {
             try {
                 byte[] b = Hub.link.get("/api/wait?gen=" + gen, 35000);
                 JSONObject root = new JSONObject(new String(b, "UTF-8"));
@@ -320,6 +358,7 @@ public class BackgroundService extends Service implements Importer.Listener {
                 for (Photo p : Photo.parseList(root, cam))
                     if (known.add(p.id)) queue(p);
                 fails = 0;
+                markSeen();
             } catch (Exception e) {
                 if (++fails >= 3) return e.getMessage();
                 sleep(1500);

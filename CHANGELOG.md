@@ -2,6 +2,13 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.26
+
+- **Back to normal by itself after Send as you shoot:**
+  - Open AlphaLink on the camera: the camera tells the phone, the phone closes its hotspot and connects the usual way.
+  - Switch the camera off (or restart the phone): after 3 minutes without the camera, the phone ends Send as you shoot, and the next time you open AlphaLink it connects normally.
+  - Switch the camera on: it forgets the phone's hotspot address and network, so its own Wi-Fi features work as usual.
+
 ## 5.25
 
 - **Send as you shoot switch in the camera menu** (tap the camera pill). Switched on while connected, it starts right away; otherwise it starts at the next connection.

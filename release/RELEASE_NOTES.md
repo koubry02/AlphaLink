@@ -1,6 +1,8 @@
-# AlphaLink 5.25
+# AlphaLink 5.26
 
-Install the phone app; the camera app only changes its version number (5.24's camera fixes are included).
+Install both: the phone app and the camera app changed.
 
-- **Send as you shoot switch in the camera menu** (tap the camera pill). Switched on while connected, it starts right away; otherwise it starts at the next connection.
-- **Centred labels** under the icons in the camera menu and the selection bar.
+- **Back to normal by itself after Send as you shoot:**
+  - Open AlphaLink on the camera: the camera tells the phone, the phone closes its hotspot and connects the usual way.
+  - Switch the camera off (or restart the phone): after 3 minutes without the camera, the phone ends Send as you shoot, and the next time you open AlphaLink it connects normally.
+  - Switch the camera on: it forgets the phone's hotspot address and network, so its own Wi-Fi features work as usual.
