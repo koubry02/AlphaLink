@@ -2,6 +2,10 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.44
+
+- **Fixed: 5.42 and 5.43 shipped with the wrong version number in the phone app**, so it kept offering an update. Same fixes as 5.42: the faces and eyes model downloads and unpacks properly.
+
 ## 5.43
 
 - **Fixed: 5.42 shipped the 5.41 phone app by mistake.** This is the real fix for the faces and eyes model (see 5.42).
