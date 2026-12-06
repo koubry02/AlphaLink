@@ -45,6 +45,8 @@ public class BackgroundService extends Service implements Importer.Listener {
     static void apply(Context c) {
         Hub.init(c);
         Intent i = new Intent(c, BackgroundService.class);
+        if (Hub.store.opt("background") && !"home".equals(Hub.store.str("bgNet")) && !Hotspot.on())
+            Hub.store.setOpt("background", false); // the phone's hotspot went with the app: its name changes each time
         if (Hub.store.opt("background")) {
             try {
                 Context.class.getMethod("startForegroundService", Intent.class).invoke(c, i);
@@ -65,7 +67,9 @@ public class BackgroundService extends Service implements Importer.Listener {
     public int onStartCommand(Intent intent, int flags, int startId) {
         Hub.init(this);
         String action = intent == null ? null : intent.getAction();
-        if (TURN_OFF.equals(action)) {
+        if (TURN_OFF.equals(action) || (!"home".equals(Hub.store.str("bgNet")) && !Hotspot.on())) {
+            // turned off, or the phone's hotspot is gone (its name and password change each time)
+            Hotspot.stop();
             Hub.store.setOpt("background", false);
             stopSelf();
             return START_NOT_STICKY;
@@ -108,6 +112,7 @@ public class BackgroundService extends Service implements Importer.Listener {
         if (worker != null) worker.interrupt();
         if (lock != null && lock.isHeld()) lock.release();
         if (Hub.link != null && Hub.link.isLan()) Hub.link.leaveLan();
+        Hotspot.stop();
         super.onDestroy();
     }
 

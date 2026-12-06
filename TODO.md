@@ -94,6 +94,6 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [ ] Design review: go through the captured screens and refine layout, spacing, wording and the look across the app
 
 ## Parked
-- Background mode (camera on home Wi-Fi while shooting)
+
 - cRAW repacking (13–17% smaller RAW transfers; only helps when Wi-Fi is the bottleneck)
 - Remote shooting with live view

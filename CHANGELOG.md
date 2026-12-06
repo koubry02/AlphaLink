@@ -2,6 +2,13 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.16
+
+- **Send as you shoot:** turn it on in Settings > Getting shots. The next time the phone connects, it makes its own small hotspot and gives its name and password to the camera, so there's nothing to type. The camera joins it, AlphaLink keeps running in the background, and the camera goes back to shooting. Each new shot comes to the phone by itself, into the collection that's on.
+- **Or your home Wi-Fi:** choose Home Wi-Fi as the network and enter its password once. The camera only sees 2.4 GHz networks.
+- **Ending it:** connect to the camera again, or tap Turn off in the notification. The camera also stops after 10 minutes with nothing new.
+- First version: if a step doesn't work, the camera screen shows where it stopped.
+
 ## 5.15
 
 - **Collections:** tap **+ Collection** above the library, give it a name ("Forest visit"), and every shot you take from then on goes into its own folder, Pictures/AlphaLink/Forest visit. Shots still on the camera belong too, and land in that folder when you get them. One collection is on at a time: starting a new one turns the old one off. The strip at the top shows where shots are going; tap it to stop.

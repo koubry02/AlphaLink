@@ -272,6 +272,14 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
             server.appVersionName = pi.versionName;
             Updater.checkInstalled(this, pi.versionCode);
         } catch (Exception ignored) {}
+        server.onNetwork = new PhotoServer.Network() {
+            public boolean use(String ssid, String pass) {
+                getSharedPreferences("alphalink", 0).edit().putString("bgSsid", ssid).putString("bgPass", pass).commit();
+                Log.i("Send as you shoot: joining " + ssid);
+                ui.postDelayed(new Runnable() { public void run() { goBackground(); } }, 1500); // let the answer reach the phone first
+                return true;
+            }
+        };
         server.launcher = new Updater.Launcher() {
             public void launch(final Intent intent) {
                 // a moment for the answer to reach the phone: the installer's screen turns Wi-Fi off
@@ -440,6 +448,29 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                         return;
                     }
 
+                    // The network the phone gave (Send as you shoot): save it, replacing an older copy
+                    android.content.SharedPreferences prefs = getSharedPreferences("alphalink", 0);
+                    String given = prefs.getString("bgSsid", null), givenPass = prefs.getString("bgPass", null);
+                    int givenId = -1;
+                    if (given != null && givenPass != null) {
+                        String q = "\"" + given + "\"";
+                        int top = 0;
+                        java.util.List<android.net.wifi.WifiConfiguration> old = wifiManager.getConfiguredNetworks();
+                        if (old != null) for (android.net.wifi.WifiConfiguration c : old) {
+                            if (q.equals(c.SSID)) wifiManager.removeNetwork(c.networkId);
+                            else top = Math.max(top, c.priority);
+                        }
+                        android.net.wifi.WifiConfiguration nc = new android.net.wifi.WifiConfiguration();
+                        nc.SSID = q;
+                        nc.preSharedKey = "\"" + givenPass + "\"";
+                        nc.allowedKeyManagement.set(android.net.wifi.WifiConfiguration.KeyMgmt.WPA_PSK);
+                        nc.priority = top + 1;
+                        givenId = wifiManager.addNetwork(nc);
+                        wifiManager.saveConfiguration();
+                        if (givenId >= 0) wifiManager.enableNetwork(givenId, true);
+                        Log.i("Saved " + given + " as network " + givenId);
+                    }
+
                     // Direct mode leaves the saved networks disabled: pick one and connect explicitly.
                     java.util.List<android.net.wifi.WifiConfiguration> saved = wifiManager.getConfiguredNetworks();
                     if (saved == null || saved.isEmpty()) {
@@ -449,6 +480,7 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                     android.net.wifi.WifiConfiguration best = null;
                     for (android.net.wifi.WifiConfiguration c : saved) {
                         Log.i("Saved network " + c.SSID + " id " + c.networkId + " priority " + c.priority + " status " + c.status);
+                        if (c.networkId == givenId) { best = c; break; }
                         if (best == null || c.priority > best.priority) best = c;
                     }
                     final android.net.wifi.WifiConfiguration chosen = best;
@@ -487,8 +519,9 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                     String r = Background.start(MainActivity.this, idle);
                     boolean ok = r.startsWith("started") || r.startsWith("already");
                     bg(ok ? StatusScreen.OK : StatusScreen.BAD,
-                            ok ? "Background on  " + wi.getSSID() + "  " + addr + ". Exit and shoot: new shots go to the phone"
+                            ok ? "Send as you shoot on  " + wi.getSSID() + "  " + addr + ". Back to shooting: new shots go to the phone"
                                : "Background " + r);
+                    if (ok && fromDirect) ui.postDelayed(new Runnable() { public void run() { finish(); } }, 3000);
                 } catch (Throwable t) {
                     Log.e("background switch failed", t);
                     bg(StatusScreen.BAD, "Background failed: " + t.getMessage());

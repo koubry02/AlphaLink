@@ -125,7 +125,6 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         thumbs = Hub.thumbs;
         importer = Hub.importer;
         Hub.listen(this);
-        store.setOpt("background", false); // background mode is parked for now
         BackgroundService.apply(this);
         buildUi();
         store.cameraId(); // registers a camera set up before 4.0
@@ -145,7 +144,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         if (!handleNfc(getIntent())) {
             showGallery(); // the library is home; connecting is a state of it
             if (link.isLan()) onLinkUp(); // background mode already found the camera
-            else if (store.ssid() != null && store.opt("autoConnect")) { quiet = true; connect(); }
+            else if (store.ssid() != null && store.opt("autoConnect") && !store.opt("background")) { quiet = true; connect(); }
             refreshGrid();
         }
     }
@@ -173,7 +172,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             nfc.enableForegroundDispatch(this, pi, null, null);
         }
         // back in the app and not connected: connect by itself, no tap needed
-        if (!userDisconnected && store.ssid() != null && store.opt("autoConnect") && !link.isUp() && !link.joining() && !link.isLan()) {
+        if (!userDisconnected && !store.opt("background") && store.ssid() != null && store.opt("autoConnect") && !link.isUp() && !link.joining() && !link.isLan()) {
             quiet = true;
             connect();
         }
@@ -257,6 +256,12 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             return;
         }
         userDisconnected = false;
+        if (store.opt("background")) { // back to the camera's own Wi-Fi: Send as you shoot ends
+            store.setOpt("background", false);
+            BackgroundService.apply(this);
+            Hotspot.stop();
+            handingOver = false;
+        }
         boolean prefix = attempts % 2 == 1; // every other try: accept any DIRECT-... network
         attempts++;
         joiningSub.setText(prefix ? "Any DIRECT- camera network" : store.ssid());
@@ -385,7 +390,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         refreshGrid();
         stopPolling();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if (userDisconnected)
+        if (userDisconnected || store.opt("background"))
             return;
         if (attempts >= 6 && (everListed || quiet)) { // not around: keep looking, slowly, while the app is open
             setConn(Ui.SECONDARY, cameraLabel() + " not found. Looking again; open AlphaLink on the camera");
@@ -498,6 +503,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         } else if (store.auto()) catchUp(list);
         offerCameraUpdate();
         setConn(Ui.OK, connectedText());
+        if (store.opt("sendAsShoot") && !link.isLan()) handOver();
         showGallery();
         refreshGrid();
     }
@@ -2592,6 +2598,76 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     }
 
     /** Closes AlphaLink on the camera (its Wi-Fi goes off) and lets the phone go back to its own network. */
+    // ---------------------------------------------------------------- send as you shoot
+
+    private boolean handingOver;
+
+    /**
+     * Send as you shoot: gives the camera a network to join (the phone's own hotspot, made on the
+     * spot, or the home Wi-Fi), then lets the camera go. The camera keeps AlphaLink running in the
+     * background while you shoot, and the phone's background service gets each new shot.
+     */
+    private void handOver() {
+        if (handingOver || !link.isUp() || link.isLan()) return;
+        handingOver = true;
+        setConn(Ui.MARKER, "Setting up Send as you shoot");
+        if ("home".equals(store.str("bgNet"))) {
+            String ss = store.str("homeSsid"), pw = store.str("homePass");
+            if (ss == null || pw == null) { handOverFailed("Set your home Wi-Fi in Settings > Getting shots"); return; }
+            sendNetwork(ss, pw, false);
+            return;
+        }
+        if (android.os.Build.VERSION.SDK_INT < 33
+                && checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] { "android.permission.ACCESS_FINE_LOCATION" }, 3);
+            handOverFailed("Allow location, then connect again: Android 12 asks for it to make a hotspot");
+            return;
+        }
+        Hotspot.start(this, new Hotspot.Done() {
+            public void done(String ss, String pw, String err) {
+                if (err != null) handOverFailed(err);
+                else sendNetwork(ss, pw, true);
+            }
+        });
+    }
+
+    private void handOverFailed(String why) {
+        handingOver = false;
+        if (link.isUp()) setConn(Ui.OK, connectedText());
+        Page.ask(this, "Send as you shoot didn't start", why, "OK", false, new Runnable() { public void run() {} }, null, null);
+    }
+
+    private void sendNetwork(final String ss, final String pw, final boolean hotspot) {
+        new Thread(new Runnable() {
+            public void run() {
+                String r = null;
+                try {
+                    r = new String(link.get("/api/network?ssid=" + java.net.URLEncoder.encode(ss, "UTF-8")
+                            + "&pass=" + java.net.URLEncoder.encode(pw, "UTF-8"), 8000), "UTF-8");
+                } catch (Exception ignored) {}
+                final boolean ok = r != null && r.contains("\"ok\":true");
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (!ok) {
+                            if (hotspot) Hotspot.stop();
+                            handOverFailed("The camera's AlphaLink can't do this yet. Update it from Settings > Updates");
+                            return;
+                        }
+                        userDisconnected = true;
+                        stopPolling();
+                        link.disconnect();
+                        Hub.liveCam = null;
+                        store.setOpt("background", true);
+                        BackgroundService.apply(MainActivity.this);
+                        setConn(Ui.OK, "Send as you shoot: new shots come by themselves");
+                        toast(cameraLabel() + " is joining " + (hotspot ? "this phone" : ss) + ". Shoot away");
+                        refreshGrid();
+                    }
+                });
+            }
+        }, "hand-over").start();
+    }
+
     void disconnectCamera() {
         userDisconnected = true;
         stopPolling();

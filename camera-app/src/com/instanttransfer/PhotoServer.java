@@ -57,6 +57,10 @@ public class PhotoServer {
 
     /** "phone" in the app, "background" in the background service. */
     public volatile String mode = "phone";
+    /** Send as you shoot: the phone gives a network to join (its hotspot or the home Wi-Fi). */
+    public interface Network { boolean use(String ssid, String pass); }
+    /** Null in the background service. */
+    public volatile Network onNetwork;
     /** Runs when the phone asks the background service to stop. */
     public volatile Runnable onStopRequest;
     /** Last time a phone asked for anything, for the background idle timer. */
@@ -264,6 +268,13 @@ public class PhotoServer {
             long known = parseLong(req.query.get("gen"), -1);
             scanner.waitForChange(known, 25000);
             json(out, photoList());
+        } else if (p.equals("/api/network")) {
+            Network n = onNetwork;
+            String ss = req.query.get("ssid"), pw = req.query.get("pass");
+            JSONObject o = new JSONObject();
+            o.put("ok", n != null && ss != null && pw != null
+                    && n.use(java.net.URLDecoder.decode(ss, "UTF-8"), java.net.URLDecoder.decode(pw, "UTF-8")));
+            json(out, o);
         } else if (p.equals("/api/stop")) {
             JSONObject o = new JSONObject();
             o.put("stopping", onStopRequest != null);

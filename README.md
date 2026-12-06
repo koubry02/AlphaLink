@@ -108,7 +108,7 @@ If NFC doesn't work, tap **Enter Wi-Fi details** on the phone and type what the 
 - **The phone app replaces Imaging Edge Mobile,** for the reason under [Install](#on-the-phone).
 - **DNG files are about 48 MB** each for now, because they're stored uncompressed.
 - **Camera updates over Wi-Fi** work from 5.5 on: the phone sends the new camera app, and the camera's own installer puts it in, the way OpenMemories App Store does. The camera shows the installer's screen while it works. Versions 5.3 and 5.4 couldn't update this way, so install 5.5 on the camera once with the computer; later versions then arrive over Wi-Fi.
-- **Background transfer** (shots arriving while you keep shooting) exists in the code but is switched off. It needs the camera and phone on a shared network, such as the phone's hotspot.
+- **Send as you shoot** (Settings > Getting shots): the phone hands the camera its own hotspot, or your home Wi-Fi, and each new shot arrives while you keep shooting. The camera only sees 2.4 GHz WPA2 networks.
 
 ## Build it yourself
 

@@ -50,6 +50,49 @@ public class SettingsScreen extends Page {
             parent.refresh();
         }
 
+        /** The home network's name (filled in from the phone's Wi-Fi) and password, for the camera. */
+        private void homeWifi() {
+            final Sheet sh = new Sheet(a);
+            sh.title("Home Wi-Fi", null, null);
+            String cur = a.store.str("homeSsid");
+            if (cur == null) try {
+                android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) a.getApplicationContext().getSystemService(android.content.Context.WIFI_SERVICE);
+                String n = wm.getConnectionInfo().getSSID();
+                if (n != null && !n.contains("unknown ssid") && !n.contains("DIRECT-")) cur = n.replace("\"", "");
+            } catch (Exception ignored) {}
+            final android.widget.EditText name = box(sh, "Network name", cur, false);
+            final android.widget.EditText pw = box(sh, "Password", a.store.str("homePass"), true);
+            sh.note("Saved on this phone and given to the camera when Send as you shoot starts. 2.4 GHz only.");
+            sh.primary("Save", new Runnable() {
+                public void run() {
+                    String n = name.getText().toString().trim(), p = pw.getText().toString();
+                    if (n.length() == 0 || p.length() < 8) return;
+                    a.store.setStr("homeSsid", n);
+                    a.store.setStr("homePass", p);
+                    sh.dismiss();
+                    refresh();
+                }
+            });
+            sh.show();
+        }
+
+        private android.widget.EditText box(Sheet sh, String hint, String value, boolean secret) {
+            android.widget.EditText e = new android.widget.EditText(a);
+            e.setSingleLine(true);
+            e.setHint(hint);
+            e.setHintTextColor(0xFF6B7075);
+            if (value != null) e.setText(value);
+            if (secret) e.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            e.setTextColor(Ui.TEXT);
+            e.setTextSize(16);
+            e.setBackground(Ui.round(Ui.SURFACE, Ui.dp(a, 14)));
+            e.setPadding(Ui.dp(a, 16), 0, Ui.dp(a, 16), 0);
+            e.setMinHeight(Ui.dp(a, 52));
+            sh.add(e);
+            ((android.widget.LinearLayout.LayoutParams) e.getLayoutParams()).bottomMargin = Ui.dp(a, 10);
+            return e;
+        }
+
         @Override
         protected void build() {
             LinearLayout g;
@@ -58,6 +101,31 @@ public class SettingsScreen extends Page {
                 add(g, value("Format", a.store.format(), new Runnable() { public void run() { Pages.format(a, Topic.this); } }));
                 add(g, value("Folders", a.store.folders(), new Runnable() { public void run() { Pages.folders(a, Topic.this); } }));
                 switches(group("Options"), "Getting shots");
+                g = group("Send as you shoot");
+                add(g, toggle("Send as you shoot", "Leave AlphaLink on the camera and shoot: each new shot comes to this phone",
+                        a.store.opt("sendAsShoot"), new Page.Flip() {
+                            public void set(boolean on) { a.store.setOpt("sendAsShoot", on); refresh(); }
+                        }));
+                final boolean home = "home".equals(a.store.str("bgNet"));
+                add(g, value("Network", home ? "Home Wi-Fi" : "This phone's hotspot", new Runnable() {
+                    public void run() {
+                        Page.choose(a, "Camera and phone meet on", new String[] { "This phone's hotspot", "Home Wi-Fi" },
+                                new String[] { "Made and shared by AlphaLink, nothing to type. Works anywhere",
+                                        "Both on your Wi-Fi at home. The camera only sees 2.4 GHz" },
+                                new Page.Pick() {
+                                    public void picked(int w) {
+                                        a.store.setStr("bgNet", w == 1 ? "home" : null);
+                                        if (w == 1 && a.store.str("homePass") == null) homeWifi(); else refresh();
+                                    }
+                                });
+                    }
+                }));
+                if (home) add(g, value("Home Wi-Fi", a.store.str("homeSsid") == null ? "Not set" : a.store.str("homeSsid"),
+                        new Runnable() { public void run() { homeWifi(); } }));
+                add(g, toggle("Also send RAW", "Bigger files, more battery", a.store.opt("bgRaw"), new Page.Flip() {
+                    public void set(boolean on) { a.store.setOpt("bgRaw", on); }
+                }));
+                note("Turns on the next time the phone connects to the camera. Connecting again, or Turn off in the notification, ends it.");
                 g = group("Collections");
                 final int h = Collections.hours(a.store);
                 add(g, value("Turn off after", h == 0 ? "Never" : h + " h with nothing new", new Runnable() {

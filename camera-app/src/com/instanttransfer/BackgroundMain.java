@@ -91,6 +91,10 @@ public final class BackgroundMain {
             InetAddress all = InetAddress.getByName("255.255.255.255");
             while (!stopping) {
                 byte[] msg = ("ALPHALINK 2 " + Build.MODEL + " " + scanner.getGeneration()).getBytes("UTF-8");
+                try { // on a phone's hotspot the phone is the router: tell it directly too
+                    InetAddress gw = gateway();
+                    if (gw != null) s.send(new DatagramPacket(msg, msg.length, gw, BEACON_PORT));
+                } catch (Exception ignored) {}
                 try {
                     s.send(new DatagramPacket(msg, msg.length, all, BEACON_PORT));
                 } catch (Exception e) {
@@ -103,6 +107,26 @@ public final class BackgroundMain {
         } finally {
             if (s != null) s.close();
         }
+    }
+
+    /** The default route's gateway, from /proc/net/route (little-endian hex), or null. */
+    private static InetAddress gateway() {
+        java.io.BufferedReader r = null;
+        try {
+            r = new java.io.BufferedReader(new java.io.FileReader("/proc/net/route"));
+            String line;
+            while ((line = r.readLine()) != null) {
+                String[] f = line.trim().split("\\s+");
+                if (f.length > 2 && f[1].equals("00000000") && !f[2].equals("00000000")) {
+                    long g = Long.parseLong(f[2], 16);
+                    return InetAddress.getByAddress(new byte[] { (byte) g, (byte) (g >> 8), (byte) (g >> 16), (byte) (g >> 24) });
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (r != null) try { r.close(); } catch (Exception ignored) {}
+        }
+        return null;
     }
 
     private static synchronized void stop(String why) {
