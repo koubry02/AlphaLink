@@ -47,6 +47,12 @@ public class FrameCell extends FrameLayout {
     public void setEdited(boolean e) {
         if (e != edited) { edited = e; invalidate(); }
     }
+    private boolean hdr;
+    private Paint hdrInk;
+    /** The saved edit is an HDR photo: a small "HDR" tag next to the edit mark. */
+    public void setHdr(boolean h) {
+        if (h != hdr) { hdr = h; invalidate(); }
+    }
     private final Paint flagInk = new Paint(Paint.ANTI_ALIAS_FLAG);
     /** Index in the gallery's list, and the shot shown (for taps and the S Pen). */
     public int position = -1;
@@ -191,6 +197,19 @@ public class FrameCell extends FrameLayout {
             int h = Math.round(5.5f * d);
             pencil.setBounds(Math.round(cx) - h, Math.round(cy) - h, Math.round(cx) + h, Math.round(cy) + h);
             pencil.draw(c);
+            if (hdr) {
+                if (hdrInk == null) {
+                    hdrInk = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    hdrInk.setColor(Ui.ON_MARKER);
+                    hdrInk.setTextSize(9 * d);
+                    hdrInk.setFakeBoldText(true);
+                }
+                float tw = hdrInk.measureText("HDR"), right = cx - r - 3 * d, left = right - tw - 8 * d;
+                Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+                bg.setColor(Ui.MARKER);
+                c.drawRoundRect(new android.graphics.RectF(left, cy - 7 * d, right, cy + 7 * d), 7 * d, 7 * d, bg);
+                c.drawText("HDR", left + 4 * d, cy + 3.2f * d, hdrInk);
+            }
         }
         if (gone) {
             float r = 9 * d, cx = 5 * d + r, cy = getHeight() - 5 * d - r;

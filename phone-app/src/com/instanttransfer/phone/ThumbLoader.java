@@ -126,6 +126,10 @@ public class ThumbLoader {
      */
     private Bitmap fetch(Photo p, String kind, int maxSide) throws Exception {
         boolean thumb = kind.equals("thumb");
+        if (p.hasRaw() && store.importedUri(p.id + ".ARW") != null && localJpeg(p) == null) { // only the RAW on the phone: its own preview beats the 160 px thumbnail
+            Bitmap rb = rawPreviewBitmap(p, thumb ? 360 : maxSide);
+            if (rb != null) return rb;
+        }
         if (thumb) {
             byte[] kept = Library.readThumb(p);
             if (kept != null) return BitmapFactory.decodeByteArray(kept, 0, kept.length);
@@ -212,6 +216,7 @@ public class ThumbLoader {
                     b = decodeLocal(local, maxSide);
                     if (b != null) exifDeg.put(p.id, degrees(localOrientation(local)));
                 }
+                if (b == null) b = rawPreviewBitmap(p, maxSide); // RAW only on the phone: no Wi-Fi needed
                 for (int attempt = 0; b == null && live(p) && attempt < 3; attempt++) {
                     try {
                         int[] orient = { 1 };
@@ -245,6 +250,7 @@ public class ThumbLoader {
             b = decodeLocal(local, maxSide);
             if (b != null) exifDeg.put(p.id, degrees(localOrientation(local)));
         }
+        if (b == null) b = rawPreviewBitmap(p, maxSide);
         if (b == null && live(p))
             try {
                 int[] orient = { 1 };
@@ -338,12 +344,13 @@ public class ThumbLoader {
     public void prefetchPreview(final Photo p, final int maxSide) {
         final String path = "/preview/" + p.path();
         final String key = key(p, "preview", maxSide);
-        if (!live(p) || cache.get(key) != null || !inflight.add(key)) return;
+        final boolean onPhone = p.hasRaw() && localJpeg(p) == null && store.importedUri(p.id + ".ARW") != null;
+        if ((!live(p) && !onPhone) || cache.get(key) != null || !inflight.add(key)) return;
         pool.execute(new Runnable() {
             public void run() {
                 try {
-                    byte[] data = link.get(path, 20000);
-                    Bitmap b = decode(data, maxSide, Bitmap.Config.ARGB_8888);
+                    Bitmap b = onPhone ? rawPreviewBitmap(p, maxSide) : null;
+                    if (b == null) b = decode(link.get(path, 20000), maxSide, Bitmap.Config.ARGB_8888);
                     if (b != null) cache.put(key, b);
                 } catch (Exception ignored) {
                 } finally {
@@ -473,6 +480,72 @@ public class ThumbLoader {
         } catch (Exception e) {
             return null; // deleted from the gallery
         }
+    }
+
+    /** The phone's own copy of the shot's RAW, if it has been imported and still exists. */
+    public Uri localRaw(Photo p) {
+        Uri u = store.importedUri(p.id + ".ARW");
+        if (u == null) return null;
+        try {
+            android.os.ParcelFileDescriptor fd = context.getContentResolver().openFileDescriptor(u, "r");
+            if (fd == null) return null;
+            fd.close();
+            return u;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * The 1920x1080 preview inside the phone's copy of the RAW, for shots whose JPG isn't on the
+     * phone. Read once, then kept in the cache folder. Null when there's no RAW on the phone.
+     */
+    byte[] rawPreview(Photo p) {
+        if (!p.hasRaw()) return null;
+        java.io.File dir = new java.io.File(context.getCacheDir(), "rawprev");
+        java.io.File kept = new java.io.File(dir, p.id.replaceAll("[^A-Za-z0-9._-]", "_") + ".jpg");
+        if (kept.length() > 0) {
+            byte[] b = Library.read(kept);
+            if (b != null) { orientFromKept(p); return b; }
+        }
+        Uri u = localRaw(p);
+        if (u == null) return null;
+        android.os.ParcelFileDescriptor fd = null;
+        try {
+            fd = context.getContentResolver().openFileDescriptor(u, "r");
+            java.io.File f = new java.io.File("/proc/self/fd/" + fd.getFd());
+            EmbeddedJpeg.Range r = EmbeddedJpeg.largest(f);
+            int o = EmbeddedJpeg.orientation(f);
+            if (r == null || r.length < 1024 || r.length > 16 << 20) return null;
+            byte[] b = new byte[r.length];
+            java.nio.channels.FileChannel ch = new java.io.FileInputStream(fd.getFileDescriptor()).getChannel();
+            java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(b);
+            long at = r.offset;
+            while (bb.hasRemaining()) { int n = ch.read(bb, at); if (n <= 0) break; at += n; }
+            if (bb.hasRemaining()) return null;
+            exifDeg.put(p.id, degrees(o));
+            if (Library.readOrient(p) <= 0) Library.saveOrient(p, o);
+            dir.mkdirs();
+            java.io.FileOutputStream out = new java.io.FileOutputStream(kept);
+            try { out.write(b); } finally { out.close(); }
+            return b;
+        } catch (Throwable e) {
+            android.util.Log.w("AlphaLink", "RAW preview: " + e);
+            return null;
+        } finally {
+            if (fd != null) try { fd.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void orientFromKept(Photo p) {
+        int o = Library.readOrient(p);
+        if (o > 0) exifDeg.put(p.id, degrees(o));
+    }
+
+    /** The RAW's own preview decoded to about maxSide, or null. */
+    private Bitmap rawPreviewBitmap(Photo p, int maxSide) {
+        byte[] b = rawPreview(p);
+        return b == null ? null : decode(b, maxSide, Bitmap.Config.ARGB_8888);
     }
 
     private static Bitmap decode(byte[] data, int maxSide, Bitmap.Config cfg) {

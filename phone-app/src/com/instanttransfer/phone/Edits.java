@@ -62,6 +62,17 @@ final class Edits {
         try { return vs.getJSONObject(i).optString("uri", null); } catch (Exception e) { return null; }
     }
 
+    /** True when the saved copy at uri was written as an HDR photo. */
+    static boolean hdr(Store s, String uri) {
+        return uri != null && s.str("hdr:" + uri) != null;
+    }
+
+    /** True when the shot's newest saved edit is an HDR photo. */
+    static boolean latestHdr(Store s, String id) {
+        android.net.Uri u = EditView.latest(s, id);
+        return u != null && hdr(s, u.toString());
+    }
+
     static void remove(Store s, String id, int i) {
         JSONArray vs = all(s, id), out = new JSONArray();
         for (int k = 0; k < vs.length(); k++) if (k != i) try { out.put(vs.get(k)); } catch (Exception ignored) {}

@@ -121,6 +121,14 @@ public class Viewer implements ZoomImageView.Listener {
         nt.addView(name);
         nt.addView(when);
         top.addView(nt, Ui.weight(1));
+        editedChip = Ui.chip(a, "Edited");
+        editedChip.setTextSize(13);
+        editedChip.setMinHeight(dp(36));
+        editedChip.setMinimumHeight(dp(36));
+        editedChip.setPadding(dp(14), 0, dp(14), 0);
+        editedChip.setTooltipText("See the edited copy");
+        editedChip.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { EditView.open(a, photo(), -1); } });
+        top.addView(editedChip, Ui.lp(Ui.WRAP, Ui.WRAP));
         View info = Ui.iconButton(a, Icon.INFO, Ui.TEXT, "Details");
         info.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { details(); } });
         top.addView(info, Ui.lp(dp(48), dp(48)));
@@ -221,6 +229,8 @@ public class Viewer implements ZoomImageView.Listener {
         return items.get(index);
     }
 
+    private TextView editedChip;
+
     private LinearLayout barAction(LinearLayout bar, String icon, String label, int color, final Runnable r) {
         LinearLayout b = Ui.barAction(a, icon, label, color);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
@@ -254,6 +264,13 @@ public class Viewer implements ZoomImageView.Listener {
         fullLoading = false;
         zoomNote.setVisibility(View.GONE);
         name.setText(new SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault()).format(new Date(p.time)));
+        boolean hasEdit = EditView.latest(a.store, p.id) != null;
+        editedChip.setVisibility(hasEdit ? View.VISIBLE : View.GONE);
+        if (hasEdit) {
+            boolean h = Edits.latestHdr(a.store, p.id);
+            editedChip.setText(h ? "HDR edit" : "Edited");
+            editedChip.setTextColor(h ? Ui.MARKER : Ui.TEXT);
+        }
         img.setFullWidth(0);
         Bitmap placeholder = a.thumbs.cachedThumb(p); // never a black screen: the grid's thumbnail until the preview lands
         if (placeholder != null) img.show(ThumbLoader.turn(placeholder, a.thumbs.rotation(p)));
@@ -377,7 +394,8 @@ public class Viewer implements ZoomImageView.Listener {
         if (p.hasRaw()) s.action(Icon.GET, "RAW · " + MainActivity.mb(p.raw), a.store.isImported(p.id + ".ARW") ? "On this phone" : "On the camera", Ui.TEXT,
                 new Runnable() { public void run() {} });
         Cameras.Cam c = Cameras.get(a.store, p.cam);
-        s.action(Icon.CAMERA, c != null ? c.label() : "Camera", p.folder + "/" + p.base + " on its card", Ui.TEXT, new Runnable() { public void run() {} });
+        if (PhoneShots.is(p)) s.action(Icon.PHONE, "From this phone", p.base + ", left where it is", Ui.TEXT, new Runnable() { public void run() {} });
+        else s.action(Icon.CAMERA, c != null ? c.label() : "Camera", p.folder + "/" + p.base + " on its card", Ui.TEXT, new Runnable() { public void run() {} });
         final double[] g = a.store.gps(p.id);
         if (g != null) s.action(Icon.PIN, "Open in Maps", String.format(Locale.US, "%.4f, %.4f", g[0], g[1]), Ui.MARKER,
                 new Runnable() { public void run() { s.dismiss(); Geo.openMap(a, g[0], g[1], p.base); } });

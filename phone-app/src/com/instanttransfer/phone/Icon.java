@@ -57,6 +57,7 @@ final class Icon extends Drawable {
     static final String GRID = "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z";
     static final String PIN = "M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z" + c(12, 9, 2.5f);
     static final String BATTERY = "M3 8h15v8H3zM20 11v2";
+    static final String CLOCK = c(12, 12, 9) + "M12 7v5l3 2";
     static final String REFRESH = "M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5";
     static final String CLOUD = "M7 18a5 5 0 0 1 0-10 6 6 0 0 1 11 2 4 4 0 0 1 0 8z";
     static final String ROTATE = "M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5";

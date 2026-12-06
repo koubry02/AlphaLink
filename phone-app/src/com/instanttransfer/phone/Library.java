@@ -58,6 +58,11 @@ final class Library {
         } catch (Exception ignored) {}
     }
 
+    /** Where a camera's list is kept. */
+    static File listFile(String cam) {
+        return new File(dir(cam), "photos.json");
+    }
+
     static List<Photo> loadList(String cam) {
         try {
             byte[] b = read(new File(dir(cam), "photos.json"));
@@ -70,6 +75,7 @@ final class Library {
     static List<Photo> loadAll(Store s) {
         List<Photo> out = new ArrayList<Photo>();
         for (Cameras.Cam c : Cameras.all(s)) out.addAll(loadList(c.id));
+        out.addAll(loadList(PhoneShots.CAM)); // pictures added from this phone
         return out;
     }
 
@@ -120,7 +126,7 @@ final class Library {
         d.delete();
     }
 
-    private static byte[] read(File f) {
+    static byte[] read(File f) {
         if (!f.exists()) return null;
         try {
             FileInputStream in = new FileInputStream(f);

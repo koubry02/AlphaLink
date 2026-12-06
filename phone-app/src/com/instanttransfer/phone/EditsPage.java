@@ -37,7 +37,7 @@ final class EditsPage extends Page {
         for (int i = vs.length() - 1; i >= 0; i--) {
             final int k = i;
             String u = Edits.uri(vs, i);
-            grid.addView(tile(size, u, photo, "Edit " + (i + 1), u != null ? "Saved copy" : "Not saved yet", new Runnable() {
+            grid.addView(tile(size, u, photo, "Edit " + (i + 1), u != null ? (Edits.hdr(a.store, u) ? "Saved copy · HDR" : "Saved copy") : "Not saved yet", new Runnable() {
                 public void run() { // a saved copy opens to look at; one not saved yet opens in the editor
                     if (Edits.uri(Edits.all(a.store, photo.id), k) != null && EditView.open(a, photo, k)) return;
                     close(); Editor.open(a, photo, false, k);

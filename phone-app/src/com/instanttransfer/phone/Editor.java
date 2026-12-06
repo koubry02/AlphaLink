@@ -329,6 +329,27 @@ final class Editor {
         redoBtn = Ui.iconButton(a, Icon.REDO, Ui.TEXT, "Redo");
         redoBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { redo(); } });
         top.addView(redoBtn, Ui.lp(dp(48), dp(48)));
+        if (UltraHdr.supported()) { // HDR photo for this save: bright parts glow on HDR screens
+            hdrChip = Ui.chip(a, "HDR");
+            hdrChip.setTextSize(13);
+            hdrChip.setMinHeight(dp(40));
+            hdrChip.setMinimumHeight(dp(40));
+            hdrChip.setPadding(dp(14), 0, dp(14), 0);
+            hdrChip.setTooltipText("Save as an HDR photo");
+            hdrChip.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    a.store.setOpt("ultraHdr", !a.store.opt("ultraHdr")); // remembered for the next edits
+                    showHdr();
+                    a.toast(a.store.opt("ultraHdr")
+                            ? "HDR photo on: skies and lights glow on HDR screens. Best from a RAW" + (params != null && params.raw ? "" : "; with a JPG it's worked out from the bright parts")
+                            : "HDR photo off: a normal JPG");
+                }
+            });
+            LinearLayout.LayoutParams hl = Ui.lp(Ui.WRAP, Ui.WRAP);
+            hl.leftMargin = dp(4);
+            top.addView(hdrChip, hl);
+            showHdr();
+        }
         TextView save = Ui.primary(a, "Save");
         save.setTextSize(14);
         save.setMinHeight(dp(40));
@@ -933,8 +954,18 @@ final class Editor {
 
     // ---------------------------------------------------------------- saving
 
+    private TextView hdrChip;
+
+    private void showHdr() {
+        if (hdrChip == null) return;
+        boolean on = a.store.opt("ultraHdr");
+        hdrChip.setText(on ? "HDR on" : "HDR");
+        hdrChip.setTextColor(on ? Ui.MARKER : Ui.SECONDARY);
+    }
+
     private void save() {
         keep();
+        engine.hdr = a.store.opt("ultraHdr") && UltraHdr.supported();
         savedAs = params.copy();
         status.setText("Saving a copy");
         status.setVisibility(View.VISIBLE);
@@ -955,7 +986,8 @@ final class Editor {
     private void write(Bitmap out, Bitmap gain) {
         String msg;
         try {
-            msg = "Saved " + saveCopy(a, p, out, gain) + " to " + FOLDER.replaceAll("/$", "");
+            msg = "Saved " + saveCopy(a, p, out, gain) + " to " + FOLDER.replaceAll("/$", "")
+                    + (a.store.opt("ultraHdr") && UltraHdr.supported() ? " as an HDR photo. See it in HDR: Edits, then tap it" : "");
         } catch (Throwable t) {
             msg = "Couldn't save the copy: " + t.getMessage();
         }
@@ -979,6 +1011,7 @@ final class Editor {
             try { n = Integer.parseInt(a.store.str("editCount:" + p.id)) + 1; } catch (Exception ignored) {}
             // HEIC when asked for and the phone can (half the size; HDR photos stay JPG, which carries the gain map)
             boolean heic = a.store.opt("saveHeic") && !a.store.opt("ultraHdr") && Heic.supported();
+            boolean hdr = false;
             String base = p.base + (n == 1 ? "_edit" : "_edit" + n);
             String name = base + (heic ? ".HEIC" : ".JPG");
             File f = new File(ShareProvider.dir(a), name);
@@ -990,7 +1023,7 @@ final class Editor {
                 FileOutputStream fo = new FileOutputStream(f);
                 try { out.compress(Bitmap.CompressFormat.JPEG, 95, fo); } finally { fo.close(); }
                 copyExif(a, p, f);
-                if (a.store.opt("ultraHdr")) UltraHdr.write(out, gain, f); // from the RAW's own highlights when there's a map; a normal JPG where it can't
+                if (a.store.opt("ultraHdr")) hdr = UltraHdr.write(out, gain, f); // from the RAW's own highlights when there's a map; a normal JPG where it can't
             }
             out.recycle();
             Cameras.Cam c = Cameras.get(a.store, p.cam);
@@ -998,6 +1031,7 @@ final class Editor {
             f.delete();
             a.store.setStr("editCount:" + p.id, String.valueOf(n));
             a.store.setStr("edited:" + p.id, u == null ? "1" : u.toString());
+            if (hdr && u != null) a.store.setStr("hdr:" + u, "1"); // tagged HDR in the library and the edits
             return name;
         }
     }

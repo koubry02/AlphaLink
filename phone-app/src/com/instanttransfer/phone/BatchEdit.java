@@ -105,6 +105,7 @@ final class BatchEdit {
         int saved = 0;
         try {
             EditEngine eng = new EditEngine();
+            eng.hdr = a.store.opt("ultraHdr") && UltraHdr.supported();
             if (!eng.initGl()) return 0;
             int i = 0;
             for (Photo p : shots) {

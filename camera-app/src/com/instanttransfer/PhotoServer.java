@@ -246,6 +246,7 @@ public class PhotoServer {
             if (battery >= 0) o.put("battery", battery);
             if (cameraId != null) o.put("id", cameraId);
             o.put("time", System.currentTimeMillis());
+            SonyClock.describe(o); // the clock written into photos
             o.put("version", appVersion);
             o.put("versionName", appVersionName);
             if (ctx != null) {
@@ -265,6 +266,13 @@ public class PhotoServer {
                 o.put("cardSize", (long) st.getBlockCount() * st.getBlockSize());
             } catch (Throwable ignored) {}
             json(out, o);
+        } else if (p.equals("/api/clock")) { // set the camera's clock: ?utc=MS[&tz=MINUTES]
+            long utc = parseLong(req.query.get("utc"), -1);
+            long tz = parseLong(req.query.get("tz"), Integer.MIN_VALUE);
+            if (utc <= 0) { text(out, 400, "utc missing"); return; }
+            JSONObject r = SonyClock.set(utc, (int) tz);
+            Log.i("Clock: " + r);
+            json(out, r);
         } else if (p.equals("/api/photos")) {
             json(out, photoList());
         } else if (p.equals("/api/wait")) {

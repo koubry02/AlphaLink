@@ -150,11 +150,16 @@ final class EditView implements ZoomImageView.Listener {
                 } catch (Throwable e) {
                     android.util.Log.w("AlphaLink", "edit view: " + e);
                 }
+                boolean gm = false;
+                try { gm = bm != null && (Boolean) Bitmap.class.getMethod("hasGainmap").invoke(bm); } catch (Throwable ignored) {}
+                if (gm && !Edits.hdr(a.store, u.toString())) a.store.setStr("hdr:" + u, "1"); // saved before HDR copies were tagged
+                final boolean isHdr = gm || Edits.hdr(a.store, u.toString());
                 final Bitmap shown = bm;
                 a.runOnUiThread(new Runnable() {
                     public void run() {
                         if (token != loadToken || d == null || !d.isShowing()) return;
                         if (shown == null) { a.toast("That copy is gone from the gallery. Delete the edit or save it again"); return; }
+                        if (isHdr) when.setText("HDR photo · " + when.getText());
                         img.setFullWidth(full[0]);
                         img.show(shown);
                     }

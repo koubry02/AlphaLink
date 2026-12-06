@@ -375,6 +375,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             Cameras.Cam cur = Cameras.current(store);
             if (cur == null) cur = Cameras.useWifi(store, store.ssid() == null ? "camera" : store.ssid(), store.password());
             long camNow = o.optLong("time", 0);
+            if (o.has("clock")) { // the clock written into photos (Sony's own, not Android's)
+                clockOff = System.currentTimeMillis() - o.optLong("clock");
+                clockTz = o.optInt("clockTz", 0);
+                clockSettable = o.optBoolean("clockSet", false);
+            } else clockOff = Long.MIN_VALUE;
             long offset = camNow > 0 ? System.currentTimeMillis() - camNow : cur.offset;
             cur = Cameras.identify(store, cur, o.optString("id", null), o.optString("model", null),
                     o.has("versionName") ? o.optString("versionName") : null, offset);
@@ -382,6 +387,74 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         } catch (Exception e) {
             return store.cameraId();
         }
+    }
+
+    // ---------------------------------------------------------------- camera clock
+
+    /** Phone time minus the camera's clock in ms (Long.MIN_VALUE: unknown), its UTC offset in minutes. */
+    private volatile long clockOff = Long.MIN_VALUE;
+    private volatile int clockTz;
+    private volatile boolean clockSettable, clockAsked;
+
+    /** True when the camera's clock is more than two minutes from the phone's (e.g. reset after the battery came out). */
+    boolean clockWrong() {
+        return clockOff != Long.MIN_VALUE && Math.abs(clockOff) > 120000;
+    }
+
+    private String cameraClockText() {
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("EEE d MMM yyyy, HH:mm", Locale.getDefault());
+        f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        return f.format(new java.util.Date(System.currentTimeMillis() - clockOff + clockTz * 60000L));
+    }
+
+    private static String howFar(long ms) {
+        long m = Math.abs(ms) / 60000;
+        if (m >= 60L * 24 * 365) return (m / (60L * 24 * 365)) + (m / (60L * 24 * 365) == 1 ? " year" : " years");
+        if (m >= 60L * 24 * 2) return (m / (60L * 24)) + " days";
+        if (m >= 60) return (m / 60) + " h " + (m % 60) + " min";
+        return m + " min";
+    }
+
+    /** Once per connection: the camera's clock is off, so ask to set it from the phone. */
+    private void checkClock() {
+        if (clockAsked || !clockWrong() || !link.isUp()) return;
+        clockAsked = true;
+        Page.ask(this, "The camera's clock is wrong",
+                "It says " + cameraClockText() + ", " + howFar(clockOff) + " off. New photos get that date. Set it to this phone's time?",
+                "Set it", false, new Runnable() { public void run() { setCameraClock(); } }, "Not now", null);
+    }
+
+    /** Sets the camera's clock (and time zone) to the phone's. */
+    void setCameraClock() {
+        toast("Setting the camera's clock");
+        new Thread(new Runnable() {
+            public void run() {
+                String msg = null, why = null;
+                try {
+                    long now = System.currentTimeMillis();
+                    int tz = java.util.TimeZone.getDefault().getOffset(now) / 60000;
+                    JSONObject r = new JSONObject(new String(link.get("/api/clock?utc=" + now + "&tz=" + tz, 15000), "UTF-8"));
+                    if (r.optBoolean("ok")) {
+                        clockOff = System.currentTimeMillis() - r.optLong("clock", now);
+                        clockTz = r.optInt("clockTz", tz);
+                        msg = "Camera clock set: " + cameraClockText();
+                    } else {
+                        why = r.optString("why", "The camera didn't take the new time");
+                        if (r.has("methods")) android.util.Log.w("AlphaLink", "camera clock: " + r);
+                    }
+                } catch (Exception e) {
+                    why = e.getMessage() != null && e.getMessage().contains("404")
+                            ? "AlphaLink on the camera is too old for this. Update it from the camera menu first" : "Couldn't reach the camera";
+                }
+                final String m = msg, w = why;
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (m != null) toast(m);
+                        else Page.tell(MainActivity.this, "Camera clock not set", w + ".\n\nOn the camera: MENU > Setup (toolbox) > Date/Time Setup.");
+                    }
+                });
+            }
+        }, "clock").start();
     }
 
     /** The current camera's nickname, else its model. */
@@ -480,7 +553,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                             listedThisLink = true;
                             ui.post(new Runnable() {
                                 public void run() {
-                                    if (polling) onPhotos(list);
+                                    if (polling) { onPhotos(list); checkClock(); }
                                 }
                             });
                         } else {
@@ -521,6 +594,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         List<Photo> merged = new ArrayList<Photo>(list);
         String cam = Hub.liveCam;
         for (Cameras.Cam c : Cameras.all(store)) if (!c.id.equals(cam)) merged.addAll(Library.loadList(c.id));
+        merged.addAll(Library.loadList(PhoneShots.CAM));
         all = merged;
         List<Photo> onCard = new ArrayList<Photo>();
         for (Photo p : list) if (!p.gone) onCard.add(p);
@@ -577,6 +651,26 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     /** Deletes shots (JPG and RAW) from the camera's card after asking; after runs once they're gone. */
     void confirmDelete(List<Photo> shots, final Runnable after) {
+        final List<Photo> fromPhone = new ArrayList<Photo>(), rest = new ArrayList<Photo>();
+        for (Photo p : shots) (PhoneShots.is(p) ? fromPhone : rest).add(p);
+        if (!fromPhone.isEmpty()) {
+            final int n = fromPhone.size();
+            Page.ask(this, "Remove " + n + (n == 1 ? " picture" : " pictures") + " from AlphaLink?",
+                    "Only taken out of the library. The " + (n == 1 ? "file stays" : "files stay") + " on your phone as they are, and saved edits stay in your gallery.",
+                    "Remove", true, new Runnable() {
+                        public void run() {
+                            PhoneShots.remove(MainActivity.this, fromPhone);
+                            List<Photo> left = new ArrayList<Photo>();
+                            for (Photo p : all) if (!fromPhone.contains(p)) left.add(p);
+                            all = left;
+                            selected.clear();
+                            refreshGrid();
+                            if (after != null && rest.isEmpty()) after.run();
+                        }
+                    }, "Cancel", null);
+            if (rest.isEmpty()) return;
+            shots = rest;
+        }
         final List<Photo> picked = new ArrayList<Photo>();
         int notOnPhone = 0;
         for (Photo p : shots)
@@ -812,6 +906,13 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     private void shareFile(Photo p, String ext) {
         String key = p.id + "." + ext;
         Uri u = store.importedUri(key);
+        if (u != null && PhoneShots.is(p)) {
+            String m = null;
+            try { m = getContentResolver().getType(u); } catch (Exception ignored) {}
+            if (m == null) m = "image/jpeg";
+            share(u, m, p.base + (m.contains("hei") ? ".HEIC" : m.contains("png") ? ".PNG" : ".JPG"), store.rotation(p.id));
+            return;
+        }
         if (u != null && thumbs.exists(u)) {
             share(u, ext.equals("ARW") ? "image/x-sony-arw" : "image/jpeg", p.base + "." + ext, store.rotation(p.id));
             return;
@@ -1358,6 +1459,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
         lp.rightMargin = dp(8);
         colChips.addView(add, lp);
+        TextView addPhone = Ui.toggleChip(this, "+ Phone photos", false);
+        addPhone.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { PhoneShots.pick(MainActivity.this); } });
+        LinearLayout.LayoutParams pl = Ui.lp(Ui.WRAP, Ui.WRAP);
+        pl.rightMargin = dp(8);
+        colChips.addView(addPhone, pl);
         for (final Collections.Col c : cols) {
             Integer n = counts.get(c.id);
             final String key = "coll:" + c.id;
@@ -1576,8 +1682,8 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     private void moveSelected() {
         final List<Photo> picked = new ArrayList<Photo>();
-        for (Photo p : all) if (selected.contains(p.id)) picked.add(p);
-        if (picked.isEmpty()) return;
+        for (Photo p : all) if (selected.contains(p.id) && !PhoneShots.is(p)) picked.add(p); // the phone's own pictures stay where they are
+        if (picked.isEmpty()) { toast("Pictures from this phone stay in their own folders"); return; }
         final Sheet s = new Sheet(this);
         s.title("Move " + picked.size() + (picked.size() == 1 ? " shot" : " shots") + " to", null, null);
         s.action(Icon.PLUS, "New collection", null, Ui.MARKER, new Runnable() {
@@ -1958,7 +2064,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     // ---------------------------------------------------------------- filters
 
-    static final String[] FILTERS = { "Picks", "Hide rejects", "RAW+JPG", "JPG only", "RAW only", "Turned by you", "Bursts", "With a place", "Edited", "On phone", "Needs a look" };
+    static final String[] FILTERS = { "Picks", "Hide rejects", "RAW+JPG", "JPG only", "RAW only", "Turned by you", "Bursts", "With a place", "Edited", "On phone", "Needs a look", "From this phone" };
 
     Set<String> filters() {
         Set<String> f = new HashSet<String>();
@@ -1985,6 +2091,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         if (f.isEmpty()) return true;
         if (f.contains("New") && store.isPhotoImported(p) && !selected.contains(p.id)) return false;
         if (f.contains("On phone") && !store.isPhotoImported(p)) return false;
+        if (f.contains("From this phone") && !PhoneShots.is(p)) return false;
         if (f.contains("Needs a look")) { String c = store.str("cull:" + p.id); if (c == null || c.length() == 0) return false; }
         int flag = store.flag(p.id);
         if (f.contains("Picks") && flag != 1) return false;
@@ -2583,6 +2690,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         if (stack != null && !store.opt("badges")) badge = stack.size() + " shots";
         c.bind(p.id, badge, label, sel, onPhone, queued, store.flag(p.id), away);
         c.setEdited(store.str("edit:" + p.id) != null || store.str("versions:" + p.id) != null);
+        c.setHdr(store.str("versions:" + p.id) != null && Edits.latestHdr(store, p.id));
         c.setGone(p.gone);
         c.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { cellTapped(c.position); } });
         c.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { cellLongPressed(c.position); return true; } });
@@ -2706,6 +2814,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             if (rejects > 0) s.action(Icon.DELETE, "Delete " + rejects + (rejects == 1 ? " reject" : " rejects"), "From the camera's card. Asks first", Ui.ALERT,
                     new Runnable() { public void run() { s.dismiss(); deleteRejects(); } });
         }
+        if (live && clockWrong())
+            s.action(Icon.CLOCK, "Set the camera's clock", "It says " + cameraClockText() + ", " + howFar(clockOff) + " off. Sets it to this phone's time", Ui.MARKER,
+                    new Runnable() { public void run() { s.dismiss(); setCameraClock(); } });
         // started by hand each time, never by itself; on only while it runs
         final boolean sending = store.opt("background");
         s.toggle("Send as you shoot", sending ? "On: new shots come to this phone. Off ends it, on the camera too"
@@ -3249,6 +3360,23 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == PhoneShots.REQ) {
+            if (res != RESULT_OK || data == null) return;
+            final Intent d = data;
+            new Thread(new Runnable() {
+                public void run() {
+                    final int n = PhoneShots.add(MainActivity.this, d);
+                    ui.post(new Runnable() {
+                        public void run() {
+                            all = new ArrayList<Photo>(Library.loadAll(store));
+                            refreshGrid();
+                            toast(n == 0 ? "Already in the library" : n + (n == 1 ? " photo" : " photos") + " from this phone added. Filter: From this phone");
+                        }
+                    });
+                }
+            }, "phone-shots").start();
+            return;
+        }
         if (req != 41 || res != RESULT_OK || data == null || data.getData() == null || picked == null) return;
         Uri u = data.getData();
         String name = null;

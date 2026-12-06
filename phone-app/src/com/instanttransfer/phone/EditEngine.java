@@ -455,6 +455,8 @@ final class EditEngine implements GLSurfaceView.Renderer {
      * it back. GL thread. Null if the GPU can't hold it.
      */
     private boolean gainPass;
+    /** Make an HDR gain map with the next export (RAW edits). */
+    volatile boolean hdr;
     private Bitmap lastGain;
 
     /** The HDR gain map made by the last export from a RAW (quarter size), once. */
@@ -505,7 +507,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
             bb.position(0);
             out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             out.copyPixelsFromBuffer(bb);
-            if (linear && Hub.store != null && Hub.store.opt("ultraHdr")) { // the gain map, from the same edit
+            if (linear && hdr) { // the gain map, from the same edit
                 int gw = Math.max(1, w / 4), gh = Math.max(1, h / 4);
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0]);
                 GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, gw, gh, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null);
