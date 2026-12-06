@@ -433,8 +433,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 String msg = null, why = null;
                 try {
                     long now = System.currentTimeMillis();
-                    int tz = java.util.TimeZone.getDefault().getOffset(now) / 60000;
-                    JSONObject r = new JSONObject(new String(link.get("/api/clock?utc=" + now + "&tz=" + tz, 15000), "UTF-8"));
+                    java.util.TimeZone zone = java.util.TimeZone.getDefault();
+                    int tz = zone.getOffset(now) / 60000, raw = zone.getRawOffset() / 60000; // zone and summer time, as the camera keeps them
+                    JSONObject r = new JSONObject(new String(link.get("/api/clock?utc=" + now + "&tz=" + tz + "&raw=" + raw + "&dst=" + (tz - raw), 15000), "UTF-8"));
                     if (r.optBoolean("ok")) {
                         clockOff = System.currentTimeMillis() - r.optLong("clock", now);
                         clockTz = r.optInt("clockTz", tz);

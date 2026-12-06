@@ -53,7 +53,7 @@ final class SonyClock {
             if (u > 0) o.put("clock", u);
             int off = offsetMinutes();
             if (off != Integer.MIN_VALUE) o.put("clockTz", off);
-            o.put("clockSet", setter() != null);
+            o.put("clockSet", setter2() != null || setter() != null);
         } catch (Throwable ignored) {}
     }
 
@@ -109,39 +109,54 @@ final class SonyClock {
      * included) also sets the camera's time zone when it differs and the firmware can.
      * Returns what happened, for the phone.
      */
-    static JSONObject set(android.content.Context ctx, long utcMs, int tzMinutes) {
+    static JSONObject set(android.content.Context ctx, long utcMs, int tzMinutes) { return set(ctx, utcMs, tzMinutes, Integer.MIN_VALUE, Integer.MIN_VALUE); }
+
+    /**
+     * Sets the camera's clock to utcMs. rawMinutes / dstMinutes (the phone's zone and its summer
+     * time now) also set the camera's zone; without them its zone stays and only the total moves.
+     * Uses TimeUtil.setCurrentTime(PlainCalendar, PlainTimeZone) where the firmware has it (the
+     * a5100 does), else a one-argument setter, else the system route.
+     */
+    static JSONObject set(android.content.Context ctx, long utcMs, int tzMinutes, int rawMinutes, int dstMinutes) {
         JSONObject r = new JSONObject();
         try {
-            Method m = setter();
-            if (m == null) return rootSet(ctx, utcMs, r);
-            if (tzMinutes != Integer.MIN_VALUE && offsetMinutes() != tzMinutes) {
-                Method t = tzSetter();
-                if (t != null) try {
-                    Object tz = Class.forName(UTIL).getMethod("getCurrentTimeZone").invoke(null);
-                    // keep the camera's summer-time setting; move its zone so the total matches the phone
-                    setInt(tz, "gmtDiff", tzMinutes - i(tz, "summerTimeDiff"));
-                    t.invoke(null, tz);
-                } catch (Throwable e) {
-                    r.put("tzWhy", String.valueOf(e.getCause() != null ? e.getCause() : e));
-                }
+            Method two = setter2();
+            Method m = two == null ? setter() : null;
+            if (two == null && m == null) return rootSet(ctx, utcMs, r);
+            Object tz = Class.forName(UTIL).getMethod("getCurrentTimeZone").invoke(null);
+            if (rawMinutes != Integer.MIN_VALUE) {
+                setInt(tz, "gmtDiff", rawMinutes);
+                setInt(tz, "summerTimeDiff", dstMinutes == Integer.MIN_VALUE ? 0 : dstMinutes);
+            } else if (tzMinutes != Integer.MIN_VALUE) {
+                setInt(tz, "gmtDiff", tzMinutes - i(tz, "summerTimeDiff")); // keep its summer time, match the total
             }
-            Calendar c = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
-            c.setTimeInMillis(utcMs + 500); // the call takes a moment; round to the nearest second
-            Object cal = newCalendar();
-            setInt(cal, "year", c.get(Calendar.YEAR));
-            setInt(cal, "month", c.get(Calendar.MONTH) + 1);
-            setInt(cal, "day", c.get(Calendar.DAY_OF_MONTH));
-            setInt(cal, "hour", c.get(Calendar.HOUR_OF_DAY));
-            setInt(cal, "minute", c.get(Calendar.MINUTE));
-            setInt(cal, "second", c.get(Calendar.SECOND));
-            Object res = m.invoke(null, cal);
+            int off = i(tz, "gmtDiff") + i(tz, "summerTimeDiff");
+            Object res;
+            if (two != null) {
+                // TimeUtil reads back in UTC; it's set the same way. If the camera then reads local
+                // time instead, set it again with local fields.
+                res = two.invoke(null, calendar(utcMs + 500), tz);
+                long now = utc();
+                if (now > 0 && Math.abs(now - utcMs) > 120000 && Math.abs((now - utcMs) + off * 60000L) < 120000) {
+                    res = two.invoke(null, calendar(utcMs + off * 60000L + 500), tz);
+                    r.put("local", true);
+                }
+                r.put("via", two.getName() + "(calendar, zone)");
+            } else {
+                Method t = tzSetter();
+                if (t != null) try { t.invoke(null, tz); } catch (Throwable e) { r.put("tzWhy", String.valueOf(e.getCause() != null ? e.getCause() : e)); }
+                res = m.invoke(null, calendar(utcMs + 500));
+                r.put("via", m.getName());
+            }
             long now = utc();
             r.put("ok", now > 0 && Math.abs(now - utcMs) < 120000);
-            r.put("via", m.getName());
             if (res != null) r.put("result", String.valueOf(res));
             r.put("clock", now);
             r.put("clockTz", offsetMinutes());
-            if (!r.getBoolean("ok")) r.put("methods", methods());
+            if (!r.getBoolean("ok")) {
+                r.put("why", "The camera took the call but its clock reads " + now + " (wanted " + utcMs + ")");
+                r.put("methods", methods());
+            }
         } catch (Throwable t) {
             try {
                 r.put("ok", false);
@@ -150,6 +165,32 @@ final class SonyClock {
             } catch (Exception ignored) {}
         }
         return r;
+    }
+
+    /** A PlainCalendar holding utcMs's fields in UTC. */
+    private static Object calendar(long utcMs) throws Exception {
+        Calendar c = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+        c.setTimeInMillis(utcMs);
+        Object cal = newCalendar();
+        setInt(cal, "year", c.get(Calendar.YEAR));
+        setInt(cal, "month", c.get(Calendar.MONTH) + 1);
+        setInt(cal, "day", c.get(Calendar.DAY_OF_MONTH));
+        setInt(cal, "hour", c.get(Calendar.HOUR_OF_DAY));
+        setInt(cal, "minute", c.get(Calendar.MINUTE));
+        setInt(cal, "second", c.get(Calendar.SECOND));
+        return cal;
+    }
+
+    /** TimeUtil.setCurrentTime(PlainCalendar, PlainTimeZone), or null. */
+    private static Method setter2() {
+        try {
+            Class<?> cal = Class.forName(CAL), tz = Class.forName(TZ);
+            for (Method m : Class.forName(UTIL).getMethods()) {
+                Class<?>[] ps = m.getParameterTypes();
+                if (Modifier.isStatic(m.getModifiers()) && ps.length == 2 && ps[0] == cal && ps[1] == tz && m.getName().toLowerCase().startsWith("set")) return m;
+            }
+        } catch (Throwable ignored) {}
+        return null;
     }
 
     /**
