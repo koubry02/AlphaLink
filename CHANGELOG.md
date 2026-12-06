@@ -2,6 +2,13 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.46
+
+- **Get works over the USB cable:** with the camera plugged in (USB Connection: MTP), the library treats the cable like a connection. Get, picking shots and tapping Get, sharing, previews, full-size checks, RAW editing and deleting from the camera all go over the cable. Progress shows in the usual sheet. "Get new shots when you connect" catches up over the cable too.
+- **No Wi-Fi while the camera is on the cable:** AlphaLink lets go of the camera's Wi-Fi, doesn't try to join it, and turns Send as you shoot off. Unplug and it's back to Wi-Fi as usual. The camera pill says "USB" with the camera's battery.
+- Plugging in a camera in MTP mode no longer opens a page: its shots just appear in the library. A camera in Mass Storage or app install mode still opens the Camera on USB page.
+- New shots read over the cable get the same times as the ones the camera app reported over Wi-Fi.
+
 ## 5.45
 
 - **Camera on USB:** plug the camera into the phone with a USB cable (USB-C to Micro-USB, or an OTG adapter) and AlphaLink opens its Camera on USB page (also in Settings). No Wi-Fi involved.

@@ -14,6 +14,15 @@ final class Hub {
     static CameraLink link;
     static Importer importer;
     static ThumbLoader thumbs;
+    /** The camera on a USB cable in MTP mode, its card read (null when none). */
+    static volatile UsbCamera usb;
+
+    /** The shots of this camera can be read over the cable right now. */
+    static boolean usbServes(String cam) {
+        UsbCamera u = usb;
+        return u != null && cam != null && cam.equals(u.cam);
+    }
+
     /** Id of the camera connected right now (null when none). */
     static volatile String liveCam;
     /** The connected camera's battery, -1 when unknown. */
@@ -87,9 +96,9 @@ final class Hub {
         String f = store.format();
         boolean formatTakesOther = f.equals(Store.FORMAT_BOTH) || (other.equals("ARW") ? f.equals(Store.FORMAT_RAW) : f.equals(Store.FORMAT_JPG));
         if (!otherExists || store.isImported(job.id + "." + other)) {
-            deleteOnCamera("shot=" + job.folder + "/" + job.base);
+            deleteOnCamera(job.cam, "shot=" + job.folder + "/" + job.base);
         } else if (!formatTakesOther) {
-            deleteOnCamera("file=" + job.folder + "/" + job.fileName());
+            deleteOnCamera(job.cam, "file=" + job.folder + "/" + job.fileName());
         } // else: the other file is still coming; its import deletes the shot
     }
 
@@ -97,9 +106,14 @@ final class Hub {
      * Deletes one file on the camera. Runs only after the importer has saved a checked copy
      * (checksum for fast transfer, full length for HTTP).
      */
-    static void deleteOnCamera(final String file) {
+    static void deleteOnCamera(String cam, final String file) {
+        final UsbCamera u = usbServes(cam) ? usb : null;
         new Thread(new Runnable() {
             public void run() {
+                if (u != null) { // on the cable: delete there 
+                    UsbCamera.io.execute(new Runnable() { public void run() { u.deleteSpec(file); } });
+                    return;
+                }
                 try {
                     link.get("/api/delete?" + file, 10000);
                 } catch (Exception e) {

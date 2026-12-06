@@ -20,6 +20,7 @@ public final class EmbeddedJpeg {
     static final class CachedFile {
         private static final int BLOCK = 16 * 1024;
         private final java.nio.channels.FileChannel ch; // phone: reads by position, from a file or a content descriptor
+        private final Source src; // or from anywhere else: the camera on USB
         private final java.io.Closeable owner;
         private final long length;
         private final java.util.LinkedHashMap<Long, byte[]> blocks = new java.util.LinkedHashMap<Long, byte[]>(8, 0.75f, true) {
@@ -31,13 +32,23 @@ public final class EmbeddedJpeg {
             java.io.FileInputStream in = new java.io.FileInputStream(f);
             owner = in;
             ch = in.getChannel();
+            src = null;
             length = ch.size();
+        }
+
+        /** Reads from a source of the given length (the camera on USB). */
+        CachedFile(Source s, long len) {
+            owner = null;
+            ch = null;
+            src = s;
+            length = len;
         }
 
         /** An open channel (e.g. from a content descriptor); the caller closes it. */
         CachedFile(java.nio.channels.FileChannel c) throws IOException {
             owner = null;
             ch = c;
+            src = null;
             length = c.size();
         }
 
@@ -54,7 +65,8 @@ public final class EmbeddedJpeg {
                 blk = new byte[n];
                 java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(blk);
                 long at = b * BLOCK;
-                while (bb.hasRemaining()) { int k = ch.read(bb, at); if (k <= 0) throw new IOException("EOF"); at += k; }
+                if (src != null) { if (src.read(blk, at) < n) throw new IOException("EOF"); }
+                else while (bb.hasRemaining()) { int k = ch.read(bb, at); if (k <= 0) throw new IOException("EOF"); at += k; }
                 blocks.put(b, blk);
             }
             int i = (int) (pos - b * BLOCK);
@@ -73,6 +85,21 @@ public final class EmbeddedJpeg {
         void close() {
             if (owner != null) try { owner.close(); } catch (IOException ignored) {}
         }
+    }
+
+    /** Bytes by position from somewhere that isn't a file. */
+    interface Source { int read(byte[] dst, long at) throws IOException; }
+
+    /** Every embedded JPEG of a source, with its Exif orientation in orient[0]. */
+    static List<Range> find(Source s, long length, int[] orient) {
+        List<Range> out = new ArrayList<Range>();
+        try {
+            int o = scan(new CachedFile(s, length), out);
+            if (orient != null) orient[0] = o;
+        } catch (IOException e) {
+            android.util.Log.w("AlphaLink", "embedded JPEG scan failed: " + e);
+        }
+        return out;
     }
 
     // Results per file (path, size, date): the grid asks for the same thumbnails again and again.

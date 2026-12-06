@@ -240,6 +240,27 @@ public class RawLoader {
             return f;
         }
         if (!a.thumbs.live(p)) throw new IOException("The RAW isn't on this phone. Connect to the camera, or get the RAW first");
+        final UsbCamera usb = Hub.usb;
+        if (usb != null && p.cam.equals(usb.cam)) { // on the cable
+            final Callback fcb = cb;
+            final Handler fmain = main;
+            OutputStream out = new java.io.BufferedOutputStream(new FileOutputStream(part), 1 << 20);
+            try {
+                usb.copy(p.folder, p.base + ".ARW", out, new UsbPtp.Progress() {
+                    int lastPct = -1;
+                    public void at(long done, long total) {
+                        int pct = total > 0 ? (int) (done * 100 / total) : 0;
+                        if (pct / 5 != lastPct / 5) { lastPct = pct; post(fmain, fcb, String.format(Locale.US, "Loading RAW %d%%", pct)); }
+                    }
+                });
+            } finally {
+                out.close();
+            }
+            if (part.length() != p.raw) { part.delete(); throw new IOException("The RAW came in short"); }
+            if (!part.renameTo(f)) throw new IOException("Couldn't save the RAW to the cache");
+            trim(dir);
+            return f;
+        }
         HttpURLConnection c = a.link.open("/file/" + p.folder + "/" + p.base + ".ARW", 30000);
         c.setRequestProperty("Accept-Encoding", "identity");
         try {

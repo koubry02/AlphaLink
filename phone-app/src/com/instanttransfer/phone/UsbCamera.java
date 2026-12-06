@@ -43,9 +43,11 @@ final class UsbCamera {
     long free = -1, capacity = -1;
     int battery = -1;
     String lens;
-    /** "folder/base" to {JPG handle, ARW handle}, 0 when that file isn't there. */
-    final Map<String, int[]> handles = new HashMap<String, int[]>();
-    final List<Photo> photos = new ArrayList<Photo>();
+    /** "folder/base" to {JPG handle, ARW handle}, 0 when that file isn't there. Replaced whole on each read. */
+    volatile Map<String, int[]> handles = new HashMap<String, int[]>();
+    volatile List<Photo> photos = new ArrayList<Photo>();
+    /** Object sizes by handle, for reading parts of files. */
+    private volatile Map<Integer, Long> sizes = new HashMap<Integer, Long>();
 
     private UsbCamera(UsbDevice d, Mode m, UsbPtp p, UsbPtp.DeviceInfo i) {
         device = d;
@@ -119,7 +121,8 @@ final class UsbCamera {
         }
         // shots: JPG and ARW of the same name in the same folder are one shot
         Map<String, JSONObject> shots = new HashMap<String, JSONObject>();
-        handles.clear();
+        Map<String, int[]> handles = new HashMap<String, int[]>();
+        Map<Integer, Long> sizes = new HashMap<Integer, Long>();
         java.text.SimpleDateFormat when = new java.text.SimpleDateFormat("yyyyMMdd'T'HHmmss", Locale.US);
         for (UsbPtp.ObjectInfo o : files) {
             int dot = o.name.lastIndexOf('.');
@@ -140,9 +143,13 @@ final class UsbCamera {
                 }
                 boolean raw = ext.equals("ARW");
                 j.put(raw ? "raw" : "jpg", o.size);
+                sizes.put(o.handle, o.size);
                 handles.get(id)[raw ? 1 : 0] = o.handle;
             } catch (Exception ignored) {}
         }
+        this.handles = handles;
+        this.sizes = sizes;
+        embedded.clear();
         cam = matchCamera(store, shots.keySet());
         // keep what the phone already knew of each shot (its time from the camera app, and so on)
         Map<String, JSONObject> known = new HashMap<String, JSONObject>();
@@ -151,8 +158,21 @@ final class UsbCamera {
             JSONArray was = old == null ? null : new JSONObject(new String(old, "UTF-8")).optJSONArray("photos");
             if (was != null) for (int i = 0; i < was.length(); i++) { JSONObject o = was.optJSONObject(i); if (o != null) known.put(o.optString("id"), o); }
         } catch (Exception ignored) {}
+        // the card's dates are the camera's wall clock; the camera app's times may count differently:
+        // shots both lists know tell the difference, and new shots get the same
+        List<Long> deltas = new ArrayList<Long>();
+        for (Map.Entry<String, JSONObject> e : shots.entrySet()) {
+            JSONObject k = known.get(e.getKey());
+            long t = e.getValue().optLong("time");
+            if (k != null && k.optLong("time") > 0 && t > 0) deltas.add(k.optLong("time") - t);
+            if (deltas.size() >= 15) break;
+        }
+        long delta = 0;
+        if (!deltas.isEmpty()) { java.util.Collections.sort(deltas); delta = deltas.get(deltas.size() / 2); }
         JSONArray arr = new JSONArray();
         for (Map.Entry<String, JSONObject> e : shots.entrySet()) {
+            if (delta != 0 && !known.containsKey(e.getKey()) && e.getValue().optLong("time") > 0)
+                try { e.getValue().put("time", e.getValue().optLong("time") + delta); } catch (Exception ignored) {}
             JSONObject now = e.getValue(), k = known.get(e.getKey());
             try {
                 if (k != null) {
@@ -168,8 +188,9 @@ final class UsbCamera {
             JSONObject root = new JSONObject().put("photos", arr);
             Library.saveList(cam, root.toString().getBytes("UTF-8"));
         } catch (Exception ignored) {}
-        photos.clear();
+        List<Photo> photos = new ArrayList<Photo>();
         for (int i = 0; i < arr.length(); i++) photos.add(new Photo(arr.optJSONObject(i), cam));
+        this.photos = photos;
         java.util.Collections.sort(photos, new java.util.Comparator<Photo>() {
             public int compare(Photo x, Photo y) { return Long.compare(y.time, x.time); }
         });
@@ -232,11 +253,11 @@ final class UsbCamera {
         int n = 0;
         for (Photo p : photos) {
             if (Library.thumbFile(p).exists()) continue;
-            int[] h = handles.get(p.folder + "/" + p.base);
-            if (h == null) continue;
+            if (handles.get(p.folder + "/" + p.base) == null) continue;
             try {
-                byte[] t = ptp.thumb(h[0] != 0 ? h[0] : h[1]);
-                if (t != null && t.length > 100) Library.saveThumb(p, t);
+                int[] orient = { 1 };
+                byte[] t = get("/thumb/" + p.folder + "/" + p.base, orient);
+                if (t != null && t.length > 100) { Library.saveThumb(p, t); Library.saveOrient(p, orient[0]); }
             } catch (IOException e) {
                 return;
             }
@@ -244,49 +265,119 @@ final class UsbCamera {
         }
     }
 
-    // ---------------------------------------------------------------- import and delete
+    // ---------------------------------------------------------------- the camera's files, like its HTTP API
 
-    interface Copied { void at(String name, long done, long total, int file, int files); }
-
-    /** Copies files to the phone (Pictures/AlphaLink, as Settings say). Returns {saved, failed}. */
-    int[] importJobs(Context c, Store store, List<Importer.Job> jobs, final Copied progress, java.util.concurrent.atomic.AtomicBoolean stop) {
-        int ok = 0, bad = 0;
-        File tmpDir = new File(c.getCacheDir(), "usb");
-        tmpDir.mkdirs();
-        for (int i = 0; i < jobs.size() && !stop.get(); i++) {
-            final Importer.Job j = jobs.get(i);
-            int[] h = handles.get(j.folder + "/" + j.base);
-            int handle = h == null ? 0 : j.ext.equals("ARW") ? h[1] : h[0];
-            if (handle == 0) { bad++; continue; }
-            File part = new File(tmpDir, j.fileName() + ".part");
-            final int index = i, count = jobs.size();
-            try {
-                OutputStream out = new BufferedOutputStream(new FileOutputStream(part), 256 * 1024);
-                try {
-                    if (progress != null) progress.at(j.fileName(), 0, j.size, index, count);
-                    ptp.object(handle, out, new UsbPtp.Progress() {
-                        long last;
-                        public void at(long done, long total) {
-                            long now = System.currentTimeMillis();
-                            if (progress != null && now - last > 200) { last = now; progress.at(j.fileName(), done, total, index, count); }
-                        }
-                    });
-                } finally {
-                    out.close();
-                }
-                if (j.size > 0 && part.length() != j.size) throw new IOException("Got " + part.length() + " of " + j.size + " bytes");
-                android.net.Uri u = Importer.save(c, store, j, part);
-                store.markImported(j.key(), u);
-                ok++;
-            } catch (Exception e) {
-                bad++;
-                android.util.Log.w("AlphaLink", "USB import of " + j.fileName() + ": " + e);
-            } finally {
-                part.delete();
-            }
-        }
-        return new int[] { ok, bad };
+    /** The handle of a file on the card ("JPG" or "ARW"), 0 when it isn't there. */
+    int handle(String folder, String base, String ext) {
+        int[] h = handles.get(folder + "/" + base);
+        return h == null ? 0 : ext.equalsIgnoreCase("ARW") ? h[1] : h[0];
     }
+
+    private boolean partial() { return info.ops.contains(OC_GetPartialObject); }
+
+    private static final int OC_GetPartialObject = 0x101B;
+
+    /** Bytes [at, at+len) of a file, or fewer at its end. */
+    byte[] part(int handle, long at, int len) throws IOException {
+        UsbPtp.Result r = ptp.read(OC_GetPartialObject, new int[] { handle, (int) at, len }, null, null);
+        if (!r.ok() || r.data == null) throw new IOException("The camera didn't send part of the file (0x" + Integer.toHexString(r.code) + ")");
+        return r.data;
+    }
+
+    /** {embedded JPEG ranges, orientation} per handle, found once. */
+    private final Map<Integer, Object[]> embedded = new java.util.concurrent.ConcurrentHashMap<Integer, Object[]>();
+
+    private Object[] embedded(final int handle) {
+        Object[] e = embedded.get(handle);
+        if (e != null) return e;
+        Long size = sizes.get(handle);
+        int[] orient = { 1 };
+        List<EmbeddedJpeg.Range> ranges = size == null || !partial() ? new ArrayList<EmbeddedJpeg.Range>()
+                : EmbeddedJpeg.find(new EmbeddedJpeg.Source() {
+                    public int read(byte[] dst, long at) throws IOException {
+                        byte[] b = part(handle, at, dst.length);
+                        System.arraycopy(b, 0, dst, 0, Math.min(b.length, dst.length));
+                        return b.length;
+                    }
+                }, size, orient);
+        e = new Object[] { ranges, orient[0] };
+        embedded.put(handle, e);
+        return e;
+    }
+
+    /**
+     * What the camera app's HTTP API gives, read over the cable: "/thumb/F/B" (the small
+     * picture), "/preview/F/B" (the big preview inside the file), "/file/F/NAME". The JPG's
+     * orientation goes in orient[0] when given.
+     */
+    @SuppressWarnings("unchecked")
+    byte[] get(String path, int[] orient) throws IOException {
+        String[] q = path.split("/");
+        if (q.length < 4) throw new IOException("Not on the card: " + path);
+        String kind = q[1], folder = q[2], name = q[3];
+        if (kind.equals("file")) {
+            int dot = name.lastIndexOf('.');
+            int h = dot < 0 ? 0 : handle(folder, name.substring(0, dot), name.substring(dot + 1));
+            if (h == 0) throw new IOException("Not on the card: " + name);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            ptp.object(h, out, null);
+            return out.toByteArray();
+        }
+        int jpg = handle(folder, name, "JPG"), raw = handle(folder, name, "ARW");
+        int h = jpg != 0 ? jpg : raw;
+        if (h == 0) throw new IOException("Not on the card: " + name);
+        Object[] e = embedded(h);
+        List<EmbeddedJpeg.Range> ranges = (List<EmbeddedJpeg.Range>) e[0];
+        if (orient != null) orient[0] = (Integer) e[1];
+        EmbeddedJpeg.Range pick = null;
+        for (EmbeddedJpeg.Range r : ranges)
+            if (pick == null || (kind.equals("thumb") ? r.length < pick.length : r.length > pick.length)) pick = r;
+        if (pick != null) return part(h, pick.offset, pick.length);
+        if (kind.equals("thumb")) {
+            byte[] t = ptp.thumb(h);
+            if (t == null) throw new IOException("No small picture for " + name);
+            return t;
+        }
+        if (jpg != 0) { // no way to read part of a file: the whole JPG
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            ptp.object(jpg, out, null);
+            return out.toByteArray();
+        }
+        byte[] t = ptp.thumb(h);
+        if (t == null) throw new IOException("No preview for " + name);
+        return t;
+    }
+
+    /** Copies a whole file from the card into out. */
+    void copy(String folder, String fileName, OutputStream out, UsbPtp.Progress progress) throws IOException {
+        int dot = fileName.lastIndexOf('.');
+        int h = dot < 0 ? 0 : handle(folder, fileName.substring(0, dot), fileName.substring(dot + 1));
+        if (h == 0) throw new IOException(fileName + " isn't on the card");
+        ptp.object(h, out, progress);
+    }
+
+    /** Deletes like the camera app's /api/delete: "shot=F/B" (JPG and ARW) or "file=F/NAME". */
+    boolean deleteSpec(String spec) {
+        try {
+            String v = spec.substring(spec.indexOf('=') + 1);
+            int slash = v.indexOf('/');
+            String folder = v.substring(0, slash), name = v.substring(slash + 1);
+            List<Integer> hs = new ArrayList<Integer>();
+            if (spec.startsWith("shot=")) {
+                int[] h = handles.get(folder + "/" + name);
+                if (h != null) { if (h[0] != 0) hs.add(h[0]); if (h[1] != 0) hs.add(h[1]); }
+            } else {
+                int dot = name.lastIndexOf('.');
+                int h = handle(folder, name.substring(0, dot), name.substring(dot + 1));
+                if (h != 0) hs.add(h);
+            }
+            return !hs.isEmpty() && delete(hs) == hs.size();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // ---------------------------------------------------------------- import and delete
 
     /** Deletes files from the card. Returns how many went. */
     int delete(List<Integer> hs) {

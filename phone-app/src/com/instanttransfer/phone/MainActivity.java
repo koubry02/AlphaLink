@@ -58,8 +58,6 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     ThumbLoader thumbs;
     /** The Camera on USB page while it is open. */
     UsbPage usbPage;
-    /** The USB camera the page was last opened for, so closing it doesn't bring it back. */
-    private String usbSeen;
     final Handler ui = new Handler();
 
     // screens
@@ -132,6 +130,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         Hub.listen(this);
         BackgroundService.apply(this);
         buildUi();
+        listenUsb();
         store.cameraId(); // registers a camera set up before 4.0
         all = Library.loadAll(store);
         everListed = !all.isEmpty();
@@ -179,11 +178,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             nfc.enableForegroundDispatch(this, pi, null, null);
         }
         endIfStale();
-        checkUsb();
+        usbCheck();
         ui.postDelayed(new Runnable() { public void run() { if (visible) { Culling.auto(MainActivity.this, all, stacks.values()); Similar.scan(MainActivity.this, all); } } }, 4000);
         if (store.opt("background")) bgTicker.run();
         // back in the app and not connected: connect by itself, no tap needed
-        if (!userDisconnected && !offline() && !store.opt("background") && store.ssid() != null && store.opt("autoConnect") && !link.isUp() && !link.joining() && !link.isLan()) {
+        if (!usbHold() && !userDisconnected && !offline() && !store.opt("background") && store.ssid() != null && store.opt("autoConnect") && !link.isUp() && !link.joining() && !link.isLan()) {
             quiet = true;
             connect();
         }
@@ -206,7 +205,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         super.onNewIntent(intent);
         setIntent(intent);
         if (INSTALLED.equals(intent.getAction())) { installResult(intent); return; }
-        if (android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())) { openUsb(); return; }
+        if (android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())) { usbCheck(); return; }
         handleNfc(intent);
     }
 
@@ -215,6 +214,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         super.onDestroy();
         stopPolling();
         Hub.unlisten(this);
+        try { unregisterReceiver(usbReceiver); } catch (Throwable ignored) {}
         // the importer and a background-mode link live on for the background service
         if (!link.isLan()) link.disconnect();
     }
@@ -287,6 +287,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     }
 
     void connect() {
+        if (usbHold()) { // the camera is on the cable: no Wi-Fi to join
+            if (Hub.usb != null) setConn(Ui.OK, usbText(Hub.usb));
+            if (!quiet) toast("The camera is on the USB cable. Unplug it to use Wi-Fi");
+            return;
+        }
         if (store.ssid() == null || store.password() == null) {
             askCredentials();
             return;
@@ -873,7 +878,21 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             public void run() {
                 int done = 0;
                 String how = null, dbError = null;
+                final UsbCamera usb = Hub.usb;
+                boolean overUsb = false;
                 for (Photo p : picked) {
+                    if (usb != null && p.cam.equals(usb.cam)) { // on the cable: the camera's own MTP deletes it, its database too
+                        overUsb = true;
+                        final Photo fp = p;
+                        try {
+                            boolean ok = UsbCamera.io.submit(new java.util.concurrent.Callable<Boolean>() {
+                                public Boolean call() { return usb.deleteSpec("shot=" + fp.path()); }
+                            }).get();
+                            if (ok) done++;
+                        } catch (Exception ignored) {}
+                        how = "usb";
+                        continue;
+                    }
                     try {
                         JSONObject r = new JSONObject(new String(link.get("/api/delete?shot=" + p.path(), 15000), "UTF-8"));
                         if (r.optBoolean("deleted")) done++;
@@ -896,11 +915,12 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 final int n = done;
                 final String via = how, err = dbError;
                 listedThisLink = false; // read the card again
+                if (overUsb) ui.post(new Runnable() { public void run() { usbReread(); } });
                 ui.post(new Runnable() {
                     public void run() {
                         toast(n == picked.size() ? "Deleted " + n + (n == 1 ? " shot" : " shots") + " from the camera"
                                 : "Deleted " + n + " of " + picked.size() + ". The others are still on the camera");
-                        if (firstTime && n > 0) {
+                        if (firstTime && n > 0 && !"usb".equals(via)) {
                             store.setStr("deletedOnce", "1");
                             boolean db = "database".equals(via);
                             Page.tell(MainActivity.this, db ? "Deleted through the camera's database" : "Deleted as files",
@@ -958,7 +978,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             else if (n == 0) toast("Those shots are already on your phone");
         } else if (importer.queued() > 0) {
             sheet.show();
-        } else if (!link.isUp()) {
+        } else if (!link.isUp() && Hub.usb == null) {
             if (store.ssid() == null) { askCredentials(); return; }
             Cameras.Cam c = Cameras.current(store);
             int waiting = 0;
@@ -2673,7 +2693,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             else if (all.isEmpty()) sub.setText(store.ssid() == null ? "" : "Connect to see the card");
             else sub.setText(all.size() + (all.size() == 1 ? " shot" : " shots") + " · " + onPhone + " on phone");
         }
-        if (!link.isUp() && pollFails == 0 && userDisconnected) setConn(Ui.SECONDARY, "Not connected");
+        if (!link.isUp() && Hub.usb == null && !usbOpening && pollFails == 0 && userDisconnected) setConn(Ui.SECONDARY, "Not connected");
         else pillText.setText(pillLabel());
         updateDock();
     }
@@ -2689,10 +2709,13 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         if (queued > 0) {
             primaryBtn.setText(sheet.dockLabel());
             Ui.setPrimaryEnabled(primaryBtn, true);
-        } else if (!link.isUp() && store.opt("background")) {
+        } else if (!link.isUp() && Hub.usb == null && usbOpening) {
+            primaryBtn.setText("Reading the card over USB");
+            Ui.setPrimaryEnabled(primaryBtn, false);
+        } else if (!link.isUp() && Hub.usb == null && store.opt("background")) {
             primaryBtn.setText("Turn off Send as you shoot");
             Ui.setPrimaryEnabled(primaryBtn, true);
-        } else if (!link.isUp()) {
+        } else if (!link.isUp() && Hub.usb == null) {
             int waiting = 0;
             Cameras.Cam c = Cameras.current(store);
             if (c != null) for (Photo p : all) if (c.id.equals(p.cam) && !store.isPhotoImported(p)) waiting++;
@@ -2708,6 +2731,12 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     /** The camera pill's few words: which camera and how it is. */
     private String pillLabel() {
+        UsbCamera u = Hub.usb;
+        if (u != null) {
+            Cameras.Cam uc = Cameras.get(store, u.cam);
+            return (uc != null ? uc.label() : u.label()) + " · USB" + (u.battery >= 0 ? " · " + u.battery + "%" : "");
+        }
+        if (usbOpening) return "Camera on USB · reading";
         if (store.ssid() == null && Cameras.all(store).isEmpty()) return "No camera yet";
         String cam = cameraLabel();
         if (offline() && !link.isUp()) return cam + " · offline";
@@ -3075,7 +3104,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                         s.dismiss();
                         if (!on) { if (store.opt("background")) turnOffSendAsYouShoot(); return; }
                         if (link.isUp() && !link.isLan()) startSendAsYouShoot();
-                        else toast("Connect to the camera first, then switch Send as you shoot on");
+                        else toast(Hub.usb != null ? "Send as you shoot works over Wi-Fi: unplug the camera first" : "Connect to the camera first, then switch Send as you shoot on");
                     }
                 });
         if (store.opt("location"))
@@ -3312,7 +3341,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     /** After Send as you shoot: connect the usual way, once the phone's hotspot has closed. */
     private void backToNormal() {
-        if (!visible || offline() || store.ssid() == null || !store.opt("autoConnect") || link.isUp() || link.joining()) return;
+        if (!visible || usbHold() || offline() || store.ssid() == null || !store.opt("autoConnect") || link.isUp() || link.joining()) return;
         ui.postDelayed(new Runnable() {
             public void run() {
                 if (!visible || link.isUp() || link.joining() || store.opt("background")) return;
@@ -3499,22 +3528,187 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         new Pages.CamerasPage(this).show();
     }
 
-    /** Opens the Camera on USB page (or brings it up to date). */
-    void openUsb() {
-        android.hardware.usb.UsbDevice dev = UsbCamera.find((android.hardware.usb.UsbManager) getSystemService(USB_SERVICE));
-        if (dev != null) usbSeen = dev.getDeviceName();
-        if (usbPage != null) { usbPage.look(); return; }
-        usbPage = new UsbPage(this);
-        usbPage.show();
+    // ---------------------------------------------------------------- camera on a USB cable
+
+    private android.hardware.usb.UsbManager usbManager() {
+        return (android.hardware.usb.UsbManager) getSystemService(USB_SERVICE);
     }
 
-    /** A Sony camera plugged in while AlphaLink was open: show what it can do, once per plug-in. */
-    private void checkUsb() {
+    /** Opens the Camera on USB page (or brings it up to date). */
+    void openUsb() {
+        if (usbPage != null) { usbPage.refresh(); usbCheck(); return; }
+        usbPage = new UsbPage(this);
+        usbPage.show();
+        usbCheck();
+    }
+
+    private volatile boolean usbOpening;
+    /** The device AlphaLink last asked permission for, so it asks once per plug-in. */
+    private String usbAsked;
+    private android.content.BroadcastReceiver usbReceiver;
+
+    boolean usbOpening() { return usbOpening; }
+
+    /** The camera is on the cable (or being installed to over it): Wi-Fi stays off. */
+    boolean usbHold() { return Hub.usb != null || usbOpening || (usbPage != null && usbPage.holding()); }
+
+    /** Listens for the camera being plugged in, pulled out, and for Android's answer about using it. */
+    private void listenUsb() {
+        usbReceiver = new android.content.BroadcastReceiver() {
+            public void onReceive(android.content.Context c, Intent i) {
+                String act = i.getAction();
+                android.hardware.usb.UsbDevice dev = i.getParcelableExtra(android.hardware.usb.UsbManager.EXTRA_DEVICE);
+                if (android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED.equals(act)) {
+                    UsbCamera u = Hub.usb;
+                    if (u != null && dev != null && dev.getDeviceName().equals(u.device.getDeviceName())) usbGone(u);
+                    if (usbPage != null) usbPage.detached(dev);
+                    usbAsked = null;
+                } else if (android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(act)) {
+                    usbCheck();
+                } else if (UsbCamera.PERMISSION.equals(act)) {
+                    boolean ok = i.getBooleanExtra(android.hardware.usb.UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                    if (usbPage != null) usbPage.permission(ok);
+                    if (ok) usbCheck();
+                }
+            }
+        };
+        android.content.IntentFilter f = new android.content.IntentFilter(UsbCamera.PERMISSION);
+        f.addAction(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED);
+        f.addAction(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED);
+        registerReceiver(usbReceiver, f, 4 /* RECEIVER_NOT_EXPORTED */);
+    }
+
+    /**
+     * A camera on the cable: ask to use it, open it, and in MTP mode read its card into the
+     * library and use the cable instead of Wi-Fi until it's unplugged. Other modes (mass storage,
+     * app install) go to the Camera on USB page.
+     */
+    void usbCheck() {
         try {
-            android.hardware.usb.UsbDevice dev = UsbCamera.find((android.hardware.usb.UsbManager) getSystemService(USB_SERVICE));
-            if (dev == null) { usbSeen = null; return; }
-            if (usbPage == null && UsbCamera.isSony(dev) && !dev.getDeviceName().equals(usbSeen)) openUsb();
+            final android.hardware.usb.UsbManager um = usbManager();
+            final android.hardware.usb.UsbDevice dev = UsbCamera.find(um);
+            UsbCamera cur = Hub.usb;
+            if (dev == null) { if (cur != null) usbGone(cur); return; }
+            if (cur != null || usbOpening || (usbPage != null && usbPage.ownsDevice())) return;
+            if (!um.hasPermission(dev)) {
+                if (dev.getDeviceName().equals(usbAsked)) return;
+                usbAsked = dev.getDeviceName();
+                Intent i = new Intent(UsbCamera.PERMISSION).setPackage(getPackageName());
+                um.requestPermission(dev, PendingIntent.getBroadcast(this, 7, i, PendingIntent.FLAG_UPDATE_CURRENT | 0x02000000 /* FLAG_MUTABLE */));
+                return;
+            }
+            usbOpening = true;
+            if (usbPage != null) usbPage.refresh();
+            UsbCamera.io.execute(new Runnable() {
+                public void run() {
+                    UsbCamera c = null;
+                    try {
+                        c = UsbCamera.open(um, dev);
+                        if (c.mode != UsbCamera.Mode.MTP) {
+                            final UsbCamera other = c;
+                            usbOpening = false;
+                            ui.post(new Runnable() { public void run() { usbOther(other); } });
+                            return;
+                        }
+                        ui.post(new Runnable() { public void run() { usbStarting(); } });
+                        c.readCard(MainActivity.this, store, new UsbCamera.Progress() {
+                            public void at(final String w) { ui.post(new Runnable() { public void run() { setConn(Ui.MARKER, w + " (USB)"); } }); }
+                        });
+                        Hub.usb = c;
+                        usbOpening = false;
+                        final UsbCamera fc = c;
+                        ui.post(new Runnable() { public void run() { usbStarted(fc); } });
+                        c.thumbs(null);
+                        ui.post(new Runnable() { public void run() { refreshGrid(); } });
+                    } catch (final Throwable e) {
+                        usbOpening = false;
+                        if (c != null && Hub.usb != c) c.close();
+                        ui.post(new Runnable() {
+                            public void run() {
+                                setConn(Ui.ALERT, "Camera on USB: " + (e.getMessage() == null ? e.toString() : e.getMessage()));
+                                if (usbPage != null) usbPage.failed(e);
+                            }
+                        });
+                    }
+                }
+            });
         } catch (Throwable ignored) {}
+    }
+
+    /** Mass storage or app install mode: the page deals with it. */
+    private void usbOther(UsbCamera c) {
+        if (usbPage == null) {
+            usbPage = new UsbPage(this);
+            usbPage.show();
+        }
+        usbPage.adopt(c);
+    }
+
+    /** The cable takes over: Wi-Fi lets go of the camera. */
+    private void usbStarting() {
+        stopPolling();
+        if (link.isUp() || link.joining()) link.disconnect();
+        Hub.liveCam = null;
+        joinUntil = 0;
+        if (store.opt("background")) {
+            turnOffSendAsYouShoot();
+            toast("Send as you shoot is off while the camera is on the cable");
+        }
+        reading = true;
+        show(gallery);
+        setConn(Ui.MARKER, "Reading the card over USB");
+        refreshGrid();
+    }
+
+    private void usbStarted(UsbCamera c) {
+        reading = false;
+        libraryChanged();
+        setConn(Ui.OK, usbText(c));
+        toast(c.label() + " on USB: " + c.photos.size() + (c.photos.size() == 1 ? " shot" : " shots") + ", no Wi-Fi needed");
+        if (usbPage != null) usbPage.refresh();
+        if (store.auto()) catchUp(c.photos);
+    }
+
+    private String usbText(UsbCamera c) {
+        StringBuilder t = new StringBuilder("On USB");
+        if (c.battery >= 0) t.append(", battery ").append(c.battery).append("%");
+        if (c.free >= 0) t.append(String.format(Locale.US, ", card %.1f GB free", c.free / 1e9));
+        return t.toString();
+    }
+
+    /** Unplugged (or turned off): back to Wi-Fi as usual. */
+    void usbGone(UsbCamera c) {
+        if (Hub.usb == c) Hub.usb = null;
+        final UsbCamera old = c;
+        UsbCamera.io.execute(new Runnable() { public void run() { old.close(); } });
+        reading = false;
+        setConn(Ui.SECONDARY, "Not connected");
+        refreshGrid();
+        if (viewer != null) viewer.refresh();
+        if (usbPage != null) usbPage.refresh();
+        backToNormal();
+    }
+
+    /** Reads the card on the cable again (after deleting, or when asked). */
+    void usbReread() {
+        final UsbCamera c = Hub.usb;
+        if (c == null) return;
+        setConn(Ui.MARKER, "Reading the card over USB");
+        UsbCamera.io.execute(new Runnable() {
+            public void run() {
+                try {
+                    c.readCard(MainActivity.this, store, null);
+                    c.thumbs(null);
+                } catch (Throwable ignored) {}
+                ui.post(new Runnable() {
+                    public void run() {
+                        libraryChanged();
+                        if (Hub.usb == c) setConn(Ui.OK, usbText(c));
+                        if (usbPage != null) usbPage.refresh();
+                    }
+                });
+            }
+        });
     }
 
     /** The kept lists changed (a card read over USB): show them. */

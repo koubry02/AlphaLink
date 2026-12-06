@@ -85,7 +85,15 @@ public class ThumbLoader {
 
     /** True when this shot's camera is the one connected now, so it can be asked for files. */
     public boolean live(Photo p) {
-        return link.isUp() && !p.gone && p.cam.equals(Hub.liveCam);
+        if (p.gone) return false;
+        return (link.isUp() && p.cam.equals(Hub.liveCam)) || Hub.usbServes(p.cam);
+    }
+
+    /** From the camera the shot is on: over the cable when it's plugged in, else over Wi-Fi. */
+    private byte[] get(Photo p, String path, int timeout, int[] orient) throws java.io.IOException {
+        UsbCamera u = Hub.usb;
+        if (u != null && p.cam.equals(u.cam)) return u.get(path, orient);
+        return orient == null ? link.get(path, timeout) : link.get(path, timeout, orient);
     }
 
     private static String key(Photo p, String kind, int maxSide) {
@@ -136,7 +144,7 @@ public class ThumbLoader {
         }
         if (live(p)) {
             int[] orient = { 1 };
-            byte[] data = link.get("/" + kind + "/" + p.path(), 20000, orient);
+            byte[] data = get(p, "/" + kind + "/" + p.path(), 20000, orient);
             exifDeg.put(p.id, degrees(orient[0]));
             if (thumb) { Library.saveThumb(p, data); Library.saveOrient(p, orient[0]); }
             return maxSide > 1 ? decode(data, maxSide, Bitmap.Config.ARGB_8888) : BitmapFactory.decodeByteArray(data, 0, data.length);
@@ -227,7 +235,7 @@ public class ThumbLoader {
                 for (int attempt = 0; b == null && live(p) && attempt < 3; attempt++) {
                     try {
                         int[] orient = { 1 };
-                        byte[] data = link.get(path, 20000, orient);
+                        byte[] data = get(p, path, 20000, orient);
                         exifDeg.put(p.id, degrees(orient[0]));
                         b = decode(data, maxSide, Bitmap.Config.ARGB_8888);
                     } catch (Exception e) {
@@ -261,7 +269,7 @@ public class ThumbLoader {
         if (b == null && live(p))
             try {
                 int[] orient = { 1 };
-                byte[] data = link.get("/preview/" + p.path(), 20000, orient);
+                byte[] data = get(p, "/preview/" + p.path(), 20000, orient);
                 exifDeg.put(p.id, degrees(orient[0]));
                 b = decode(data, maxSide, Bitmap.Config.ARGB_8888);
             } catch (Exception ignored) {}
@@ -357,7 +365,7 @@ public class ThumbLoader {
             public void run() {
                 try {
                     Bitmap b = onPhone ? rawPreviewBitmap(p, maxSide) : null;
-                    if (b == null) b = decode(link.get(path, 20000), maxSide, Bitmap.Config.ARGB_8888);
+                    if (b == null) b = decode(get(p, path, 20000, null), maxSide, Bitmap.Config.ARGB_8888);
                     if (b != null) cache.put(key, b);
                 } catch (Exception ignored) {
                 } finally {
@@ -419,7 +427,7 @@ public class ThumbLoader {
                         try { b = BitmapFactory.decodeStream(in, null, d); } finally { in.close(); }
                     }
                     if (b == null && live(p)) {
-                        byte[] data = link.get("/file/" + p.path() + ".JPG", 60000);
+                        byte[] data = get(p, "/file/" + p.path() + ".JPG", 60000, null);
                         BitmapFactory.Options o = new BitmapFactory.Options();
                         o.inJustDecodeBounds = true;
                         BitmapFactory.decodeByteArray(data, 0, data.length, o);

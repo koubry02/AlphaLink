@@ -227,7 +227,7 @@ public class Importer {
             int tries = store.opt("retry") ? MAX_TRIES : 1;
             for (int attempt = 1; attempt <= tries && running && wanted(job); attempt++) {
                 try {
-                    while (!link.isUp() && running)
+                    while (!link.isUp() && !Hub.usbServes(job.cam) && running)
                         Thread.sleep(500);
                     File part = download(job);
                     uri = save(job, part);
@@ -273,6 +273,8 @@ public class Importer {
 
     private File download(Job job) throws IOException {
         File part = new File(context.getCacheDir(), job.id.replace('/', '_') + "." + job.ext + ".part");
+        UsbCamera usb = Hub.usb;
+        if (usb != null && job.cam.equals(usb.cam)) return overUsb(usb, job, part);
         File marker = new File(part.getPath() + ".fast");
         if (!store.opt("resume") || marker.exists()) { // an interrupted fast transfer has holes: start over
             part.delete();
@@ -338,6 +340,30 @@ public class Importer {
         } finally {
             flying(job, null);
         }
+    }
+
+    /** Over the cable: the whole file in one go (PTP doesn't resume). */
+    private File overUsb(UsbCamera usb, final Job job, File part) throws IOException {
+        new File(part.getPath() + ".fast").delete();
+        if (!wanted(job)) throw new IOException("Stopped");
+        setDone(job, 0);
+        final long[] last = { 0 };
+        OutputStream out = new BufferedOutputStream(new FileOutputStream(part, false), BUF);
+        try {
+            usb.copy(job.folder, job.fileName(), out, new UsbPtp.Progress() {
+                public void at(long done, long total) {
+                    progress(job, done, done - last[0]);
+                    last[0] = done;
+                }
+            });
+        } finally {
+            out.close();
+        }
+        if (part.length() != job.size) {
+            part.delete();
+            throw new IOException("Transfer cut at " + part.length() + " of " + job.size + " bytes");
+        }
+        return part;
     }
 
     /** ALX over UDP. The file arrives out of order, so a failed attempt is thrown away, never resumed. */
