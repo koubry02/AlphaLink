@@ -2,6 +2,10 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.28
+
+- **Send as you shoot is started by hand, each time:** switch it on in the camera menu (tap the camera pill) while connected. It no longer starts by itself when the phone connects, and once it ends the switch is off again. Settings keeps only how it works (network, RAW).
+
 ## 5.27
 
 - **Fixed: Send as you shoot joined the wrong network.** With other networks saved on the camera (Menu > Wireless > Access Point Settings), the camera could join one of those instead of the phone's. It now joins only the phone's network, and switches back if it lands elsewhere.

@@ -540,7 +540,6 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         } else if (store.auto()) catchUp(list);
         offerCameraUpdate();
         setConn(Ui.OK, connectedText());
-        if (store.opt("sendAsShoot") && !link.isLan()) handOver();
         showGallery();
         refreshGrid();
     }
@@ -2667,18 +2666,18 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             if (rejects > 0) s.action(Icon.DELETE, "Delete " + rejects + (rejects == 1 ? " reject" : " rejects"), "From the camera's card. Asks first", Ui.ALERT,
                     new Runnable() { public void run() { s.dismiss(); deleteRejects(); } });
         }
-        if (!store.opt("background"))
-            s.toggle("Send as you shoot", live ? "On: the camera goes back to shooting and sends each new shot to this phone"
-                            : "On: after you connect, the camera goes back to shooting and sends each new shot to this phone",
-                    store.opt("sendAsShoot"), new Page.Flip() {
-                        public void set(boolean on) {
-                            store.setOpt("sendAsShoot", on);
-                            if (on && live) { s.dismiss(); startSendAsYouShoot(); }
-                        }
-                    });
-        if (store.opt("background"))
-            s.action(Icon.WIFI, "Turn off Send as you shoot", "The phone stops listening and its hotspot. The camera's AlphaLink stops too", Ui.TEXT,
-                    new Runnable() { public void run() { s.dismiss(); turnOffSendAsYouShoot(); } });
+        // started by hand each time, never by itself; on only while it runs
+        final boolean sending = store.opt("background");
+        s.toggle("Send as you shoot", sending ? "On: new shots come to this phone. Off ends it, on the camera too"
+                        : live ? "The camera goes back to shooting and sends each new shot to this phone"
+                        : "Connect first, then switch this on", sending, new Page.Flip() {
+                    public void set(boolean on) {
+                        s.dismiss();
+                        if (!on) { if (store.opt("background")) turnOffSendAsYouShoot(); return; }
+                        if (link.isUp() && !link.isLan()) startSendAsYouShoot();
+                        else toast("Connect to the camera first, then switch Send as you shoot on");
+                    }
+                });
         if (store.opt("location"))
             s.toggle("Record location", "For shots taken while AlphaLink is closed. Stops after 6 hours", TrackService.running(), new Page.Flip() {
                 public void set(boolean on) { if (on != TrackService.running()) toggleTrack(); }

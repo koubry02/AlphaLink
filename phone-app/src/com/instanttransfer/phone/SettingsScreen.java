@@ -102,14 +102,6 @@ public class SettingsScreen extends Page {
                 add(g, value("Folders", a.store.folders(), new Runnable() { public void run() { Pages.folders(a, Topic.this); } }));
                 switches(group("Options"), "Getting shots");
                 g = group("Send as you shoot");
-                add(g, toggle("Send as you shoot", "Leave AlphaLink on the camera and shoot: each new shot comes to this phone",
-                        a.store.opt("sendAsShoot"), new Page.Flip() {
-                            public void set(boolean on) {
-                                a.store.setOpt("sendAsShoot", on);
-                                refresh();
-                                if (on) a.startSendAsYouShoot(); // already connected: start now, not at the next connection
-                            }
-                        }));
                 final boolean home = "home".equals(a.store.str("bgNet"));
                 add(g, value("Network", home ? "Home Wi-Fi" : "This phone's hotspot", new Runnable() {
                     public void run() {
@@ -129,7 +121,7 @@ public class SettingsScreen extends Page {
                 add(g, toggle("Also send RAW", "Bigger files, more battery", a.store.opt("bgRaw"), new Page.Flip() {
                     public void set(boolean on) { a.store.setOpt("bgRaw", on); }
                 }));
-                note("Turns on the next time the phone connects to the camera. Connecting again, or Turn off in the notification, ends it.");
+                note("Start it each time from the camera menu (tap the camera pill) while connected. It ends when you switch it off there, connect the usual way, open AlphaLink on the camera, or the camera is off for a few minutes.");
                 g = group("Collections");
                 final int h = Collections.hours(a.store);
                 add(g, value("Turn off after", h == 0 ? "Never" : h + " h with nothing new", new Runnable() {
