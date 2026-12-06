@@ -2889,6 +2889,10 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 }
                 return;
             }
+            if (!BackgroundService.alive) { // the receiving part isn't running: start it again
+                BackgroundService.apply(MainActivity.this);
+                if (!store.opt("background")) { ui.post(this); return; }
+            }
             String text = "Send as you shoot: " + Hub.bgState + (Hub.bgSaved > 0 ? ". " + Hub.bgSaved + (Hub.bgSaved == 1 ? " file" : " files") + " saved" : "");
             setConn(Hub.bgFound ? Ui.OK : Ui.MARKER, text);
             if (Hub.bgListAt != bgListSeen) {
@@ -2960,6 +2964,12 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     private void handOver() {
         if (handingOver || !link.isUp() || link.isLan()) return;
+        if (android.os.Build.VERSION.SDK_INT >= 36
+                && checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] { "android.permission.ACCESS_LOCAL_NETWORK", "android.permission.NEARBY_WIFI_DEVICES" }, 4);
+            handOverFailed("Allow AlphaLink to find devices on the local network (Android asks now, or Settings > Apps > AlphaLink > Permissions), then switch Send as you shoot on again. Without it the camera can't reach the phone");
+            return;
+        }
         handingOver = true;
         setConn(Ui.MARKER, "Setting up Send as you shoot");
         if ("home".equals(store.str("bgNet"))) {

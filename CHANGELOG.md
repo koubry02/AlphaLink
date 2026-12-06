@@ -2,6 +2,11 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.31
+
+- **Send as you shoot checks the phone's local network permission** before starting, and asks for it: without it the camera can't reach the phone.
+- **The phone's receiving part restarts itself** if it isn't running while Send as you shoot is on, and its status says whether it's listening for the camera.
+
 ## 5.30
 
 - **Why the phone didn't answer, in words:** the camera's screen now says whether it couldn't reach the phone at all, or reached it with nothing listening. The phone's status shows its hotspot address and network, and any problem listening for the camera.

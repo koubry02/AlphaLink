@@ -73,6 +73,8 @@ public class BackgroundService extends Service implements Importer.Listener {
     private static final String CHANNEL = "background";
 
     private volatile boolean running;
+    /** The service is up (the app restarts it if Send as you shoot is on and it isn't). */
+    static volatile boolean alive;
     private Thread worker;
     private WifiManager.MulticastLock lock;
     private volatile String state = "Looking for the camera";
@@ -112,6 +114,7 @@ public class BackgroundService extends Service implements Importer.Listener {
             return START_NOT_STICKY;
         }
         goForeground();
+        alive = true;
         if (STOP_CAMERA.equals(action)) {
             new Thread(new Runnable() {
                 public void run() {
@@ -149,6 +152,7 @@ public class BackgroundService extends Service implements Importer.Listener {
     @Override
     public void onDestroy() {
         running = false;
+        alive = false;
         Hub.bgFound = false;
         Hub.unlisten(this);
         if (worker != null) worker.interrupt();
@@ -238,7 +242,8 @@ public class BackgroundService extends Service implements Importer.Listener {
             if (ip == null) {
                 long secs = (now - since) / 1000;
                 update("Waiting for the camera on " + network() + (secs >= 20 ? ", nothing heard for " + secs + " s" + searched : "")
-                        + (helloProblem != null ? ". Problem: " + helloProblem : ""));
+                        + (helloProblem != null ? ". Problem: " + helloProblem : helloServer != null ? ". Listening for the camera" : ". Not listening yet")
+                        + (localNetworkAllowed() ? "" : ". Local network access is off for AlphaLink: allow it in Settings > Apps > AlphaLink > Permissions"));
                 continue;
             }
             if ("heard".equals(how) || "hello".equals(how) ? !answers(ip) : false) {
@@ -260,6 +265,11 @@ public class BackgroundService extends Service implements Importer.Listener {
             if (running) update("Camera gone" + (why != null ? " (" + why + ")" : "") + ". Waiting for it on " + network());
         }
         if (s != null) s.close();
+    }
+
+    private boolean localNetworkAllowed() {
+        return android.os.Build.VERSION.SDK_INT < 36
+                || checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == android.content.pm.PackageManager.PERMISSION_GRANTED;
     }
 
     /** The network the camera was sent to, in words. */
