@@ -707,11 +707,15 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                         return;
                     }
                     // can the phone hear us? It listens while Send as you shoot waits for the camera
-                    String heard = null;
-                    for (String p : phones) if (BackgroundMain.hello(p, "test")) { heard = p; break; }
+                    String heard = null, why = null;
+                    for (String p : phones) {
+                        String w = BackgroundMain.helloWhy(p, "test");
+                        if (w == null) { heard = p; break; }
+                        if (why == null) why = w;
+                    }
                     bg(heard != null ? StatusScreen.OK : StatusScreen.BAD, heard != null
                             ? "Send as you shoot on  " + wi.getSSID() + "  " + addr + ". Phone found. Back to shooting: new shots go to the phone"
-                            : "On " + wi.getSSID() + " (" + addr + ") but the phone didn't answer" + (phones.isEmpty() ? " (no router address)" : " at " + ps)
+                            : "On " + wi.getSSID() + " (" + addr + ") but the phone didn't answer" + (phones.isEmpty() ? " (no router address)" : " at " + ps + ": " + why)
                               + ". Is AlphaLink open on the phone? Leaving in 10 s");
                     if (fromDirect) ui.postDelayed(new Runnable() { public void run() { finish(); } }, heard != null ? 3000 : 10000);
                 } catch (Throwable t) {

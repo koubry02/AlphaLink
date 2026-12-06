@@ -20,6 +20,7 @@ final class Hotspot {
     /** The phone's own address on its hotspot, and the network's prefix length, once known. */
     static volatile String ip;
     static volatile int prefix;
+    static volatile String iface; // the hotspot's network interface, for the status line
 
     /** Every IPv4 address the phone has now, as "interface/address". */
     private static java.util.Set<String> addresses() {
@@ -42,6 +43,7 @@ final class Hotspot {
                 String name = a.substring(0, a.indexOf('/')).toLowerCase(java.util.Locale.US);
                 if (name.startsWith("rmnet") || name.startsWith("ccmni") || name.startsWith("tun") || name.startsWith("v4-")) continue;
                 String[] f = a.split("/");
+                iface = f[0];
                 prefix = Integer.parseInt(f[2]);
                 ip = f[1];
                 break;

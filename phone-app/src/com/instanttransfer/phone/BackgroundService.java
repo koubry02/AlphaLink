@@ -36,6 +36,7 @@ public class BackgroundService extends Service implements Importer.Listener {
     private volatile String helloFrom;
     private java.net.ServerSocket helloServer;
     private volatile String searched = "";
+    private volatile String helloProblem; // why the camera's hello can't arrive, if it can't
     private volatile boolean bye; // the camera said it's going back to normal
     private long seenSaved;
     /** Nothing from the camera this long: it's off or back to normal, so Send as you shoot ends. */
@@ -167,6 +168,7 @@ public class BackgroundService extends Service implements Importer.Listener {
             ss.setReuseAddress(true);
             ss.bind(new InetSocketAddress(HELLO_PORT));
             helloServer = ss;
+            helloProblem = null;
             while (running) {
                 java.net.Socket c = ss.accept();
                 try {
@@ -186,7 +188,7 @@ public class BackgroundService extends Service implements Importer.Listener {
                 }
             }
         } catch (Exception e) {
-            // closed when the service stops
+            if (running) helloProblem = "can't listen for the camera: " + e.getMessage(); // else: closed as the service stops
         }
     }
 
@@ -235,7 +237,8 @@ public class BackgroundService extends Service implements Importer.Listener {
             if (ip == null && stale(Hub.store)) { end("nothing from the camera for 3 minutes, it's off or back to normal"); break; }
             if (ip == null) {
                 long secs = (now - since) / 1000;
-                update("Waiting for the camera on " + network() + (secs >= 20 ? ", nothing heard for " + secs + " s" + searched : ""));
+                update("Waiting for the camera on " + network() + (secs >= 20 ? ", nothing heard for " + secs + " s" + searched : "")
+                        + (helloProblem != null ? ". Problem: " + helloProblem : ""));
                 continue;
             }
             if ("heard".equals(how) || "hello".equals(how) ? !answers(ip) : false) {
@@ -265,8 +268,8 @@ public class BackgroundService extends Service implements Importer.Listener {
             String h = Hub.store.str("homeSsid");
             return h != null ? h : "your Wi-Fi";
         }
-        String n = Hotspot.name();
-        return n != null ? "this phone's hotspot " + n : "this phone's hotspot";
+        String n = Hotspot.name(), ip = Hotspot.ip;
+        return (n != null ? "this phone's hotspot " + n : "this phone's hotspot") + (ip != null ? " (" + ip + "/" + Hotspot.prefix + " on " + Hotspot.iface + ")" : ", its address not found");
     }
 
     /**

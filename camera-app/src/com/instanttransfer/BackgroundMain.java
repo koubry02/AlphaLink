@@ -32,15 +32,26 @@ public final class BackgroundMain {
      * broadcasts. The phone then talks to the address the hello came from. True if it answered.
      */
     static boolean hello(String phone, String what) {
+        return helloWhy(phone, what) == null;
+    }
+
+    /** As hello; null if the phone answered, else why not, in words. */
+    static String helloWhy(String phone, String what) {
         java.net.Socket s = new java.net.Socket();
         try {
             s.connect(new java.net.InetSocketAddress(phone, HELLO_PORT), 1500);
             s.setSoTimeout(1500);
             s.getOutputStream().write(("ALPHALINK 2 " + Build.MODEL + " " + what + "\n").getBytes("UTF-8"));
             s.getOutputStream().flush();
-            return s.getInputStream().read() == 'K';
+            return s.getInputStream().read() == 'K' ? null : "answered, but not as AlphaLink";
+        } catch (java.net.SocketTimeoutException e) {
+            return "no reply: the phone can't be reached from here";
+        } catch (java.net.ConnectException e) {
+            String m = String.valueOf(e.getMessage());
+            return m.contains("refused") ? "reached the phone, but AlphaLink isn't listening there"
+                    : m.contains("unreachable") ? "no route to the phone" : "couldn't connect: " + m;
         } catch (Exception e) {
-            return false;
+            return String.valueOf(e.getMessage());
         } finally {
             try { s.close(); } catch (Exception ignored) {}
         }
