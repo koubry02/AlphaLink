@@ -122,7 +122,7 @@ final class Editor {
     /** What Settings shows for RAW + JPG shots. */
     static String sourceSetting(MainActivity a) {
         String s = a.store.str("editSource");
-        return "raw".equals(s) ? "Edit the RAW" : "jpg".equals(s) ? "Edit the JPG" : "Ask each time";
+        return "raw".equals(s) ? "The RAW" : "jpg".equals(s) ? "The JPG" : "Ask each time";
     }
 
     private int ver;        // which of the photo's edits this is

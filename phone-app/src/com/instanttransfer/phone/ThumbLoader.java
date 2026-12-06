@@ -513,12 +513,12 @@ public class ThumbLoader {
         android.os.ParcelFileDescriptor fd = null;
         try {
             fd = context.getContentResolver().openFileDescriptor(u, "r");
-            java.io.File f = new java.io.File("/proc/self/fd/" + fd.getFd());
-            EmbeddedJpeg.Range r = EmbeddedJpeg.largest(f);
-            int o = EmbeddedJpeg.orientation(f);
-            if (r == null || r.length < 1024 || r.length > 16 << 20) return null;
-            byte[] b = new byte[r.length];
             java.nio.channels.FileChannel ch = new java.io.FileInputStream(fd.getFileDescriptor()).getChannel();
+            int[] orient = { 1 };
+            EmbeddedJpeg.Range r = EmbeddedJpeg.largest(ch, orient);
+            int o = orient[0];
+            if (r == null || r.length < 1024 || r.length > 16 << 20) { android.util.Log.w("AlphaLink", "RAW preview: none in " + p.base); return null; }
+            byte[] b = new byte[r.length];
             java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(b);
             long at = r.offset;
             while (bb.hasRemaining()) { int n = ch.read(bb, at); if (n <= 0) break; at += n; }

@@ -173,6 +173,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             nfc.enableForegroundDispatch(this, pi, null, null);
         }
         endIfStale();
+        ui.postDelayed(new Runnable() { public void run() { if (visible) Culling.auto(MainActivity.this, all, stacks.values()); } }, 4000);
         if (store.opt("background")) bgTicker.run();
         // back in the app and not connected: connect by itself, no tap needed
         if (!userDisconnected && !store.opt("background") && store.ssid() != null && store.opt("autoConnect") && !link.isUp() && !link.joining() && !link.isLan()) {
@@ -840,6 +841,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     }
 
     public void onIdle() {
+        Culling.auto(this, all, stacks.values()); // new shots get their score
         int shots = sheet.batchShots(), failed = sheet.batchFailed();
         sheet.reset();
         sheet.hide();
@@ -1499,44 +1501,37 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         selected.clear();
         refreshGrid();
         toast("Checking " + list.size() + (list.size() == 1 ? " shot" : " shots") + " for blur and closed eyes");
+        final List<Photo> everyone = new ArrayList<Photo>(all);
+        final List<List<Photo>> bs = new ArrayList<List<Photo>>(stacks.values());
         new Thread(new Runnable() {
             public void run() {
+                while (Culling.busy()) try { Thread.sleep(300); } catch (InterruptedException e) { return; } // the background check finishes its shot
+                Culling.setBusy(true);
                 boolean faces = Ai.fetch(MainActivity.this, Ai.FACES) == null;
-                final java.util.Map<String, Float> sharp = new HashMap<String, Float>();
-                final Set<String> eyes = new HashSet<String>();
                 int seen = 0;
-                for (Photo p : list) {
-                    android.graphics.Bitmap b = thumbs.previewNow(p, 1280);
-                    if (b == null) continue;
-                    seen++;
-                    sharp.put(p.id, Ai.sharpness(b));
-                    if (faces) try {
-                        List<Ai.Face> fs = Ai.faces(MainActivity.this, b);
-                        float big = 0.08f * Math.max(b.getWidth(), b.getHeight());
-                        for (Ai.Face fc : fs) if (fc.size >= big && fc.score > 0 && fc.eyesClosed()) eyes.add(p.id);
-                    } catch (Throwable ignored) { faces = false; }
-                    b.recycle();
+                try {
+                    for (Photo p : list) if (Culling.measure(MainActivity.this, p, faces)) seen++; // the JPG, the RAW's preview, or the RAW
+                    Culling.judge(store, everyone, bs);
+                } finally {
+                    Culling.setBusy(false);
                 }
-                // blur: against the best frame of its burst, else against the shots checked
-                List<Float> vals = new ArrayList<Float>(sharp.values());
-                java.util.Collections.sort(vals);
-                float median = vals.isEmpty() ? 0 : vals.get(vals.size() / 2);
-                final Set<String> blur = new HashSet<String>();
+                final java.util.Map<String, Float> sharp = new HashMap<String, Float>();
+                final Set<String> blur = new HashSet<String>(), eyes = new HashSet<String>();
                 final List<List<Photo>> bursts = new ArrayList<List<Photo>>();
-                Set<String> inBurst = new HashSet<String>();
-                for (List<Photo> st : stacks.values()) {
-                    List<Photo> mine = new ArrayList<Photo>();
-                    for (Photo p : st) if (sharp.containsKey(p.id)) mine.add(p);
-                    if (mine.size() < 2) continue;
-                    bursts.add(mine);
-                    float max = 0;
-                    for (Photo p : mine) max = Math.max(max, sharp.get(p.id));
-                    for (Photo p : mine) { inBurst.add(p.id); if (sharp.get(p.id) < 0.5f * max) blur.add(p.id); }
+                Set<String> ids = new HashSet<String>();
+                for (Photo p : list) {
+                    float v = Culling.sharp(store, p.id);
+                    if (v < 0) continue;
+                    ids.add(p.id);
+                    sharp.put(p.id, v);
+                    if (Culling.blurry(store, p.id)) blur.add(p.id);
+                    if (Culling.eyes(store, p.id)) eyes.add(p.id);
                 }
-                for (java.util.Map.Entry<String, Float> e : sharp.entrySet())
-                    if (!inBurst.contains(e.getKey()) && (e.getValue() < 20 || (vals.size() >= 5 && e.getValue() < 0.3f * median))) blur.add(e.getKey());
-                for (String id : sharp.keySet())
-                    store.setStr("cull:" + id, (blur.contains(id) ? "blur" : "") + (eyes.contains(id) ? (blur.contains(id) ? ",eyes" : "eyes") : ""));
+                for (List<Photo> st : bs) {
+                    List<Photo> mine = new ArrayList<Photo>();
+                    for (Photo p : st) if (ids.contains(p.id)) mine.add(p);
+                    if (mine.size() >= 2) bursts.add(mine);
+                }
                 final int n = seen;
                 final boolean facesOk = faces;
                 ui.post(new Runnable() {
@@ -1556,7 +1551,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         bad.addAll(eyes);
         final Sheet s = new Sheet(this);
         s.title(n == 0 ? "Nothing to check" : bad.isEmpty() ? "All " + n + " look good" : bad.size() + " of " + n + " need a look", null, null);
-        if (n == 0) { s.note("Get the shots, or connect to the camera, then check again."); s.show(); return; }
+        if (n == 0) { s.note("Nothing to look at: get the shots (JPG or RAW), or connect to the camera, then check again."); s.show(); return; }
         s.note(blur.size() + " blurry" + (facesOk ? ", " + eyes.size() + " with eyes closed" : ". Eyes weren't checked: the face model couldn't download"));
         if (!bad.isEmpty()) {
             s.action(Icon.FILTER, "Show them", "Filter: Needs a look", Ui.TEXT, new Runnable() {
@@ -1884,6 +1879,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             public int compare(Photo x, Photo y) {
                 if (s.equals("Oldest first")) return x.time != y.time ? (x.time < y.time ? -1 : 1) : x.id.compareTo(y.id);
                 if (s.equals("File name")) return x.base.compareTo(y.base) != 0 ? x.base.compareTo(y.base) : x.folder.compareTo(y.folder);
+                if (s.equals("Best first")) {
+                    int a = Culling.score(store, x.id), b = Culling.score(store, y.id);
+                    if (a != b) return a > b ? -1 : 1;
+                    return x.time != y.time ? (x.time > y.time ? -1 : 1) : y.id.compareTo(x.id);
+                }
                 if (s.equals("Largest first")) {
                     long a = x.jpg + x.raw, b = y.jpg + y.raw;
                     return a != b ? (a > b ? -1 : 1) : y.id.compareTo(x.id);
@@ -2064,7 +2064,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     // ---------------------------------------------------------------- filters
 
-    static final String[] FILTERS = { "Picks", "Hide rejects", "RAW+JPG", "JPG only", "RAW only", "Turned by you", "Bursts", "With a place", "Edited", "On phone", "Needs a look", "From this phone" };
+    static final String[] FILTERS = { "Picks", "Hide rejects", "RAW+JPG", "JPG only", "RAW only", "Turned by you", "Bursts", "With a place", "Edited", "On phone", "Needs a look", "Blurry", "Eyes closed", "Best (score 75+)", "Not checked yet", "From this phone" };
 
     Set<String> filters() {
         Set<String> f = new HashSet<String>();
@@ -2092,6 +2092,10 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         if (f.contains("New") && store.isPhotoImported(p) && !selected.contains(p.id)) return false;
         if (f.contains("On phone") && !store.isPhotoImported(p)) return false;
         if (f.contains("From this phone") && !PhoneShots.is(p)) return false;
+        if (f.contains("Blurry") && !Culling.blurry(store, p.id)) return false;
+        if (f.contains("Eyes closed") && !Culling.eyes(store, p.id)) return false;
+        if (f.contains("Best (score 75+)") && Culling.score(store, p.id) < 75) return false;
+        if (f.contains("Not checked yet") && Culling.score(store, p.id) >= 0) return false;
         if (f.contains("Needs a look")) { String c = store.str("cull:" + p.id); if (c == null || c.length() == 0) return false; }
         int flag = store.flag(p.id);
         if (f.contains("Picks") && flag != 1) return false;
@@ -2691,6 +2695,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         c.bind(p.id, badge, label, sel, onPhone, queued, store.flag(p.id), away);
         c.setEdited(store.str("edit:" + p.id) != null || store.str("versions:" + p.id) != null);
         c.setHdr(store.str("versions:" + p.id) != null && Edits.latestHdr(store, p.id));
+        c.setCull(Culling.blurry(store, p.id) ? "Blurry" : Culling.eyes(store, p.id) ? "Eyes closed" : null);
         c.setGone(p.gone);
         c.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { cellTapped(c.position); } });
         c.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { cellLongPressed(c.position); return true; } });

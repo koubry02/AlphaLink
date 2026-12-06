@@ -396,6 +396,9 @@ public class Viewer implements ZoomImageView.Listener {
         Cameras.Cam c = Cameras.get(a.store, p.cam);
         if (PhoneShots.is(p)) s.action(Icon.PHONE, "From this phone", p.base + ", left where it is", Ui.TEXT, new Runnable() { public void run() {} });
         else s.action(Icon.CAMERA, c != null ? c.label() : "Camera", p.folder + "/" + p.base + " on its card", Ui.TEXT, new Runnable() { public void run() {} });
+        String check = Culling.describe(a.store, p.id);
+        s.action(Icon.AUTO, check != null ? check : "Not checked yet", check != null ? "Blur and eyes, judged within its shoot. Tap to check again" : "Tap to check for blur and closed eyes", Ui.TEXT,
+                new Runnable() { public void run() { s.dismiss(); a.checkShots(java.util.Collections.singletonList(p)); } });
         final double[] g = a.store.gps(p.id);
         if (g != null) s.action(Icon.PIN, "Open in Maps", String.format(Locale.US, "%.4f, %.4f", g[0], g[1]), Ui.MARKER,
                 new Runnable() { public void run() { s.dismiss(); Geo.openMap(a, g[0], g[1], p.base); } });

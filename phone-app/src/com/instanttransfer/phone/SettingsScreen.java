@@ -13,7 +13,7 @@ public class SettingsScreen extends Page {
     protected void build() {
         LinearLayout g = group(null);
         add(g, action("Getting shots", a.store.format() + ", " + a.store.folders().toLowerCase(java.util.Locale.ROOT) + " folders", open("Getting shots")));
-        add(g, action("Editing", "RAW + JPG shots: " + Editor.sourceSetting(a).toLowerCase(java.util.Locale.ROOT), open("Editing")));
+        add(g, action("Editing", "Default file: " + Editor.sourceSetting(a).toLowerCase(java.util.Locale.ROOT), open("Editing")));
         add(g, action("Gallery", a.store.columns() + " columns, " + a.store.sort().toLowerCase(java.util.Locale.ROOT), open("Gallery")));
         int n = Cameras.all(a.store).size();
         add(g, action("Cameras", n + (n == 1 ? " camera" : " cameras") + (a.store.ssid() == null ? "" : ", Wi-Fi set"), open("Connection")));
@@ -137,9 +137,9 @@ public class SettingsScreen extends Page {
                 note("A collection is a folder in Pictures/AlphaLink. Shots taken while it's on go into it, even ones still on the camera.");
             } else if (topic.equals("Editing")) {
                 g = group(null);
-                add(g, value("RAW + JPG shots", Editor.sourceSetting(a), new Runnable() {
+                add(g, value("Default file for RAW + JPG shots", Editor.sourceSetting(a), new Runnable() {
                     public void run() {
-                        Page.choose(a, "When a shot has both", new String[] { "Ask each time", "Edit the RAW", "Edit the JPG" },
+                        Page.choose(a, "Default file when a shot has both", new String[] { "Ask each time", "The RAW", "The JPG" },
                                 new String[] { "Choose when the editor opens", "Full range: more room in highlights and shadows", "The camera's own colours, opens at once" },
                                 new Page.Pick() {
                                     public void picked(int w) {

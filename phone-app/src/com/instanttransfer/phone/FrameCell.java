@@ -47,6 +47,11 @@ public class FrameCell extends FrameLayout {
     public void setEdited(boolean e) {
         if (e != edited) { edited = e; invalidate(); }
     }
+    private String cull; // "Blurry" / "Eyes closed" tag, or null
+    /** What the check found, shown as a small tag in the bottom-left corner. */
+    public void setCull(String c) {
+        if (c == null ? cull != null : !c.equals(cull)) { cull = c; invalidate(); }
+    }
     private boolean hdr;
     private Paint hdrInk;
     /** The saved edit is an HDR photo: a small "HDR" tag next to the edit mark. */
@@ -210,6 +215,17 @@ public class FrameCell extends FrameLayout {
                 c.drawRoundRect(new android.graphics.RectF(left, cy - 7 * d, right, cy + 7 * d), 7 * d, 7 * d, bg);
                 c.drawText("HDR", left + 4 * d, cy + 3.2f * d, hdrInk);
             }
+        }
+        if (cull != null) {
+            Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+            ink.setColor(0xFFFFFFFF);
+            ink.setTextSize(9.5f * d);
+            ink.setFakeBoldText(true);
+            float tw = ink.measureText(cull), left = (gone ? 28 : 5) * d, bottom = getHeight() - 5 * d;
+            Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+            bg.setColor(0xD9B3261E);
+            c.drawRoundRect(new android.graphics.RectF(left, bottom - 16 * d, left + tw + 12 * d, bottom), 8 * d, 8 * d, bg);
+            c.drawText(cull, left + 6 * d, bottom - 4.8f * d, ink);
         }
         if (gone) {
             float r = 9 * d, cx = 5 * d + r, cy = getHeight() - 5 * d - r;

@@ -161,6 +161,7 @@ public class Store {
             {"ultraHdr", "Save edits as HDR photos", "0", "Editing", "Brighter highlights on HDR screens (Android 14 and later). Other viewers see a normal JPG"},
             {"stripLocation", "Remove location when sharing", "1", "Location", "Shared copies leave out where the shot was taken. Your own files keep it"},
             {"autoUpdate", "Check for updates", "1", "Updates", "Looks for a new AlphaLink on GitHub once a day, for the phone and the camera"},
+            {"autoCheck", "Check new shots for blur and closed eyes", "1", "Editing", "On the phone, offline, for shots on the phone (JPG or RAW). Each gets a score; filter Blurry, Eyes closed or Best, or sort Best first"},
             {"batterySaver", "Battery saver", "0", "Battery", "Heavy work such as editing and AI waits until the phone charges. Location uses less power"},
             {"autoReconnect", "Reconnect if Wi-Fi drops", "1", "Connection", ""},
             {"haptic", "Vibrate when a shot is saved", "1", "Feedback", ""},
@@ -192,7 +193,7 @@ public class Store {
     public int columns() { return p.getInt("columns", 4); }
 
     // Sort orders for the gallery
-    public static final String[] SORTS = { "Newest first", "Oldest first", "File name", "Largest first" };
+    public static final String[] SORTS = { "Newest first", "Oldest first", "Best first", "File name", "Largest first" };
     public String sort() { return p.getString("sort", SORTS[0]); }
     public void setSort(String s) { p.edit().putString("sort", s).apply(); }
     public void setColumns(int c) { p.edit().putInt("columns", c).apply(); }

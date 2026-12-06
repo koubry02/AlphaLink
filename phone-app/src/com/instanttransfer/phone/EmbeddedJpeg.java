@@ -19,7 +19,8 @@ public final class EmbeddedJpeg {
      */
     static final class CachedFile {
         private static final int BLOCK = 16 * 1024;
-        private final RandomAccessFile raf;
+        private final java.nio.channels.FileChannel ch; // phone: reads by position, from a file or a content descriptor
+        private final java.io.Closeable owner;
         private final long length;
         private final java.util.LinkedHashMap<Long, byte[]> blocks = new java.util.LinkedHashMap<Long, byte[]>(8, 0.75f, true) {
             protected boolean removeEldestEntry(java.util.Map.Entry<Long, byte[]> e) { return size() > 8; }
@@ -27,8 +28,17 @@ public final class EmbeddedJpeg {
         private long pos;
 
         CachedFile(File f) throws IOException {
-            raf = new RandomAccessFile(f, "r");
-            length = raf.length();
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            owner = in;
+            ch = in.getChannel();
+            length = ch.size();
+        }
+
+        /** An open channel (e.g. from a content descriptor); the caller closes it. */
+        CachedFile(java.nio.channels.FileChannel c) throws IOException {
+            owner = null;
+            ch = c;
+            length = c.size();
         }
 
         long length() { return length; }
@@ -42,8 +52,9 @@ public final class EmbeddedJpeg {
             if (blk == null) {
                 int n = (int) Math.min(BLOCK, length - b * BLOCK);
                 blk = new byte[n];
-                raf.seek(b * BLOCK);
-                raf.readFully(blk);
+                java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(blk);
+                long at = b * BLOCK;
+                while (bb.hasRemaining()) { int k = ch.read(bb, at); if (k <= 0) throw new IOException("EOF"); at += k; }
                 blocks.put(b, blk);
             }
             int i = (int) (pos - b * BLOCK);
@@ -60,7 +71,7 @@ public final class EmbeddedJpeg {
         }
 
         void close() {
-            try { raf.close(); } catch (IOException ignored) {}
+            if (owner != null) try { owner.close(); } catch (IOException ignored) {}
         }
     }
 
@@ -111,6 +122,38 @@ public final class EmbeddedJpeg {
             if (best == null || r.length > best.length)
                 best = r;
         return best;
+    }
+
+    /**
+     * The largest embedded JPEG of an open file (a content descriptor's channel), and its Exif
+     * orientation in orient[0]. Null when there's none.
+     */
+    public static Range largest(java.nio.channels.FileChannel c, int[] orient) {
+        List<Range> out = new ArrayList<Range>();
+        try {
+            int o = scan(new CachedFile(c), out);
+            if (orient != null) orient[0] = o;
+        } catch (IOException e) {
+            android.util.Log.w("AlphaLink", "embedded JPEG scan failed: " + e);
+        }
+        Range best = null;
+        for (Range r : out) if (best == null || r.length > best.length) best = r;
+        return best;
+    }
+
+    /** Walks the file for embedded JPEGs into out; returns its orientation (1 if unknown). */
+    private static int scan(CachedFile raf, List<Range> out) throws IOException {
+        int b0 = raf.read(), b1 = raf.read();
+        Walker w;
+        if (b0 == 0xFF && b1 == 0xD8) {
+            long[] seg = jpegSegments(raf);
+            w = null;
+            if (seg[0] >= 0) (w = new Walker(raf, seg[0], out)).run();
+            if (seg[1] >= 0) mpfImages(raf, seg[1], out);
+        } else {
+            (w = new Walker(raf, 0, out)).run();
+        }
+        return w == null || w.orientation <= 0 ? 1 : w.orientation;
     }
 
     /** All embedded JPEGs found in a TIFF/ARW file or in a JPG's EXIF APP1 segment. */
