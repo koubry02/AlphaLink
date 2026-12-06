@@ -57,7 +57,7 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [ ] Subject and people masks (needs an on-device segmentation model)
 - [ ] AI denoise (needs a trained model; the classic noise reduction is in)
 - [ ] Lens distortion correction for RAW edits
-- [ ] Zoom in the editor to check sharpening and noise at 100%
+- [x] Zoom in the editor to check sharpening and noise at 100%
 
 ## Batch 3 (AI)
 - [ ] AI culling: blur, closed eyes, best of a burst, search by words
@@ -88,12 +88,18 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [ ] Auto true HDR from a single RAW: use the RAW's extra highlight range to build an HDR photo (gain map) instead of only pulling highlights down
 - [ ] Look at learned RAW-to-HDR reconstruction, e.g. RawHDR (github.com/yunhao-zou/RawHDR); check its licence and whether a model can run on the phone offline
 
+## 5.15–5.16
+- [x] Collections: real folders, filled by the time each shot was taken, auto-off, Move
+- [x] Shots deleted on the camera stay in the library
+- [x] Send as you shoot: the phone's own hotspot or home Wi-Fi
+- [ ] Confirm Send as you shoot on the camera (Wi-Fi after leaving the app, power save, reading a shot while it's written)
+- [ ] Collections: make one from a shoot with one tap; rename the folder too; name from the place
+
 ## Next
 - [ ] Install the camera app from the phone over a USB OTG cable (first-time setup without a computer; port of the Sony-PMCA-RE USB install)
 - [ ] Visual first-setup guide: illustrated steps for the first install and first connection, in the README
 - [ ] Design review: go through the captured screens and refine layout, spacing, wording and the look across the app
 
 ## Parked
-
 - cRAW repacking (13–17% smaller RAW transfers; only helps when Wi-Fi is the bottleneck)
 - Remote shooting with live view
