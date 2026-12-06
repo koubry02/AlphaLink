@@ -2,6 +2,10 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.22
+
+- **Wi-Fi off on the phone:** Connect now says so and opens Android's Wi-Fi switch, instead of trying forever. The phone's Wi-Fi has to be on to reach the camera; which home network it's on doesn't matter.
+
 ## 5.21
 
 - **Fixed: the camera app could freeze on a blank screen** (even the power switch did nothing) when opened while Send as you shoot was still running. Ending Send as you shoot now happens out of the way, takes at most a few seconds, and the screen says "Ending Send as you shoot" meanwhile.

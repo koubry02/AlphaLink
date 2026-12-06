@@ -273,6 +273,16 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 return;
             }
         }
+        android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+        if (wm != null && !wm.isWifiEnabled()) { // apps can't switch it on: ask, with Android's Wi-Fi panel
+            joinUntil = 0;
+            setConn(Ui.ALERT, "Wi-Fi is off on this phone. Turn it on: the camera connects over Wi-Fi (your home network doesn't matter)");
+            if (!quiet) { // asked for: show the switch; opening the app quietly only says so
+                toast("Turn on Wi-Fi, then tap Connect");
+                try { startActivity(new Intent("android.settings.panel.action.WIFI")); } catch (Exception ignored) {}
+            }
+            return;
+        }
         boolean prefix = attempts % 2 == 1; // every other try: accept any DIRECT-... network
         attempts++;
         joiningSub.setText(prefix ? "Any DIRECT- camera network" : store.ssid());
