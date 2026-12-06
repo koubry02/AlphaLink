@@ -135,10 +135,11 @@ final class SonyClock {
             if (two != null) {
                 // TimeUtil reads back in UTC; it's set the same way. If the camera then reads local
                 // time instead, set it again with local fields.
-                res = two.invoke(null, calendar(utcMs + 500), tz);
+                Object target = Modifier.isStatic(two.getModifiers()) ? null : Class.forName(UTIL).newInstance();
+                res = two.invoke(target, calendar(utcMs + 500), tz);
                 long now = utc();
                 if (now > 0 && Math.abs(now - utcMs) > 120000 && Math.abs((now - utcMs) + off * 60000L) < 120000) {
-                    res = two.invoke(null, calendar(utcMs + off * 60000L + 500), tz);
+                    res = two.invoke(target, calendar(utcMs + off * 60000L + 500), tz);
                     r.put("local", true);
                 }
                 r.put("via", two.getName() + "(calendar, zone)");
@@ -184,10 +185,10 @@ final class SonyClock {
     /** TimeUtil.setCurrentTime(PlainCalendar, PlainTimeZone), or null. */
     private static Method setter2() {
         try {
-            Class<?> cal = Class.forName(CAL), tz = Class.forName(TZ);
-            for (Method m : Class.forName(UTIL).getMethods()) {
+            for (Method m : Class.forName(UTIL).getMethods()) { // matched by name: the classes may come from another loader
                 Class<?>[] ps = m.getParameterTypes();
-                if (Modifier.isStatic(m.getModifiers()) && ps.length == 2 && ps[0] == cal && ps[1] == tz && m.getName().toLowerCase().startsWith("set")) return m;
+                if (ps.length == 2 && ps[0].getSimpleName().equals("PlainCalendar") && ps[1].getSimpleName().equals("PlainTimeZone")
+                        && m.getName().toLowerCase().startsWith("set")) return m;
             }
         } catch (Throwable ignored) {}
         return null;

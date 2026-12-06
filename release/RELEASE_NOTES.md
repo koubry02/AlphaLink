@@ -1,5 +1,5 @@
-# AlphaLink 5.37
+# AlphaLink 5.38
 
-Install both: the camera app sets its clock the new way.
+Install both: the camera app is the one that sets its clock.
 
-- **Setting the camera's clock uses the camera's own setting:** the camera's firmware does let apps set the clock, through a call that takes the time and the time zone together; AlphaLink only looked for one that takes the time alone. It now sets both from the phone: time, time zone and summer time.
+- **Camera clock:** if AlphaLink on the camera is older than 5.37, setting the clock now says to update the camera app first and offers to do it, instead of an error. The camera finds its clock setting more reliably.

@@ -456,7 +456,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 ui.post(new Runnable() {
                     public void run() {
                         if (m != null) toast(m);
-                        else {
+                        else if (cameraVersion != null && Updates.compare("5.37", cameraVersion) > 0) { // the camera's app can't do it yet
+                            Page.ask(MainActivity.this, "Update AlphaLink on the camera first",
+                                    "The camera has AlphaLink " + cameraVersion + ". Setting its clock needs 5.37 or later. Update it, then set the clock again.",
+                                    "Update camera", false, new Runnable() { public void run() { updateCamera(true); } }, "Later", null);
+                        } else {
                             int k = w.indexOf("\n\nWhat the camera did:");
                             String head = k < 0 ? w + "." : w.substring(0, k), tail = k < 0 ? "" : w.substring(k);
                             Page.tell(MainActivity.this, "Camera clock not set", head + "\n\nOn the camera: MENU > Setup (toolbox) > Date/Time Setup." + tail);
