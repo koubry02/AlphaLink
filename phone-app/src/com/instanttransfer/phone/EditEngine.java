@@ -33,7 +33,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
             "uniform vec2 uSrcSize, uCrop, uCenter; uniform mat2 uM;\n" +
             "uniform float uExposure, uContrast, uHigh, uShadow, uWhites, uBlacks, uTemp, uTint, uVib, uSat;\n" +
             "uniform float uClarity, uSharpen, uVignette, uGrain, uLutMix, uPixel, uAspect;\n" +
-            "uniform float uLinear, uNrLum, uNrCol, uCurveOn, uHslOn, uBalance;\n" +
+            "uniform float uLinear, uNrLum, uNrCol, uCurveOn, uHslOn, uBalance, uGain;\n" +
             "uniform vec3 uHsl[8];\n" +
             "uniform vec3 uGradeS, uGradeM, uGradeH;\n" +
             "uniform int uMasks, uShowMask;\n" +
@@ -124,8 +124,16 @@ final class EditEngine implements GLSurfaceView.Renderer {
             "  }\n" +
             "  // a soft shoulder keeps detail in the brightest parts (the RAW's extra range)\n" +
             "  float k = uLinear > 0.5 ? 0.78 : 1.0;\n" +
+            "  float yPre = y;\n" +
             "  if (y > k) y = k + (y - k) / (1.0 + (y - k) / max(1.0 - k, 0.02));\n" +
             "  y = clamp(y, 0.0, 1.0);\n" +
+            "  // HDR photo from a RAW: how much brighter than the edit the light really was, up to 2 stops\n" +
+            "  if (uGain > 0.5) {\n" +
+            "    float hdr = pow(clamp(yPre, 0.0, 1.9), 2.2), sdr = pow(max(y, 1e-4), 2.2);\n" +
+            "    float gg = clamp(log2(max(hdr / sdr, 1.0)) / 2.0, 0.0, 1.0);\n" +
+            "    o = vec4(vec3(gg), 1.0);\n" +
+            "    return;\n" +
+            "  }\n" +
             "  float cc = uContrast + mC + (uLinear > 0.5 ? 0.2 : 0.0);\n" +
             "  if (cc > 0.0) y = mix(y, y * y * (3.0 - 2.0 * y), min(cc, 1.0));\n" +
             "  else y = 0.5 + (y - 0.5) * (1.0 + 0.6 * cc);\n" +
@@ -397,6 +405,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
         GLES30.glUniform1f(u("uPixel"), pixel * srcW / (float) texW);
         GLES30.glUniform1f(u("uAspect"), g[0] / g[1]);
         GLES30.glUniform1f(u("uLinear"), linear ? 1 : 0);
+        GLES30.glUniform1f(u("uGain"), gainPass ? 1 : 0);
         GLES30.glUniform1f(u("uNrLum"), p.nrLum);
         GLES30.glUniform1f(u("uNrCol"), p.nrColor);
         GLES30.glUniform1f(u("uCurveOn"), p.hasCurve() && curveData != null ? 1 : 0);
@@ -445,7 +454,14 @@ final class EditEngine implements GLSurfaceView.Renderer {
      * Renders the edit at full size from the full-size photo into an off-screen buffer and reads
      * it back. GL thread. Null if the GPU can't hold it.
      */
+    private boolean gainPass;
+    private Bitmap lastGain;
+
+    /** The HDR gain map made by the last export from a RAW (quarter size), once. */
+    Bitmap takeGain() { Bitmap g = lastGain; lastGain = null; return g; }
+
     Bitmap export(Object full, EditParams p) {
+        lastGain = null;
         float[] g = p.geometry(srcW, srcH);
         int w = Math.round(g[0]), h = Math.round(g[1]);
         int[] max = new int[1];
@@ -489,6 +505,19 @@ final class EditEngine implements GLSurfaceView.Renderer {
             bb.position(0);
             out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             out.copyPixelsFromBuffer(bb);
+            if (linear && Hub.store != null && Hub.store.opt("ultraHdr")) { // the gain map, from the same edit
+                int gw = Math.max(1, w / 4), gh = Math.max(1, h / 4);
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0]);
+                GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, gw, gh, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null);
+                GLES30.glViewport(0, 0, gw, gh);
+                gainPass = true;
+                try { draw(p, g, 1, 1, -1, Math.max(1f, g[0] / gw), fw, fh, -1); } finally { gainPass = false; }
+                ByteBuffer gb = ByteBuffer.allocateDirect(gw * gh * 4).order(ByteOrder.nativeOrder());
+                GLES30.glReadPixels(0, 0, gw, gh, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, gb);
+                gb.position(0);
+                lastGain = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888);
+                lastGain.copyPixelsFromBuffer(gb);
+            }
         } finally {
             srcTex = keep;
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);

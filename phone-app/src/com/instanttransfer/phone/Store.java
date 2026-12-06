@@ -156,6 +156,8 @@ public class Store {
             {"autoConnect", "Connect when the app opens", "1", "Connection", ""},
             {"location", "Add where each shot was taken", "1", "Location", "From this phone's location at the time. Kept on the phone"},
             {"shareSized", "Share at the size each app keeps", "1", "Gallery", "WhatsApp, Instagram, Facebook and Telegram get a copy at their own size: sharper and faster than letting them shrink 24 MP"},
+            {"saveHeic", "Save edits as HEIC", "0", "Editing", "About half the size of a JPG and looks the same. Most apps open it; some older ones don't"},
+            {"lensFix", "Correct the lens in RAW edits", "1", "Editing", "Straightens bent lines and evens out dark corners and colour fringes, from the camera's own data for the lens"},
             {"ultraHdr", "Save edits as HDR photos", "0", "Editing", "Brighter highlights on HDR screens (Android 14 and later). Other viewers see a normal JPG"},
             {"stripLocation", "Remove location when sharing", "1", "Location", "Shared copies leave out where the shot was taken. Your own files keep it"},
             {"autoUpdate", "Check for updates", "1", "Updates", "Looks for a new AlphaLink on GitHub once a day, for the phone and the camera"},

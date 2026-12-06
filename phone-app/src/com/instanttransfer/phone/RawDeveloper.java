@@ -649,6 +649,7 @@ public final class RawDeveloper {
     static final class LinearImage {
         int width, height;
         java.nio.ShortBuffer full;            // RGBA half floats, row by row, top first
+        boolean lensCorrected;
         android.graphics.Bitmap preview, blur; // RGBA_F16 copies: about 2400 px and about 96 px
         float[] previewRgb, blurRgb;           // the same before they become bitmaps
         int pw, ph, bw, bh;
@@ -700,6 +701,7 @@ public final class RawDeveloper {
         else if (rawW == 6048) w = rawW - 24;
         x0 = Math.max(0, Math.min(x0, rawW - 2)) & ~1; y0 = Math.max(0, Math.min(y0, rawH - 2)) & ~1;
         w = Math.min(w, rawW - x0) & ~1; h = Math.min(h, rawH - y0) & ~1;
+        float rmax = (float) Math.hypot(w / 2.0, h / 2.0); // the lens tables cover the whole frame
         // shot in 16:9 or 1:1: the camera's preview shows only a band of the sensor, so keep that band
         byte[] prev = largestPreview(file);
         int[] pwh = prev == null ? null : jpegSize(prev);
@@ -784,6 +786,14 @@ public final class RawDeveloper {
         out.full = sb;
         float norm = 1f / (pf * pf);
         for (int i = 0; i < pacc.length; i++) pacc[i] *= norm;
+        // the camera's own lens correction, from the file (Settings > Editing)
+        LensFix lens = Hub.store != null && Hub.store.opt("lensFix")
+                ? LensFix.of(raw.tags.get(0x7037), raw.tags.get(0x7035), raw.tags.get(0x7032)) : null;
+        if (lens != null) {
+            lens.apply(sb, w, h, rmax);
+            pacc = lens.apply(pacc, pw, ph, rmax / pf);
+            out.lensCorrected = true;
+        }
         out.previewRgb = pacc;
         out.pw = pw;
         out.ph = ph;

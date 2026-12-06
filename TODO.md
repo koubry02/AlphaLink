@@ -54,14 +54,14 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [x] Auto edit that learns from your edits
 
 ## Editor, later
-- [ ] Subject and people masks (needs an on-device segmentation model)
+- [x] Subject masks (tap to select)
 - [ ] AI denoise (needs a trained model; the classic noise reduction is in)
-- [ ] Lens distortion correction for RAW edits
+- [x] Lens distortion correction for RAW edits
 - [x] Zoom in the editor to check sharpening and noise at 100%
 
 ## Batch 3 (AI)
-- [ ] AI culling: blur, closed eyes, best of a burst, search by words
-- [ ] Stickers for WhatsApp
+- [x] AI culling: blur, closed eyes, best of a burst (search by words still to do)
+- [x] Stickers for WhatsApp
 
 ## 5.5
 - [x] Camera updates over Wi-Fi through the camera's own installer (.spk), root route kept as a fallback; the phone says whether the camera updated
@@ -81,12 +81,12 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [x] Save copy as Ultra HDR JPEG (a JPG with a gain map: Android 14+ shows it brighter on HDR screens, every other viewer sees a normal JPG)
 
 ## Photo formats
-- [ ] Research the formats Android and iOS now read and write (Ultra HDR / ISO gain-map JPEG, HEIC/HEIF, AVIF, JPEG XL), and what Instagram, WhatsApp and Facebook accept and keep (HDR kept or flattened, size limits, recompression)
-- [ ] Offer the ones that help as Save copy and Share options, with plain names ("HDR photo", "Smaller file")
+- [x] Research the formats Android and iOS now read and write (Ultra HDR / ISO gain-map JPEG, HEIC/HEIF, AVIF, JPEG XL), and what Instagram, WhatsApp and Facebook accept and keep (HDR kept or flattened, size limits, recompression)
+- [x] Offer the ones that help as Save copy and Share options, with plain names ("HDR photo", "Smaller file")
 
 ## HDR from RAW
-- [ ] Auto true HDR from a single RAW: use the RAW's extra highlight range to build an HDR photo (gain map) instead of only pulling highlights down
-- [ ] Look at learned RAW-to-HDR reconstruction, e.g. RawHDR (github.com/yunhao-zou/RawHDR); check its licence and whether a model can run on the phone offline
+- [x] Auto true HDR from a single RAW: use the RAW's extra highlight range to build an HDR photo (gain map) instead of only pulling highlights down
+- [x] Look at learned RAW-to-HDR reconstruction, e.g. RawHDR (github.com/yunhao-zou/RawHDR); check its licence and whether a model can run on the phone offline
 
 ## 5.15–5.16
 - [x] Collections: real folders, filled by the time each shot was taken, auto-off, Move
@@ -96,14 +96,14 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [x] Collections: make one from a shoot with one tap; rename the folder too
 
 ## Next big ones (see docs/research.md)
-- [ ] Lens correction from the ARW's own Sony tables (distortion, colour fringing, vignetting)
-- [ ] True HDR from RAW: second render without highlight roll-off as the gain map
-- [ ] Smaller file: HEIC copies through HeifWriter
-- [ ] Tap-to-select subject mask (MediaPipe Interactive Segmenter)
-- [ ] Blur and closed-eyes marks, Keep the best in bursts
-- [ ] Clean up noise (NAFNet)
-- [ ] WhatsApp sticker pack from selected shots
-- [ ] Search by words (open-weight CLIP)
+- [x] Lens correction from the ARW's own Sony tables (distortion, colour fringing, vignetting)
+- [x] True HDR from RAW: second render without highlight roll-off as the gain map
+- [x] Smaller file: HEIC copies through HeifWriter
+- [x] Tap-to-select subject mask (MediaPipe Interactive Segmenter)
+- [x] Blur and closed-eyes marks, Keep the best in bursts
+- [ ] Clean up noise (NAFNet): needs a much smaller model first; the SIDD one takes minutes per 24 MP shot on a phone
+- [x] WhatsApp sticker pack from selected shots
+- [ ] Search by words (open-weight CLIP): needs an open model small enough to download (Apple's MobileCLIP licence is research-only)
 
 ## Next
 - [ ] Install the camera app from the phone over a USB OTG cable (first-time setup without a computer; port of the Sony-PMCA-RE USB install)

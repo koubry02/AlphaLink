@@ -1,8 +1,11 @@
-# AlphaLink 5.17
+# AlphaLink 5.18
 
 Install the phone app; the camera app only changes its version number.
 
-- **Share at the right size:** sharing JPGs asks where to: WhatsApp (4096 px, what it keeps in HD), Instagram (1440 px wide), Facebook (2048 px), Telegram (2560 px) or other apps at full size. The copy is made from the original, turned the right way, so it looks sharper and sends faster than letting the app shrink 24 MP. Switch it off in Settings > Gallery.
-- **HDR photos:** Settings > Editing > Save edits as HDR photos (Android 14 and later). Saved edits get a gain map, so bright skies and lights glow on HDR screens and in Instagram posts. Other viewers see the normal JPG.
-- **Shoot to collection:** on a shoot's page, Make it a collection moves the whole shoot into its own folder.
-- **Rename moves the folder:** renaming a collection now moves its files to the new folder name.
+- **Lens correction in RAW edits:** the camera writes its own correction data for the lens into every RAW. AlphaLink now uses it: bent lines straighten (the kit 16–50 at 16 mm especially), dark corners even out, and colour fringes go. On by default; Settings > Editing.
+- **Subject mask:** in Masks, choose Subject and tap a person, animal or thing. It's found for you, then change just it, or Invert to change everything else.
+- **Check for blur and closed eyes:** select shots and tap Check, or use a shoot's page. Blurry frames and shut eyes are found; show them, reject them, or Keep the best of each burst (the sharpest frame with eyes open is picked, the rest rejected).
+- **WhatsApp stickers:** select 3 to 30 shots, Edit, Make WhatsApp stickers. The subject of each is cut out with a white edge and the pack goes straight into WhatsApp.
+- **HDR photos from RAW:** with Save edits as HDR photos on, edits of RAW files now use the RAW's real highlight detail for the HDR glow.
+- **Smaller files:** Settings > Editing > Save edits as HEIC, about half the size of a JPG, on phones with a HEIC encoder.
+- The subject and face models (about 6 and 4 MB) download once, the first time you use them. After that everything runs on the phone, offline.

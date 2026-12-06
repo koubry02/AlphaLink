@@ -223,6 +223,9 @@ final class Pages {
             add(g, command("Edit the whole shoot", "Auto edit, paste an edit or a preset, save copies", new Runnable() {
                 public void run() { close(); a.editMany(a.shootPhotos(sh)); }
             }));
+            add(g, command("Check for blur and closed eyes", "Then keep the best of each burst", new Runnable() {
+                public void run() { close(); a.checkShots(a.shootPhotos(sh)); }
+            }));
             add(g, command("Make it a collection", "Its own folder in Pictures/AlphaLink, with the files moved there", new Runnable() {
                 public void run() { close(); a.collectionFromShoot(sh); }
             }));

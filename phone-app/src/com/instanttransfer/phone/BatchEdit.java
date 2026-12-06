@@ -149,7 +149,7 @@ final class BatchEdit {
                         eng.setMask(null, 1, 1, -1);
                     }
                     Bitmap out = eng.export(full, e);
-                    Editor.saveCopy(a, p, out);
+                    Editor.saveCopy(a, p, out, eng.takeGain());
                     saved++;
                 } catch (Throwable t) {
                     pr.at(i, shots.size(), p.base + ": " + t.getMessage());

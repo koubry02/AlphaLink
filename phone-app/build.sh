@@ -12,10 +12,12 @@ rm -rf $OUT && mkdir -p $OUT/classes $OUT/dex
 # the package installer, foregroundServiceType. Set RES_JAR to any android.jar of API 30 or later.
 RES_JAR=${RES_JAR:-${ANDROID_HOME:-/usr/lib/android-sdk}/platforms/android-30/android.jar}
 if [ ! -f "$RES_JAR" ]; then echo "Missing android.jar for API 30+ (set RES_JAR)"; exit 1; fi
-$JAVAC -nowarn -Xlint:-options -source 1.7 -target 1.7 -encoding UTF-8 -bootclasspath "$RES_JAR" -d $OUT/classes $(find src -name '*.java')
-dalvik-exchange --dex --min-sdk-version=24 --output=$OUT/dex/classes.dex $OUT/classes
+$JAVAC -nowarn -Xlint:-options -source 1.7 -target 1.7 -encoding UTF-8 -bootclasspath "$RES_JAR" -cp "$(ls libs/*.jar | tr '\n' ':')" -d $OUT/classes $(find src -name '*.java')
+# libs/: LiteRT, the TensorFlow Lite runtime (Apache 2.0) for the on-device models: its jars go into the dex, its .so files into lib/
+dalvik-exchange --dex --min-sdk-version=24 --output=$OUT/dex/classes.dex $OUT/classes libs/*.jar
 aapt package -f -M AndroidManifest.xml -S res -I "$RES_JAR" -F $OUT/unaligned.apk -0 arsc
 (cd $OUT/dex && aapt add ../unaligned.apk classes.dex >/dev/null)
+(cd libs && aapt add ../$OUT/unaligned.apk $(find lib -name '*.so') >/dev/null)
 zipalign -f -p 4 $OUT/unaligned.apk $OUT/aligned.apk
 
 # Signing: your own keystore via KEYSTORE / KS_PASS / KS_ALIAS, or a local debug key made on first build.

@@ -24,6 +24,7 @@ final class MaskPainter {
             if (m.type.equals("Linear")) linear(m, ch, mw, mh);
             else if (m.type.equals("Radial")) radial(m, ch, mw, mh);
             else if (m.type.equals("Sky")) skyInto(sky, sw, sh, ch, mw, mh);
+            else if (m.type.equals("Subject")) skyInto(m.subject, 512, 512, ch, mw, mh);
             else brush(m, ch, mw, mh);
             if (m.invert) for (int k = 0; k < ch.length; k++) ch[k] = 1 - ch[k];
             for (int k = 0; k < ch.length; k++) out[k * 4 + i] = (byte) Math.round(Math.max(0, Math.min(1, ch[k])) * 255);

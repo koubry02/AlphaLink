@@ -51,6 +51,7 @@ final class Editor {
     private int baseQuarter;
     private final List<EditParams> history = new ArrayList<EditParams>();
     private int[] small; // ~256 px copy for analysis, tips and look previews
+    private Bitmap segSource; // ~640 px copy, as stored, for finding a tapped subject
     private int smallW, smallH;
     private List<Tip> tips = new ArrayList<Tip>();
     private Bitmap thumbBase;
@@ -243,6 +244,8 @@ final class Editor {
         smallH = s.getHeight();
         small = new int[smallW * smallH];
         s.getPixels(small, 0, smallW, 0, 0, smallW, smallH);
+        float ks = 640f / Math.max(analysis.getWidth(), analysis.getHeight());
+        segSource = ks < 1 ? Bitmap.createScaledBitmap(analysis, Math.max(1, Math.round(analysis.getWidth() * ks)), Math.max(1, Math.round(analysis.getHeight() * ks)), true) : analysis;
         android.graphics.Matrix m = new android.graphics.Matrix();
         m.postRotate(baseQuarter * 90);
         thumbBase = Bitmap.createBitmap(s, 0, 0, smallW, smallH, m, true);
@@ -941,17 +944,18 @@ final class Editor {
                 Bitmap o = null;
                 try { o = engine.export(full, params.copy()); } catch (Throwable ignored) {}
                 out = o;
+                final Bitmap gain = engine.takeGain();
                 new Thread(new Runnable() {
-                    public void run() { write(out); }
+                    public void run() { write(out, gain); }
                 }, "editor-save").start();
             }
         });
     }
 
-    private void write(Bitmap out) {
+    private void write(Bitmap out, Bitmap gain) {
         String msg;
         try {
-            msg = "Saved " + saveCopy(a, p, out) + " to " + FOLDER.replaceAll("/$", "");
+            msg = "Saved " + saveCopy(a, p, out, gain) + " to " + FOLDER.replaceAll("/$", "");
         } catch (Throwable t) {
             msg = "Couldn't save the copy: " + t.getMessage();
         }
@@ -968,20 +972,29 @@ final class Editor {
     }
 
     /** Writes an edited picture as a new JPG in Pictures/AlphaLink/Edited. Returns its name. */
-    static String saveCopy(MainActivity a, Photo p, Bitmap out) throws Exception {
+    static String saveCopy(MainActivity a, Photo p, Bitmap out, Bitmap gain) throws Exception {
         {
             if (out == null) throw new Exception("The phone's graphics couldn't render it at full size");
             int n = 1;
             try { n = Integer.parseInt(a.store.str("editCount:" + p.id)) + 1; } catch (Exception ignored) {}
-            String name = p.base + (n == 1 ? "_edit" : "_edit" + n) + ".JPG";
+            // HEIC when asked for and the phone can (half the size; HDR photos stay JPG, which carries the gain map)
+            boolean heic = a.store.opt("saveHeic") && !a.store.opt("ultraHdr") && Heic.supported();
+            String base = p.base + (n == 1 ? "_edit" : "_edit" + n);
+            String name = base + (heic ? ".HEIC" : ".JPG");
             File f = new File(ShareProvider.dir(a), name);
-            FileOutputStream fo = new FileOutputStream(f);
-            try { out.compress(Bitmap.CompressFormat.JPEG, 95, fo); } finally { fo.close(); }
-            copyExif(a, p, f);
-            if (a.store.opt("ultraHdr")) UltraHdr.write(out, f); // stays a normal JPG where it can't
+            if (heic) {
+                try { Heic.write(out, f, 90); }
+                catch (Throwable t) { heic = false; f.delete(); name = base + ".JPG"; f = new File(ShareProvider.dir(a), name); }
+            }
+            if (!heic) {
+                FileOutputStream fo = new FileOutputStream(f);
+                try { out.compress(Bitmap.CompressFormat.JPEG, 95, fo); } finally { fo.close(); }
+                copyExif(a, p, f);
+                if (a.store.opt("ultraHdr")) UltraHdr.write(out, gain, f); // from the RAW's own highlights when there's a map; a normal JPG where it can't
+            }
             out.recycle();
             Cameras.Cam c = Cameras.get(a.store, p.cam);
-            Uri u = Importer.saveToGallery(a, f, name, "image/jpeg", FOLDER, p.time + (c == null ? 0 : c.offset));
+            Uri u = Importer.saveToGallery(a, f, name, heic ? "image/heic" : "image/jpeg", FOLDER, p.time + (c == null ? 0 : c.offset));
             f.delete();
             a.store.setStr("editCount:" + p.id, String.valueOf(n));
             a.store.setStr("edited:" + p.id, u == null ? "1" : u.toString());
@@ -1990,8 +2003,61 @@ final class Editor {
             int[] sideOfTop = { 0, 3, 2, 1 };
             sky = MaskPainter.findSky(small, smallW, smallH, sideOfTop[((params.quarter % 4) + 4) % 4]);
         }
+        for (final EditParams.Mask m : params.masks)
+            if (m.type.equals("Subject") && m.x0 >= 0 && (m.subject == null || m.subjectX != m.x0 || m.subjectY != m.y0) && segSource != null)
+                findSubject(m);
         byte[] img = MaskPainter.paint(params, mw, mh, sky, smallW, smallH);
         engine.setMask(img, mw, mh, tab.equals("Masks") && showMaskOverlay ? activeMask : -1);
+    }
+
+    private boolean finding;
+
+    /** Runs the subject model for a Subject mask's tap, then repaints. Downloads it the first time. */
+    private void findSubject(final EditParams.Mask m) {
+        if (finding) return;
+        finding = true;
+        final float x = m.x0, y = m.y0;
+        final Bitmap src = segSource;
+        final boolean lin = linear;
+        new Thread(new Runnable() {
+            public void run() {
+                String err = Ai.fetch(a, Ai.SUBJECT);
+                float[] map = null;
+                if (err == null) try {
+                    Bitmap pic = src;
+                    if (lin) pic = display(src);
+                    map = Ai.subject(a, pic, x, y);
+                    if (pic != src) pic.recycle();
+                } catch (Throwable t) { err = "Couldn't find it: " + t.getMessage(); }
+                final float[] got = map;
+                final String e = err;
+                ui.post(new Runnable() {
+                    public void run() {
+                        finding = false;
+                        if (e != null) { a.toast(e); return; }
+                        m.subject = got;
+                        m.subjectX = x;
+                        m.subjectY = y;
+                        repaintMasks();
+                        push();
+                    }
+                });
+            }
+        }, "subject").start();
+    }
+
+    /** A linear copy brightened to look about right, for the models. */
+    private static Bitmap display(Bitmap b) {
+        int w = b.getWidth(), h = b.getHeight();
+        int[] px = new int[w * h];
+        b.getPixels(px, 0, w, 0, 0, w, h);
+        int[] lut = new int[256];
+        for (int i = 0; i < 256; i++) lut[i] = Math.round((float) Math.pow(i / 255f, 1 / 2.2f) * 255);
+        for (int i = 0; i < px.length; i++) {
+            int p = px[i];
+            px[i] = 0xFF000000 | lut[(p >> 16) & 255] << 16 | lut[(p >> 8) & 255] << 8 | lut[p & 255];
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
     }
 
     private void masksPanel(LinearLayout col) {
@@ -2001,19 +2067,20 @@ final class Editor {
             chipIn(row, (i + 1) + ". " + label(params.masks.get(i).type), activeMask == i, new Runnable() { public void run() { activeMask = k; repaintMasks(); push(); refresh(); } });
         }
         if (params.masks.isEmpty()) {
-            final String[] types = { "Brush", "Linear", "Radial", "Sky" };
+            final String[] types = { "Subject", "Brush", "Linear", "Radial", "Sky" };
             for (final String ty : types) chipIn(row, "+ " + (ty.equals("Linear") ? "Gradient" : ty), false, new Runnable() { public void run() { addMask(ty); } });
         } else if (params.masks.size() < 4)
             chipIn(row, "+ Add", false, new Runnable() {
                 public void run() {
-                    final String[] types = { "Brush", "Linear", "Radial", "Sky" };
-                    Page.choose(a, "Add a mask", new String[] { "Brush", "Linear gradient", "Radial", "Sky" },
-                            new String[] { "Paint where it applies. The S Pen's pressure sets the strength", "Fades across the photo: drag on it to place", "An oval: drag from its centre outwards", "Found from the photo itself" },
+                    final String[] types = { "Subject", "Brush", "Linear", "Radial", "Sky" };
+                    Page.choose(a, "Add a mask", new String[] { "Subject", "Brush", "Linear gradient", "Radial", "Sky" },
+                            new String[] { "Tap a person, animal or thing: it's found for you", "Paint where it applies. The S Pen's pressure sets the strength", "Fades across the photo: drag on it to place", "An oval: drag from its centre outwards", "Found from the photo itself" },
                             new Page.Pick() {
                                 public void picked(int w) {
                                     EditParams.Mask m = new EditParams.Mask();
                                     m.type = types[w];
                                     if (m.type.equals("Radial")) { m.x0 = 0.5f; m.y0 = 0.5f; m.x1 = 0.25f; m.y1 = 0.25f * mw / Math.max(1f, mh); }
+                                    if (m.type.equals("Subject")) { m.x0 = -1; m.y0 = -1; }
                                     params.masks.add(m);
                                     activeMask = params.masks.size() - 1;
                                     showMaskOverlay = true;
@@ -2037,7 +2104,7 @@ final class Editor {
         chipIn(opts, "Delete", false, new Runnable() {
             public void run() { params.masks.remove(m); activeMask = -1; repaintMasks(); push(); remember(); refresh(); }
         });
-        note(col, m.type.equals("Brush") ? "Paint on the photo." : m.type.equals("Linear") ? "Drag on the photo from where it's full to where it ends." : m.type.equals("Radial") ? "Drag from the centre of the oval outwards." : "The sky is found from the photo.");
+        note(col, m.type.equals("Subject") ? (m.x0 < 0 ? "Tap the person, animal or thing to change." : "Tap something else to choose it instead. Invert changes everything but it.") : m.type.equals("Brush") ? "Paint on the photo." : m.type.equals("Linear") ? "Drag on the photo from where it's full to where it ends." : m.type.equals("Radial") ? "Drag from the centre of the oval outwards." : "The sky is found from the photo.");
         if (m.type.equals("Brush"))
             slider(col, "Brush size", 0.01f, 0.2f, 0.05f, "%", new Get() { public float get() { return brushSize; } public void set(float v) { brushSize = v; } });
         if (m.type.equals("Radial") || m.type.equals("Linear"))
@@ -2056,6 +2123,7 @@ final class Editor {
         EditParams.Mask m = new EditParams.Mask();
         m.type = type;
         if (m.type.equals("Radial")) { m.x0 = 0.5f; m.y0 = 0.5f; m.x1 = 0.25f; m.y1 = 0.25f * mw / Math.max(1f, mh); }
+        if (m.type.equals("Subject")) { m.x0 = -1; m.y0 = -1; }
         params.masks.add(m);
         activeMask = params.masks.size() - 1;
         showMaskOverlay = true;
@@ -2096,6 +2164,18 @@ final class Editor {
         if (m.type.equals("Sky")) return false;
         float[] s = toSource(e.getX(), e.getY());
         int act = e.getActionMasked();
+        if (m.type.equals("Subject")) {
+            if (act == MotionEvent.ACTION_UP && s[0] >= 0 && s[0] <= 1 && s[1] >= 0 && s[1] <= 1) {
+                m.x0 = s[0];
+                m.y0 = s[1];
+                m.subject = null;
+                a.toast("Finding it");
+                repaintMasks();
+                remember();
+                refresh();
+            }
+            return true;
+        }
         if (m.type.equals("Brush")) {
             // once the S Pen has painted, only the pen paints: a finger or palm doesn't
             if (e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) penPaints = true;

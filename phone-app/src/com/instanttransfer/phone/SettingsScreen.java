@@ -212,6 +212,7 @@ public class SettingsScreen extends Page {
             for (final String[] o : Store.OPTIONS) {
                 if (!o[3].equals(group) || ADVANCED.contains(o[0]) != adv) continue;
                 if (o[0].equals("ultraHdr") && !UltraHdr.supported()) continue; // Android 14+ only
+                if (o[0].equals("saveHeic") && !Heic.supported()) continue; // needs the phone's HEIC encoder
                 add(card, toggle(o[1], o[4], a.store.opt(o[0]), new Flip() {
                     public void set(boolean on) {
                         a.store.setOpt(o[0], on);
@@ -250,6 +251,9 @@ public class SettingsScreen extends Page {
             add(g, info("OpenMemories App Store", "How the camera's own installer is given an app, used for camera updates over Wi-Fi"));
             add(g, info("dcraw and LibRaw", "How Sony RAW files are read, and the white-balance data inside them"));
             add(g, info("Adobe DNG specification", "The DNG files AlphaLink saves"));
+            add(g, info("LiteRT (TensorFlow Lite) and Google MediaPipe models (Apache 2.0)", "Finding a tapped subject, faces and closed eyes, on the phone. The models download once"));
+            add(g, info("darktable and ART", "How Sony's lens correction tables inside RAW files are read"));
+            add(g, info("WhatsApp sticker sample", "How sticker packs are handed to WhatsApp"));
 
             g = group("Development");
             add(g, command("Capture screens for review", "Opens the main screens by itself, the editor and sheets too, and shares them as images. Takes about half a minute", new Runnable() {

@@ -1247,6 +1247,16 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 editMany(list);
             }
         });
+        selAction(Icon.AUTO, "Check", Ui.TEXT, new Runnable() {
+            public void run() {
+                List<Photo> list = new ArrayList<Photo>();
+                for (Photo p : all) if (selected.contains(p.id)) {
+                    List<Photo> st = stacks.get(p.id);
+                    if (st != null) list.addAll(st); else list.add(p);
+                }
+                checkShots(list);
+            }
+        });
         selAction(Icon.FOLDER, "Move", Ui.TEXT, new Runnable() { public void run() { moveSelected(); } });
         selAction(Icon.SHARE, "Share", Ui.TEXT, new Runnable() { public void run() { shareSelected(); } });
         selAction(Icon.DELETE, "Delete", Ui.ALERT, new Runnable() { public void run() { confirmDelete(); } });
@@ -1310,6 +1320,107 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             colChips.addView(t, Ui.lp(Ui.WRAP, Ui.WRAP));
             ((LinearLayout.LayoutParams) t.getLayoutParams()).rightMargin = dp(8);
         }
+    }
+
+    // ---------------------------------------------------------------- checking shots
+
+    private volatile boolean checking;
+
+    /**
+     * Looks at each shot for blur and closed eyes, on the phone (the face model downloads once).
+     * Blur is judged against the other frames of the same burst, or the rest of the shots.
+     */
+    void checkShots(final List<Photo> list) {
+        if (list.isEmpty() || checking) return;
+        checking = true;
+        selected.clear();
+        refreshGrid();
+        toast("Checking " + list.size() + (list.size() == 1 ? " shot" : " shots") + " for blur and closed eyes");
+        new Thread(new Runnable() {
+            public void run() {
+                boolean faces = Ai.fetch(MainActivity.this, Ai.FACES) == null;
+                final java.util.Map<String, Float> sharp = new HashMap<String, Float>();
+                final Set<String> eyes = new HashSet<String>();
+                int seen = 0;
+                for (Photo p : list) {
+                    android.graphics.Bitmap b = thumbs.previewNow(p, 1280);
+                    if (b == null) continue;
+                    seen++;
+                    sharp.put(p.id, Ai.sharpness(b));
+                    if (faces) try {
+                        List<Ai.Face> fs = Ai.faces(MainActivity.this, b);
+                        float big = 0.08f * Math.max(b.getWidth(), b.getHeight());
+                        for (Ai.Face fc : fs) if (fc.size >= big && fc.score > 0 && fc.eyesClosed()) eyes.add(p.id);
+                    } catch (Throwable ignored) { faces = false; }
+                    b.recycle();
+                }
+                // blur: against the best frame of its burst, else against the shots checked
+                List<Float> vals = new ArrayList<Float>(sharp.values());
+                java.util.Collections.sort(vals);
+                float median = vals.isEmpty() ? 0 : vals.get(vals.size() / 2);
+                final Set<String> blur = new HashSet<String>();
+                final List<List<Photo>> bursts = new ArrayList<List<Photo>>();
+                Set<String> inBurst = new HashSet<String>();
+                for (List<Photo> st : stacks.values()) {
+                    List<Photo> mine = new ArrayList<Photo>();
+                    for (Photo p : st) if (sharp.containsKey(p.id)) mine.add(p);
+                    if (mine.size() < 2) continue;
+                    bursts.add(mine);
+                    float max = 0;
+                    for (Photo p : mine) max = Math.max(max, sharp.get(p.id));
+                    for (Photo p : mine) { inBurst.add(p.id); if (sharp.get(p.id) < 0.5f * max) blur.add(p.id); }
+                }
+                for (java.util.Map.Entry<String, Float> e : sharp.entrySet())
+                    if (!inBurst.contains(e.getKey()) && (e.getValue() < 20 || (vals.size() >= 5 && e.getValue() < 0.3f * median))) blur.add(e.getKey());
+                for (String id : sharp.keySet())
+                    store.setStr("cull:" + id, (blur.contains(id) ? "blur" : "") + (eyes.contains(id) ? (blur.contains(id) ? ",eyes" : "eyes") : ""));
+                final int n = seen;
+                final boolean facesOk = faces;
+                ui.post(new Runnable() {
+                    public void run() {
+                        checking = false;
+                        refreshGrid();
+                        checkResult(n, blur, eyes, bursts, sharp, facesOk);
+                    }
+                });
+            }
+        }, "check").start();
+    }
+
+    private void checkResult(int n, final Set<String> blur, final Set<String> eyes, final List<List<Photo>> bursts,
+                             final java.util.Map<String, Float> sharp, boolean facesOk) {
+        final Set<String> bad = new HashSet<String>(blur);
+        bad.addAll(eyes);
+        final Sheet s = new Sheet(this);
+        s.title(n == 0 ? "Nothing to check" : bad.isEmpty() ? "All " + n + " look good" : bad.size() + " of " + n + " need a look", null, null);
+        if (n == 0) { s.note("Get the shots, or connect to the camera, then check again."); s.show(); return; }
+        s.note(blur.size() + " blurry" + (facesOk ? ", " + eyes.size() + " with eyes closed" : ". Eyes weren't checked: the face model couldn't download"));
+        if (!bad.isEmpty()) {
+            s.action(Icon.FILTER, "Show them", "Filter: Needs a look", Ui.TEXT, new Runnable() {
+                public void run() { s.dismiss(); Set<String> f = filters(); f.add("Needs a look"); saveFilters(f); }
+            });
+            s.action(Icon.REJECT, "Reject them", "Marked, not deleted. Hide rejects hides them", Ui.TEXT, new Runnable() {
+                public void run() { s.dismiss(); for (String id : bad) store.setFlag(id, -1); toast(bad.size() + " rejected"); refreshGrid(); }
+            });
+        }
+        if (!bursts.isEmpty())
+            s.action(Icon.STAR, "Keep the best of each burst", "Picks the sharpest frame with eyes open, rejects the rest", Ui.MARKER, new Runnable() {
+                public void run() {
+                    s.dismiss();
+                    for (List<Photo> b : bursts) {
+                        Photo best = null;
+                        float top = -1;
+                        for (Photo p : b) {
+                            float sc = sharp.get(p.id) * (eyes.contains(p.id) ? 0.3f : 1f);
+                            if (sc > top) { top = sc; best = p; }
+                        }
+                        for (Photo p : b) store.setFlag(p.id, p == best ? 1 : -1);
+                    }
+                    toast(bursts.size() + (bursts.size() == 1 ? " burst" : " bursts") + " sorted");
+                    refreshGrid();
+                }
+            });
+        s.show();
     }
 
     /** A shoot becomes a collection: its shots join it and their files move to its folder. */
@@ -1769,7 +1880,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     // ---------------------------------------------------------------- filters
 
-    static final String[] FILTERS = { "Picks", "Hide rejects", "RAW+JPG", "JPG only", "RAW only", "Turned by you", "Bursts", "With a place", "Edited", "On phone" };
+    static final String[] FILTERS = { "Picks", "Hide rejects", "RAW+JPG", "JPG only", "RAW only", "Turned by you", "Bursts", "With a place", "Edited", "On phone", "Needs a look" };
 
     Set<String> filters() {
         Set<String> f = new HashSet<String>();
@@ -1796,6 +1907,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         if (f.isEmpty()) return true;
         if (f.contains("New") && store.isPhotoImported(p) && !selected.contains(p.id)) return false;
         if (f.contains("On phone") && !store.isPhotoImported(p)) return false;
+        if (f.contains("Needs a look")) { String c = store.str("cull:" + p.id); if (c == null || c.length() == 0) return false; }
         int flag = store.flag(p.id);
         if (f.contains("Picks") && flag != 1) return false;
         if (f.contains("Hide rejects") && flag == -1) return false;
@@ -1959,6 +2071,10 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         }
         labels.add("Apply a preset"); subs.add("A built-in one or your own");
         acts.add(new Runnable() { public void run() { presetMany(list); } });
+        if (list.size() >= 3 && isInstalled("com.whatsapp")) {
+            labels.add("Make WhatsApp stickers"); subs.add("The subject of each shot cut out, with a white edge. 3 to 30 shots");
+            acts.add(new Runnable() { public void run() { makeStickers(list); } });
+        }
         if (ed > 0) {
             labels.add("Save copies of " + ed + " edited"); subs.add("New JPGs in Pictures/AlphaLink/Edited");
             acts.add(new Runnable() { public void run() { saveMany(list); } });
@@ -1968,6 +2084,29 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         Page.choose(this, "Edit " + list.size() + (list.size() == 1 ? " shot" : " shots"), labels.toArray(new String[0]), subs.toArray(new String[0]), new Page.Pick() {
             public void picked(int w) { acts.get(w).run(); }
         });
+    }
+
+    private boolean isInstalled(String pkg) {
+        try { getPackageManager().getPackageInfo(pkg, 0); return true; } catch (Exception e) { return false; }
+    }
+
+    private void makeStickers(final List<Photo> list) {
+        toast("Making stickers from " + Math.min(30, list.size()) + " shots");
+        new Thread(new Runnable() {
+            public void run() {
+                Stickers.make(MainActivity.this, list, new Stickers.Done() {
+                    public void done(final String id, final String name, final int made, final String error) {
+                        ui.post(new Runnable() {
+                            public void run() {
+                                if (error != null) { Page.ask(MainActivity.this, "No sticker pack", error, "OK", false, new Runnable() { public void run() {} }, null, null); return; }
+                                try { startActivityForResult(Stickers.addIntent(id, name).setPackage("com.whatsapp"), 200); } // WhatsApp checks who asked
+                                catch (Exception e) { toast("WhatsApp didn't open: " + e.getMessage()); }
+                            }
+                        });
+                    }
+                });
+            }
+        }, "stickers").start();
     }
 
     private void presetMany(final List<Photo> list) {

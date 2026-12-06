@@ -237,6 +237,26 @@ public class ThumbLoader {
         });
     }
 
+    /** A preview, upright, right now (blocks): the phone's copy, else the camera's, else null. */
+    public Bitmap previewNow(Photo p, int maxSide) {
+        Bitmap b = null;
+        Uri local = p.hasJpg() ? localJpeg(p) : null;
+        if (local != null) {
+            b = decodeLocal(local, maxSide);
+            if (b != null) exifDeg.put(p.id, degrees(localOrientation(local)));
+        }
+        if (b == null && live(p))
+            try {
+                int[] orient = { 1 };
+                byte[] data = link.get("/preview/" + p.path(), 20000, orient);
+                exifDeg.put(p.id, degrees(orient[0]));
+                b = decode(data, maxSide, Bitmap.Config.ARGB_8888);
+            } catch (Exception ignored) {}
+        if (b == null) return null;
+        int deg = rotation(p);
+        return deg == 0 ? b : turn(b, deg);
+    }
+
     /** EXIF orientation of a saved JPG (1 if unreadable). */
     int localOrientation(Uri u) {
         android.os.ParcelFileDescriptor fd = null;

@@ -26,10 +26,16 @@ final class UltraHdr {
      * Rewrites the finished JPG at f (already carrying its Exif) as an Ultra HDR JPEG of the same
      * picture, keeping the Exif. Returns false and leaves f alone when it can't.
      */
-    static boolean write(Bitmap picture, File f) {
+    static boolean write(Bitmap picture, File f) { return write(picture, null, f); }
+
+    /**
+     * gain: a map made from the RAW (0 = as edited, 1 = MAX_RATIO brighter), or null to work one
+     * out from the picture's bright parts.
+     */
+    static boolean write(Bitmap picture, Bitmap gain, File f) {
         if (!supported()) return false;
         try {
-            Bitmap map = gainMap(picture);
+            Bitmap map = gain != null ? gain : gainMap(picture);
             Class<?> gm = Class.forName("android.graphics.Gainmap");
             Object g = gm.getConstructor(Bitmap.class).newInstance(map);
             gm.getMethod("setRatioMin", float.class, float.class, float.class).invoke(g, 1f, 1f, 1f);
