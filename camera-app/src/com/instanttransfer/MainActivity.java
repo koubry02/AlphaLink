@@ -52,6 +52,48 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
     private HandlerThread scanThread;
     private Handler scanHandler;
     private final Handler ui = new Handler();
+    /**
+     * Every call into the camera's Wi-Fi runs here, never on the screen's thread: when the
+     * camera's Wi-Fi system hangs (it can, waiting on an address), the screen and keys still work.
+     */
+    private static Handler wifi;
+    private static volatile long wifiBusySince; // a Wi-Fi call started and hasn't come back
+
+    private static synchronized Handler wifi() {
+        if (wifi == null) {
+            HandlerThread t = new HandlerThread("wifi");
+            t.start();
+            wifi = new Handler(t.getLooper());
+        }
+        return wifi;
+    }
+
+    /** Runs r on the Wi-Fi thread, marking it busy meanwhile. */
+    private static void onWifi(final Runnable r) {
+        wifi().post(new Runnable() {
+            public void run() {
+                wifiBusySince = System.currentTimeMillis();
+                try { r.run(); } catch (Throwable t) { Log.e("wifi task", t); } finally { wifiBusySince = 0; }
+            }
+        });
+    }
+
+    /** Says so on screen when the camera's Wi-Fi stops answering. */
+    private final Runnable wifiWatch = new Runnable() {
+        public void run() {
+            long b = wifiBusySince;
+            if (b != 0 && System.currentTimeMillis() - b > 12000) {
+                final long secs = (System.currentTimeMillis() - b) / 1000;
+                screen.setStatus(StatusScreen.BAD, "The camera's Wi-Fi isn't answering (" + secs + " s). Trash: exit. If it lasts, switch the camera off; take the battery out if it won't");
+                wifiStuck = true;
+            } else if (wifiStuck && b == 0) {
+                wifiStuck = false;
+                refresh();
+            }
+            ui.postDelayed(this, 2000);
+        }
+    };
+    private boolean wifiStuck;
 
     private String ssid = "";
     private String key = "";
@@ -76,8 +118,9 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
      */
     private final Runnable groupWatchdog = new Runnable() {
         public void run() {
-            if (groupUp || background)
+            if (groupUp || background || !phoneMode)
                 return;
+            wifiBusySince = System.currentTimeMillis();
             try {
                 if (directManager.isDirectEnabled()) {
                     DirectConfiguration cur = null;
@@ -100,7 +143,8 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
             } catch (Throwable t) {
                 Log.e("watchdog", t);
             }
-            ui.postDelayed(this, 3000);
+            wifiBusySince = 0;
+            if (phoneMode) wifi().postDelayed(this, 3000);
         }
     };
 
@@ -121,7 +165,7 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
             if (DirectManager.DIRECT_STATE_CHANGED_ACTION.equals(a)) {
                 int state = intent.getIntExtra(DirectManager.EXTRA_DIRECT_STATE, DirectManager.DIRECT_STATE_UNKNOWN);
                 if (state == DirectManager.DIRECT_STATE_ENABLED)
-                    startGroup();
+                    onWifi(new Runnable() { public void run() { startGroup(); } });
             } else if (DirectManager.GROUP_CREATE_SUCCESS_ACTION.equals(a)) {
                 DirectConfiguration c = (DirectConfiguration) intent.getParcelableExtra(DirectManager.EXTRA_DIRECT_CONFIG);
                 if (c != null)
@@ -273,8 +317,9 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
             Updater.checkInstalled(this, pi.versionCode);
         } catch (Exception ignored) {}
         server.onNetwork = new PhotoServer.Network() {
-            public boolean use(String ssid, String pass) {
-                getSharedPreferences("alphalink", 0).edit().putString("bgSsid", ssid).putString("bgPass", pass).commit();
+            public boolean use(String ssid, String pass, String ip, String gw, String mask) {
+                getSharedPreferences("alphalink", 0).edit().putString("bgSsid", ssid).putString("bgPass", pass)
+                        .putString("bgIp", ip).putString("bgGw", gw).putString("bgMask", mask).commit();
                 Log.i("Send as you shoot: joining " + ssid);
                 ui.postDelayed(new Runnable() { public void run() { goBackground(); } }, 1500); // let the answer reach the phone first
                 return true;
@@ -328,6 +373,8 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
         }
         background = false;
         resumed = true;
+        ui.removeCallbacks(wifiWatch);
+        ui.post(wifiWatch);
         screen.setStatus(StatusScreen.WAIT, "Starting Wi-Fi");
         // Never wait on the screen's thread: the camera can't even switch off while it's stuck
         new Thread(new Runnable() {
@@ -336,7 +383,9 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                     ui.post(new Runnable() { public void run() { screen.setStatus(StatusScreen.WAIT, "Ending Send as you shoot"); } });
                     Background.stopAndWait();
                 }
+                wifiBusySince = System.currentTimeMillis();
                 leaveGivenNetwork();
+                wifiBusySince = 0;
                 ui.post(new Runnable() {
                     public void run() { if (resumed && !phoneMode) startPhoneMode(); }
                 });
@@ -345,11 +394,37 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
     }
 
     private volatile boolean resumed;
-    private boolean phoneMode; // startPhoneMode ran and onPause has to undo it
+    private volatile boolean phoneMode; // startPhoneMode ran and onPause has to undo it
+
+    /**
+     * A fixed address on the phone's hotspot, so the camera never asks for one: asking (DHCP)
+     * can hang the camera's whole Wi-Fi when the hotspot doesn't answer. Null: back to asking.
+     * Android 2.3 keeps one such setting for every network.
+     */
+    private void staticIp(String ip, String gw, String mask) {
+        try {
+            android.content.ContentResolver cr = getContentResolver();
+            boolean on = ip != null && gw != null && mask != null;
+            if (on) {
+                android.provider.Settings.System.putString(cr, android.provider.Settings.System.WIFI_STATIC_IP, ip);
+                android.provider.Settings.System.putString(cr, android.provider.Settings.System.WIFI_STATIC_GATEWAY, gw);
+                android.provider.Settings.System.putString(cr, android.provider.Settings.System.WIFI_STATIC_NETMASK, mask);
+                android.provider.Settings.System.putString(cr, android.provider.Settings.System.WIFI_STATIC_DNS1, gw);
+            }
+            int was = android.provider.Settings.System.getInt(cr, android.provider.Settings.System.WIFI_USE_STATIC_IP, 0);
+            if (on || was != 0) {
+                android.provider.Settings.System.putInt(cr, android.provider.Settings.System.WIFI_USE_STATIC_IP, on ? 1 : 0);
+                Log.i(on ? "Fixed address " + ip + " via " + gw : "Fixed address off");
+            }
+        } catch (Throwable t) {
+            Log.e("staticIp", t);
+        }
+    }
 
     /** Leaves the network Send as you shoot joined, so the camera's own Wi-Fi can start. */
     private void leaveGivenNetwork() {
         try {
+            staticIp(null, null, null);
             String given = getSharedPreferences("alphalink", 0).getString("bgSsid", null);
             if (given == null || wifiManager.getWifiState() != WifiManager.WIFI_STATE_ENABLED) return;
             java.util.List<android.net.wifi.WifiConfiguration> nets = wifiManager.getConfiguredNetworks();
@@ -370,11 +445,15 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
         f.addAction(DirectManager.STA_CONNECTED_ACTION);
         f.addAction(DirectManager.STA_DISCONNECTED_ACTION);
         registerReceiver(directReceiver, f);
-        wifiManager.setWifiEnabled(true);
-        directManager.setDirectEnabled(true);
         groupUp = false;
         groupAttempts = 0;
-        ui.postDelayed(groupWatchdog, 2500);
+        onWifi(new Runnable() {
+            public void run() {
+                wifiManager.setWifiEnabled(true);
+                directManager.setDirectEnabled(true);
+            }
+        });
+        wifi().postDelayed(groupWatchdog, 2500);
 
         try {
             server.start();
@@ -405,7 +484,7 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
             return;
         }
         phoneMode = false;
-        ui.removeCallbacks(groupWatchdog);
+        wifi().removeCallbacks(groupWatchdog);
         ui.removeCallbacks(batteryTicker);
         ui.removeCallbacks(idleCheck);
         ui.removeCallbacks(undim);
@@ -415,10 +494,12 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
         server.stop();
         fast.stop();
         unregisterReceiver(directReceiver);
-        if (!background) {
-            directManager.setDirectEnabled(false);
-            wifiManager.setWifiEnabled(false);
-        } // background: Wi-Fi stays on the saved network for alphalinkd
+        if (!background) onWifi(new Runnable() {
+            public void run() {
+                directManager.setDirectEnabled(false);
+                wifiManager.setWifiEnabled(false);
+            }
+        }); // background: Wi-Fi stays on the saved network for alphalinkd
         setAutoPowerOff(true);
     }
 
@@ -485,7 +566,7 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
     private void goBackground() {
         getSharedPreferences("alphalink", 0).edit().putBoolean("background", true).commit();
         background = true;
-        ui.removeCallbacks(groupWatchdog);
+        wifi().removeCallbacks(groupWatchdog);
         server.stop();
         fast.stop();
         joinSaved(true);
@@ -497,9 +578,14 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
      */
     private void joinSaved(final boolean fromDirect) {
         bg(StatusScreen.WAIT, fromDirect ? "Switching to background mode" : "Background mode: turning Wi-Fi on");
+        ui.removeCallbacks(wifiWatch);
+        ui.post(wifiWatch);
         new Thread(new Runnable() {
             public void run() {
                 try {
+                    android.content.SharedPreferences p0 = getSharedPreferences("alphalink", 0);
+                    staticIp(p0.getString("bgIp", null), p0.getString("bgGw", null), p0.getString("bgMask", null));
+                    wifiBusySince = System.currentTimeMillis();
                     if (fromDirect || directManager.isDirectEnabled()) {
                         try { directManager.removeGroup(); } catch (Throwable ignored) {}
                         directManager.setDirectEnabled(false);
@@ -557,7 +643,9 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                     String state = "";
                     int completedFor = 0;
                     for (int s = 0; s < 60 && !joined; s++) {
+                        wifiBusySince = System.currentTimeMillis();
                         android.net.wifi.WifiInfo now = wifiManager.getConnectionInfo();
+                        wifiBusySince = 0;
                         joined = now != null && now.getIpAddress() != 0; // an address is all it takes
                         if (!joined) {
                             state = now == null ? "?" : String.valueOf(now.getSupplicantState());
@@ -584,6 +672,7 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                                 + ". Trash: exit, then connect the phone again");
                         return;
                     }
+                    wifiBusySince = 0;
                     android.net.wifi.WifiInfo wi = wifiManager.getConnectionInfo();
                     int ip = wi.getIpAddress();
                     String addr = (ip & 0xFF) + "." + (ip >> 8 & 0xFF) + "." + (ip >> 16 & 0xFF) + "." + (ip >> 24 & 0xFF);
@@ -685,7 +774,7 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
             public void run() {
                 if (background) {
                     screen.setStatus(backgroundColor, backgroundText);
-                    screen.setActivity("Trash: exit and shoot.   Up: stop background.   DISP: network", -1);
+                    screen.setActivity("Trash: exit and shoot", -1);
                     return;
                 }
                 if (problem != null && !groupUp)

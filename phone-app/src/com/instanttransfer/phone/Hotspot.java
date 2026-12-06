@@ -17,6 +17,38 @@ final class Hotspot {
 
     private static WifiManager.LocalOnlyHotspotReservation reservation;
     private static String ssid, pass;
+    /** The phone's own address on its hotspot, and the network's prefix length, once known. */
+    static volatile String ip;
+    static volatile int prefix;
+
+    /** Every IPv4 address the phone has now, as "interface/address". */
+    private static java.util.Set<String> addresses() {
+        java.util.Set<String> out = new java.util.HashSet<String>();
+        try {
+            for (java.net.NetworkInterface ni : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces()))
+                for (java.net.InterfaceAddress ia : ni.getInterfaceAddresses())
+                    if (ia.getAddress() instanceof java.net.Inet4Address && ia.getAddress().isSiteLocalAddress())
+                        out.add(ni.getName() + "/" + ia.getAddress().getHostAddress() + "/" + ia.getNetworkPrefixLength());
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    /** Waits up to 5 s for the hotspot's own address: the one that wasn't there before it started. */
+    private static void findAddress(java.util.Set<String> before) {
+        ip = null;
+        for (int i = 0; i < 20 && ip == null; i++) {
+            for (String a : addresses()) {
+                if (before.contains(a)) continue;
+                String name = a.substring(0, a.indexOf('/')).toLowerCase(java.util.Locale.US);
+                if (name.startsWith("rmnet") || name.startsWith("ccmni") || name.startsWith("tun") || name.startsWith("v4-")) continue;
+                String[] f = a.split("/");
+                prefix = Integer.parseInt(f[2]);
+                ip = f[1];
+                break;
+            }
+            if (ip == null) try { Thread.sleep(250); } catch (InterruptedException e) { return; }
+        }
+    }
 
     static boolean on() { return reservation != null; }
 
@@ -26,6 +58,8 @@ final class Hotspot {
     static void start(Context c, final Done d) {
         if (reservation != null) { d.done(ssid, pass, null); return; }
         WifiManager wm = (WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+        final java.util.Set<String> before = addresses();
+        final Handler main = new Handler(Looper.getMainLooper());
         try {
             wm.startLocalOnlyHotspot(new WifiManager.LocalOnlyHotspotCallback() {
                 @Override
@@ -54,7 +88,13 @@ final class Hotspot {
                     reservation = r;
                     ssid = s;
                     pass = p;
-                    d.done(s, p, null);
+                    final String fs = s, fp = p;
+                    new Thread(new Runnable() {
+                        public void run() {
+                            findAddress(before);
+                            main.post(new Runnable() { public void run() { d.done(fs, fp, null); } });
+                        }
+                    }, "hotspot-address").start();
                 }
 
                 @Override
@@ -75,7 +115,21 @@ final class Hotspot {
         }
     }
 
+    /** An address for the camera on the hotspot (the phone's /24, host 249), or null if unknown. */
+    static String cameraAddress() {
+        String me = ip;
+        if (me == null || prefix < 16 || prefix > 24) return null;
+        int dot = me.lastIndexOf('.');
+        return me.substring(0, dot + 1) + (me.endsWith(".249") ? "248" : "249");
+    }
+
+    static String mask() {
+        long m = prefix <= 0 ? 0 : (0xFFFFFFFFL << (32 - prefix)) & 0xFFFFFFFFL;
+        return (m >> 24 & 255) + "." + (m >> 16 & 255) + "." + (m >> 8 & 255) + "." + (m & 255);
+    }
+
     static void stop() {
+        ip = null;
         if (reservation != null) try { reservation.close(); } catch (Throwable ignored) {}
         reservation = null;
     }

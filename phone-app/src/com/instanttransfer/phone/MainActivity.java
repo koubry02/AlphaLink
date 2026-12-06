@@ -2959,9 +2959,13 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         new Thread(new Runnable() {
             public void run() {
                 String r = null;
+                // on the phone's hotspot: a fixed address for the camera, so it doesn't have to ask for one
+                String cam = hotspot ? Hotspot.cameraAddress() : null;
+                if (cam != null) store.setStr("bgHost", cam); // where to look first
                 try {
                     r = new String(link.get("/api/network?ssid=" + java.net.URLEncoder.encode(ss, "UTF-8")
-                            + "&pass=" + java.net.URLEncoder.encode(pw, "UTF-8"), 8000), "UTF-8");
+                            + "&pass=" + java.net.URLEncoder.encode(pw, "UTF-8")
+                            + (cam != null ? "&ip=" + cam + "&gw=" + Hotspot.ip + "&mask=" + Hotspot.mask() : ""), 8000), "UTF-8");
                 } catch (Exception ignored) {}
                 final boolean ok = r != null && r.contains("\"ok\":true");
                 ui.post(new Runnable() {

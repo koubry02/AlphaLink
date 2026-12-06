@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.instanttransfer.camera"
-    android:versionCode="45"
-    android:versionName="5.23">
+    android:versionCode="46"
+    android:versionName="5.24">
 
     <uses-sdk android:minSdkVersion="10" android:targetSdkVersion="10" />
 
@@ -14,11 +14,18 @@
 
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <application android:label="@string/app_name" android:icon="@drawable/ic_launcher">
         <receiver android:name="com.instanttransfer.ExitReceiver">
             <intent-filter>
                 <action android:name="com.android.server.DAConnectionManagerService.ExitCompleted" />
                 <category android:name="ANDROID.INTENT.CATEGORY.DEFAULT" />
+            </intent-filter>
+        </receiver>
+
+        <receiver android:name="com.instanttransfer.StaticIpOff">
+            <intent-filter>
+                <action android:name="com.instanttransfer.STATIC_IP_OFF" />
             </intent-filter>
         </receiver>
 

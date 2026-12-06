@@ -58,7 +58,8 @@ public class PhotoServer {
     /** "phone" in the app, "background" in the background service. */
     public volatile String mode = "phone";
     /** Send as you shoot: the phone gives a network to join (its hotspot or the home Wi-Fi). */
-    public interface Network { boolean use(String ssid, String pass); }
+    /** ip, gw, mask: a fixed address on the phone's hotspot (no DHCP), or null. */
+    public interface Network { boolean use(String ssid, String pass, String ip, String gw, String mask); }
     /** Null in the background service. */
     public volatile Network onNetwork;
     /** Runs when the phone asks the background service to stop. */
@@ -275,7 +276,8 @@ public class PhotoServer {
             String ss = req.query.get("ssid"), pw = req.query.get("pass");
             JSONObject o = new JSONObject();
             o.put("ok", n != null && ss != null && pw != null
-                    && n.use(java.net.URLDecoder.decode(ss, "UTF-8"), java.net.URLDecoder.decode(pw, "UTF-8")));
+                    && n.use(java.net.URLDecoder.decode(ss, "UTF-8"), java.net.URLDecoder.decode(pw, "UTF-8"),
+                            req.query.get("ip"), req.query.get("gw"), req.query.get("mask")));
             json(out, o);
         } else if (p.equals("/api/stop")) {
             JSONObject o = new JSONObject();
