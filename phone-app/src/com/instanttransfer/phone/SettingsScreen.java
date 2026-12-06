@@ -104,7 +104,11 @@ public class SettingsScreen extends Page {
                 g = group("Send as you shoot");
                 add(g, toggle("Send as you shoot", "Leave AlphaLink on the camera and shoot: each new shot comes to this phone",
                         a.store.opt("sendAsShoot"), new Page.Flip() {
-                            public void set(boolean on) { a.store.setOpt("sendAsShoot", on); refresh(); }
+                            public void set(boolean on) {
+                                a.store.setOpt("sendAsShoot", on);
+                                refresh();
+                                if (on) a.startSendAsYouShoot(); // already connected: start now, not at the next connection
+                            }
                         }));
                 final boolean home = "home".equals(a.store.str("bgNet"));
                 add(g, value("Network", home ? "Home Wi-Fi" : "This phone's hotspot", new Runnable() {

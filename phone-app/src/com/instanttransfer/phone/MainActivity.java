@@ -2665,6 +2665,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             if (rejects > 0) s.action(Icon.DELETE, "Delete " + rejects + (rejects == 1 ? " reject" : " rejects"), "From the camera's card. Asks first", Ui.ALERT,
                     new Runnable() { public void run() { s.dismiss(); deleteRejects(); } });
         }
+        if (live && !store.opt("background"))
+            s.action(Icon.WIFI, "Start Send as you shoot", "The camera goes back to shooting and sends each new shot to this phone", Ui.TEXT,
+                    new Runnable() { public void run() { s.dismiss(); store.setOpt("sendAsShoot", true); startSendAsYouShoot(); } });
         if (store.opt("background"))
             s.action(Icon.WIFI, "Turn off Send as you shoot", "The phone stops listening and its hotspot. The camera's AlphaLink stops too", Ui.TEXT,
                     new Runnable() { public void run() { s.dismiss(); turnOffSendAsYouShoot(); } });
@@ -2917,6 +2920,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
      * spot, or the home Wi-Fi), then lets the camera go. The camera keeps AlphaLink running in the
      * background while you shoot, and the phone's background service gets each new shot.
      */
+    /** Starts Send as you shoot now if the camera is connected the normal way. */
+    void startSendAsYouShoot() {
+        if (link.isUp() && !link.isLan() && !store.opt("background")) handOver();
+    }
+
     private void handOver() {
         if (handingOver || !link.isUp() || link.isLan()) return;
         handingOver = true;

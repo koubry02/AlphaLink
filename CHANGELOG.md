@@ -2,6 +2,11 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.23
+
+- **Send as you shoot starts right away** when you switch it on while connected, and the camera menu (tap the pill) has Start Send as you shoot. Before, it only started at the next connection.
+- **The camera stops waiting sooner:** it counts as on the phone's hotspot as soon as it has an address, asks again if the hotspot hasn't given one after 12 s, and waits up to 60 s. The screen says when it's joined and only waiting for an address.
+
 ## 5.22
 
 - **Wi-Fi off on the phone:** Connect now says so and opens Android's Wi-Fi switch, instead of trying forever. The phone's Wi-Fi has to be on to reach the camera; which home network it's on doesn't matter.

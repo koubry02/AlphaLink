@@ -555,12 +555,19 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                     android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
                     boolean joined = false;
                     String state = "";
-                    for (int s = 0; s < 40 && !joined; s++) {
-                        android.net.NetworkInfo ni = cm.getNetworkInfo(android.net.ConnectivityManager.TYPE_WIFI);
-                        joined = ni != null && ni.isConnected() && wifiManager.getConnectionInfo().getIpAddress() != 0;
+                    int completedFor = 0;
+                    for (int s = 0; s < 60 && !joined; s++) {
+                        android.net.wifi.WifiInfo now = wifiManager.getConnectionInfo();
+                        joined = now != null && now.getIpAddress() != 0; // an address is all it takes
                         if (!joined) {
-                            state = String.valueOf(wifiManager.getConnectionInfo().getSupplicantState());
-                            bg(StatusScreen.WAIT, "Joining " + name + "  " + s + " s  (" + state + ")");
+                            state = now == null ? "?" : String.valueOf(now.getSupplicantState());
+                            boolean done = "COMPLETED".equals(state);
+                            completedFor = done ? completedFor + 1 : 0;
+                            bg(StatusScreen.WAIT, "Joining " + name + "  " + s + " s  (" + (done ? "joined, waiting for an address from the phone" : state) + ")");
+                            if (completedFor == 12 || completedFor == 30) { // joined but no address: ask again
+                                Log.i("No address after " + completedFor + " s: reassociating");
+                                wifiManager.reassociate();
+                            }
                             if (s == 20) { // not joined by itself: enable the saved networks and push the best one
                                 wifiManager.enableNetwork(chosen.networkId, false);
                                 wifiManager.reconnect();
@@ -574,7 +581,7 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                         if (seen != null) for (android.net.wifi.ScanResult r : seen) if (name.equals(r.SSID)) visible = true;
                         bg(StatusScreen.BAD, "Couldn't join " + name + ". Last state " + state + ", " + saved.size()
                                 + " saved, " + (visible ? "network in range" : "network not seen")
-                                + (fromDirect ? ". Restart the camera and open AlphaLink: it starts straight in background mode" : ""));
+                                + ". Trash: exit, then connect the phone again");
                         return;
                     }
                     android.net.wifi.WifiInfo wi = wifiManager.getConnectionInfo();
