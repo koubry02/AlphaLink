@@ -23,9 +23,32 @@ public final class BackgroundMain {
     private static volatile long lastActivity = System.currentTimeMillis();
     private static volatile boolean stopping = false;
     private static volatile PhotoServer server;
+    private static String[] phones = new String[0];
+    private static volatile long phoneSeenAt;
+    static final int HELLO_PORT = 8094;
+
+    /**
+     * Says hello to the phone over TCP (port 8094): gets through where a phone's hotspot drops
+     * broadcasts. The phone then talks to the address the hello came from. True if it answered.
+     */
+    static boolean hello(String phone, String what) {
+        java.net.Socket s = new java.net.Socket();
+        try {
+            s.connect(new java.net.InetSocketAddress(phone, HELLO_PORT), 1500);
+            s.setSoTimeout(1500);
+            s.getOutputStream().write(("ALPHALINK 2 " + Build.MODEL + " " + what + "\n").getBytes("UTF-8"));
+            s.getOutputStream().flush();
+            return s.getInputStream().read() == 'K';
+        } catch (Exception e) {
+            return false;
+        } finally {
+            try { s.close(); } catch (Exception ignored) {}
+        }
+    }
 
     public static void main(String[] args) {
         long idleMs = (args.length > 0 ? parse(args[0], 10) : 10) * 60000L;
+        if (args.length > 1 && !args[1].equals("-")) phones = args[1].split(",");
         Log.i("Background: starting, idle stop after " + idleMs / 60000 + " min");
 
         final CardScanner scanner = new CardScanner();
@@ -34,7 +57,10 @@ public final class BackgroundMain {
         PhotoServer.Listener http = new PhotoServer.Listener() {
             public void onTransfer(String name, long bytes, long millis, boolean compressed) { lastActivity = System.currentTimeMillis(); }
             public void onSending(String name, long sent, long total) { lastActivity = System.currentTimeMillis(); }
-            public void onClient(String address) { lastActivity = System.currentTimeMillis(); }
+            public void onClient(String address) {
+                lastActivity = System.currentTimeMillis();
+                if (!address.startsWith("127.")) phoneSeenAt = lastActivity;
+            }
         };
         FastSender.Listener udp = new FastSender.Listener() {
             public void onSending(String name, long sent, long total) { lastActivity = System.currentTimeMillis(); }
@@ -102,6 +128,11 @@ public final class BackgroundMain {
                 } catch (Exception e) {
                     // no network yet, or between networks: keep trying
                 }
+                if (System.currentTimeMillis() - phoneSeenAt > 20000) // the phone isn't talking to us
+                    for (String p : phones) {
+                        try { s.send(new DatagramPacket(msg, msg.length, InetAddress.getByName(p), BEACON_PORT)); } catch (Exception ignored) {}
+                        hello(p, String.valueOf(scanner.getGeneration()));
+                    }
                 sleep(2000);
             }
         } catch (Exception e) {

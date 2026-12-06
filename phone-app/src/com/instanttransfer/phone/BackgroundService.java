@@ -32,6 +32,10 @@ public class BackgroundService extends Service implements Importer.Listener {
     static final String STOP_CAMERA = "com.instanttransfer.phone.STOP_CAMERA";
     static final String TURN_OFF = "com.instanttransfer.phone.TURN_OFF";
     private static final int BEACON_PORT = 8093;
+    private static final int HELLO_PORT = 8094; // the camera says hello here over TCP: gets through where broadcasts don't
+    private volatile String helloFrom;
+    private java.net.ServerSocket helloServer;
+    private volatile String searched = "";
     private static final int NOTE_ID = 7;
     private static final String CHANNEL = "background";
 
@@ -98,6 +102,7 @@ public class BackgroundService extends Service implements Importer.Listener {
             lock = wm.createMulticastLock("alphalink-beacon"); // keeps broadcast beacons coming with the screen off
             lock.setReferenceCounted(false);
             lock.acquire();
+            new Thread(new Runnable() { public void run() { listenForHello(); } }, "hello").start();
             worker = new Thread(new Runnable() {
                 public void run() {
                     loop();
@@ -114,6 +119,7 @@ public class BackgroundService extends Service implements Importer.Listener {
         Hub.bgFound = false;
         Hub.unlisten(this);
         if (worker != null) worker.interrupt();
+        if (helloServer != null) try { helloServer.close(); } catch (Exception ignored) {}
         if (lock != null && lock.isHeld()) lock.release();
         if (Hub.link != null && Hub.link.isLan()) Hub.link.leaveLan();
         Hotspot.stop();
@@ -122,6 +128,34 @@ public class BackgroundService extends Service implements Importer.Listener {
 
     // ---------------------------------------------------------------- finding the camera
 
+    /** Accepts the camera's hello: "ALPHALINK ..." and answers K. */
+    private void listenForHello() {
+        try {
+            java.net.ServerSocket ss = new java.net.ServerSocket();
+            ss.setReuseAddress(true);
+            ss.bind(new InetSocketAddress(HELLO_PORT));
+            helloServer = ss;
+            while (running) {
+                java.net.Socket c = ss.accept();
+                try {
+                    c.setSoTimeout(2000);
+                    byte[] b = new byte[128];
+                    int n = c.getInputStream().read(b);
+                    if (n > 0 && new String(b, 0, n, "UTF-8").startsWith("ALPHALINK ")) {
+                        c.getOutputStream().write('K');
+                        c.getOutputStream().flush();
+                        helloFrom = c.getInetAddress().getHostAddress();
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    try { c.close(); } catch (Exception ignored) {}
+                }
+            }
+        } catch (Exception e) {
+            // closed when the service stops
+        }
+    }
+
     private void loop() {
         DatagramSocket s = null;
         try {
@@ -129,7 +163,7 @@ public class BackgroundService extends Service implements Importer.Listener {
             s.setReuseAddress(true);
             s.setBroadcast(true);
             s.bind(new InetSocketAddress(BEACON_PORT));
-            s.setSoTimeout(3000);
+            s.setSoTimeout(1500);
         } catch (Exception e) {
             s = null; // no beacons: the network search below still finds it
         }
@@ -137,8 +171,9 @@ public class BackgroundService extends Service implements Importer.Listener {
         long since = System.currentTimeMillis(), lastSearch = 0;
         Hub.bgFound = false;
         while (running) {
-            String ip = null, how = null;
-            if (s != null) {
+            String ip = helloFrom, how = ip != null ? "hello" : null;
+            helloFrom = null;
+            if (ip == null && s != null) {
                 try {
                     DatagramPacket p = new DatagramPacket(buf, buf.length);
                     s.receive(p);
@@ -151,7 +186,7 @@ public class BackgroundService extends Service implements Importer.Listener {
                 } catch (Exception e) {
                     sleep(2000);
                 }
-            } else sleep(3000);
+            } else if (ip == null) sleep(1500);
             if (ip == null) {
                 String last = Hub.store.str("bgHost");
                 if (last != null && answers(last)) { ip = last; how = "last"; }
@@ -164,10 +199,10 @@ public class BackgroundService extends Service implements Importer.Listener {
             }
             if (ip == null) {
                 long secs = (now - since) / 1000;
-                update("Waiting for the camera on " + network() + (secs >= 20 ? ", nothing heard for " + secs + " s" : ""));
+                update("Waiting for the camera on " + network() + (secs >= 20 ? ", nothing heard for " + secs + " s" + searched : ""));
                 continue;
             }
-            if (!"search".equals(how) && !"last".equals(how) && !answers(ip)) {
+            if ("heard".equals(how) || "hello".equals(how) ? !answers(ip) : false) {
                 update("Heard the camera at " + ip + " but it doesn't answer. Is Local network allowed for AlphaLink?");
                 sleep(3000);
                 continue;
@@ -215,6 +250,9 @@ public class BackgroundService extends Service implements Importer.Listener {
                 }
             }
         } catch (Exception ignored) {}
+        java.util.Set<String> nets = new java.util.TreeSet<String>();
+        for (String h : hosts) nets.add(h.substring(0, h.lastIndexOf('.')) + ".x");
+        searched = hosts.isEmpty() ? ". No Wi-Fi or hotspot address on this phone to search" : ". Searched " + nets;
         if (hosts.isEmpty()) return null;
         final String[] found = new String[1];
         final java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();

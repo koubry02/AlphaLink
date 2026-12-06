@@ -327,12 +327,42 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
             return;
         }
         background = false;
-        if (Background.info() != null) { // phone mode needs the ports: end a background service first
-            Background.stop(true); // it leaves Wi-Fi alone: turning it off late would take down the camera's own network
-            for (int i = 0; i < 20 && Background.info() != null; i++) SystemClock.sleep(150);
-            SystemClock.sleep(300);
-        }
+        resumed = true;
+        screen.setStatus(StatusScreen.WAIT, "Starting Wi-Fi");
+        // Never wait on the screen's thread: the camera can't even switch off while it's stuck
+        new Thread(new Runnable() {
+            public void run() {
+                if (Background.info() != null) { // phone mode needs the ports: end Send as you shoot first
+                    ui.post(new Runnable() { public void run() { screen.setStatus(StatusScreen.WAIT, "Ending Send as you shoot"); } });
+                    Background.stopAndWait();
+                }
+                leaveGivenNetwork();
+                ui.post(new Runnable() {
+                    public void run() { if (resumed && !phoneMode) startPhoneMode(); }
+                });
+            }
+        }, "resume").start();
+    }
 
+    private volatile boolean resumed;
+    private boolean phoneMode; // startPhoneMode ran and onPause has to undo it
+
+    /** Leaves the network Send as you shoot joined, so the camera's own Wi-Fi can start. */
+    private void leaveGivenNetwork() {
+        try {
+            String given = getSharedPreferences("alphalink", 0).getString("bgSsid", null);
+            if (given == null || wifiManager.getWifiState() != WifiManager.WIFI_STATE_ENABLED) return;
+            java.util.List<android.net.wifi.WifiConfiguration> nets = wifiManager.getConfiguredNetworks();
+            if (nets != null) for (android.net.wifi.WifiConfiguration n : nets)
+                if (("\"" + given + "\"").equals(n.SSID)) wifiManager.disableNetwork(n.networkId);
+            wifiManager.disconnect();
+        } catch (Throwable t) {
+            Log.e("leaveGivenNetwork", t);
+        }
+    }
+
+    private void startPhoneMode() {
+        phoneMode = true;
         IntentFilter f = new IntentFilter();
         f.addAction(DirectManager.DIRECT_STATE_CHANGED_ACTION);
         f.addAction(DirectManager.GROUP_CREATE_SUCCESS_ACTION);
@@ -369,10 +399,12 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
     @Override
     protected void onPause() {
         super.onPause();
-        if (background && getSharedPreferences("alphalink", 0).getBoolean("background", false) && scanThread == null) {
-            setAutoPowerOff(true); // started in background mode: nothing else was set up, Wi-Fi stays on
+        resumed = false;
+        if (!phoneMode) { // still ending Send as you shoot, or started in background mode: nothing to undo
+            setAutoPowerOff(true);
             return;
         }
+        phoneMode = false;
         ui.removeCallbacks(groupWatchdog);
         ui.removeCallbacks(batteryTicker);
         ui.removeCallbacks(idleCheck);
@@ -549,12 +581,27 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                     int ip = wi.getIpAddress();
                     String addr = (ip & 0xFF) + "." + (ip >> 8 & 0xFF) + "." + (ip >> 16 & 0xFF) + "." + (ip >> 24 & 0xFF);
                     int idle = getSharedPreferences("alphalink", 0).getInt("idleMinutes", 10);
-                    String r = Background.start(MainActivity.this, idle);
+                    // the phone, as far as this network says: its router and its DHCP server
+                    android.net.DhcpInfo dh = wifiManager.getDhcpInfo();
+                    java.util.LinkedHashSet<String> phones = new java.util.LinkedHashSet<String>();
+                    if (dh != null) for (int a : new int[] { dh.gateway, dh.serverAddress })
+                        if (a != 0) phones.add((a & 0xFF) + "." + (a >> 8 & 0xFF) + "." + (a >> 16 & 0xFF) + "." + (a >> 24 & 0xFF));
+                    StringBuilder ps = new StringBuilder();
+                    for (String p : phones) ps.append(ps.length() > 0 ? "," : "").append(p);
+                    String r = Background.start(MainActivity.this, idle, ps.toString());
                     boolean ok = r.startsWith("started") || r.startsWith("already");
-                    bg(ok ? StatusScreen.OK : StatusScreen.BAD,
-                            ok ? "Send as you shoot on  " + wi.getSSID() + "  " + addr + ". Back to shooting: new shots go to the phone"
-                               : "Background " + r);
-                    if (ok && fromDirect) ui.postDelayed(new Runnable() { public void run() { finish(); } }, 3000);
+                    if (!ok) {
+                        bg(StatusScreen.BAD, "Background " + r);
+                        return;
+                    }
+                    // can the phone hear us? It listens while Send as you shoot waits for the camera
+                    String heard = null;
+                    for (String p : phones) if (BackgroundMain.hello(p, "test")) { heard = p; break; }
+                    bg(heard != null ? StatusScreen.OK : StatusScreen.BAD, heard != null
+                            ? "Send as you shoot on  " + wi.getSSID() + "  " + addr + ". Phone found. Back to shooting: new shots go to the phone"
+                            : "On " + wi.getSSID() + " (" + addr + ") but the phone didn't answer" + (phones.isEmpty() ? " (no router address)" : " at " + ps)
+                              + ". Is AlphaLink open on the phone? Leaving in 10 s");
+                    if (fromDirect) ui.postDelayed(new Runnable() { public void run() { finish(); } }, heard != null ? 3000 : 10000);
                 } catch (Throwable t) {
                     Log.e("background switch failed", t);
                     bg(StatusScreen.BAD, "Background failed: " + t.getMessage());
