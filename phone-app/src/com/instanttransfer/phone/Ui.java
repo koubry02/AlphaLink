@@ -306,6 +306,7 @@ public final class Ui {
         TextView t = text(c, 12, color, true);
         t.setText(label);
         t.setSingleLine(true);
+        t.setGravity(Gravity.CENTER_HORIZONTAL); // the label spans the width: centre it under the icon
         t.setPadding(0, dp(c, 5), 0, 0);
         l.addView(t);
         press(l, round(0x00000000, dp(c, 16)), 0x22FFFFFF);

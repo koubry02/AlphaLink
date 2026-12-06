@@ -2665,9 +2665,15 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             if (rejects > 0) s.action(Icon.DELETE, "Delete " + rejects + (rejects == 1 ? " reject" : " rejects"), "From the camera's card. Asks first", Ui.ALERT,
                     new Runnable() { public void run() { s.dismiss(); deleteRejects(); } });
         }
-        if (live && !store.opt("background"))
-            s.action(Icon.WIFI, "Start Send as you shoot", "The camera goes back to shooting and sends each new shot to this phone", Ui.TEXT,
-                    new Runnable() { public void run() { s.dismiss(); store.setOpt("sendAsShoot", true); startSendAsYouShoot(); } });
+        if (!store.opt("background"))
+            s.toggle("Send as you shoot", live ? "On: the camera goes back to shooting and sends each new shot to this phone"
+                            : "On: after you connect, the camera goes back to shooting and sends each new shot to this phone",
+                    store.opt("sendAsShoot"), new Page.Flip() {
+                        public void set(boolean on) {
+                            store.setOpt("sendAsShoot", on);
+                            if (on && live) { s.dismiss(); startSendAsYouShoot(); }
+                        }
+                    });
         if (store.opt("background"))
             s.action(Icon.WIFI, "Turn off Send as you shoot", "The phone stops listening and its hotspot. The camera's AlphaLink stops too", Ui.TEXT,
                     new Runnable() { public void run() { s.dismiss(); turnOffSendAsYouShoot(); } });

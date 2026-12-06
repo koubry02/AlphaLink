@@ -2,6 +2,11 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.25
+
+- **Send as you shoot switch in the camera menu** (tap the camera pill). Switched on while connected, it starts right away; otherwise it starts at the next connection.
+- **Centred labels** under the icons in the camera menu and the selection bar.
+
 ## 5.24
 
 - **Fixed: the camera hanging on the phone's hotspot** ("not responding", blank screen, power switch ignored). The camera waited for the hotspot to give it an address, and while it waited the camera's whole Wi-Fi hung. Now the phone gives the camera a fixed address on its hotspot, so it never has to ask, and the phone knows where to find it straight away.
