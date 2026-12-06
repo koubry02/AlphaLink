@@ -89,7 +89,7 @@ final class Pages {
         protected void build() {
             List<Cameras.Cam> cams = Cameras.all(a.store);
             LinearLayout g = group(null);
-            if (cams.isEmpty()) add(g, info("No camera yet", "Open AlphaLink on the camera, then tap this phone on its N mark"));
+            if (cams.isEmpty()) add(g, info("No camera yet", "With the camera on, tap this phone on its N mark"));
             java.text.DateFormat df = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM);
             for (final Cameras.Cam c : cams) {
                 boolean on = c.id.equals(Hub.liveCam) && a.link.isUp();
@@ -97,7 +97,7 @@ final class Pages {
                         + (c.lastSeen > 0 ? ", seen " + df.format(new java.util.Date(c.lastSeen)) : "");
                 add(g, action(c.label(), sub, new Runnable() { public void run() { new CameraPage(a, c.id, CamerasPage.this).show(); } }));
             }
-            note("To add a camera, open AlphaLink on it and tap this phone on its N mark.");
+            note("To add a camera, tap this phone on its N mark while AlphaLink is closed on it (the N mark is off while the app runs).");
         }
     }
 

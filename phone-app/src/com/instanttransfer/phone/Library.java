@@ -58,6 +58,27 @@ final class Library {
         } catch (Exception ignored) {}
     }
 
+    /** Forgets one shot from its camera's kept list (deleted from the phone and no longer on the card). */
+    static void forgetShot(Photo p) {
+        try {
+            File f = listFile(p.cam);
+            byte[] b = read(f);
+            if (b == null) return;
+            JSONObject root = new JSONObject(new String(b, "UTF-8"));
+            org.json.JSONArray arr = root.optJSONArray("photos"), keep = new org.json.JSONArray();
+            if (arr == null) return;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null && !(p.cam + "/" + o.optString("id")).equals(p.id)) keep.put(o);
+            }
+            root.put("photos", keep);
+            File tmp = new File(f.getParentFile(), "photos.tmp");
+            FileOutputStream o = new FileOutputStream(tmp);
+            try { o.write(root.toString().getBytes("UTF-8")); } finally { o.close(); }
+            tmp.renameTo(f);
+        } catch (Exception ignored) {}
+    }
+
     /** Where a camera's list is kept. */
     static File listFile(String cam) {
         return new File(dir(cam), "photos.json");

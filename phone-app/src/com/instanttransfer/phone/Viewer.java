@@ -437,7 +437,6 @@ public class Viewer implements ZoomImageView.Listener {
     /** Deletes this shot from the camera, after asking; the viewer moves on to the next one. */
     private void delete() {
         final Photo p = photo();
-        if (!a.thumbs.live(p)) { a.toast("Connect to the camera to delete from it"); return; }
         java.util.List<Photo> one = new java.util.ArrayList<Photo>();
         one.add(p);
         a.confirmDelete(one, new Runnable() {

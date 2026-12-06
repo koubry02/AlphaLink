@@ -10,6 +10,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.net.Uri;
+import android.provider.MediaStore;
 import android.nfc.NfcAdapter;
 import android.os.Bundle;
 import android.os.Handler;
@@ -145,6 +146,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         if (!handleNfc(getIntent())) {
             showGallery(); // the library is home; connecting is a state of it
             if (link.isLan()) onLinkUp(); // background mode already found the camera
+            else if (offline()) setConn(Ui.SECONDARY, "Working offline");
             else if (store.ssid() != null && store.opt("autoConnect") && !store.opt("background")) { quiet = true; connect(); }
             refreshGrid();
         }
@@ -176,7 +178,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         ui.postDelayed(new Runnable() { public void run() { if (visible) Culling.auto(MainActivity.this, all, stacks.values()); } }, 4000);
         if (store.opt("background")) bgTicker.run();
         // back in the app and not connected: connect by itself, no tap needed
-        if (!userDisconnected && !store.opt("background") && store.ssid() != null && store.opt("autoConnect") && !link.isUp() && !link.joining() && !link.isLan()) {
+        if (!userDisconnected && !offline() && !store.opt("background") && store.ssid() != null && store.opt("autoConnect") && !link.isUp() && !link.joining() && !link.isLan()) {
             quiet = true;
             connect();
         }
@@ -257,11 +259,34 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     // ---------------------------------------------------------------- connection
 
+    // ---------------------------------------------------------------- working offline
+
+    /** Working on the phone only: AlphaLink doesn't try to connect until you tap Connect. */
+    boolean offline() {
+        return "1".equals(store.str("offline"));
+    }
+
+    /** Stops joining and retrying, and stays that way (also next time the app opens) until Connect. */
+    void goOffline() {
+        store.setStr("offline", "1");
+        userDisconnected = true;
+        joinUntil = 0;
+        quiet = true;
+        stopPolling();
+        if (link.isUp() || link.joining()) link.disconnect();
+        show(gallery);
+        setConn(Ui.SECONDARY, "Working offline");
+        refreshGrid();
+        toast("Working offline: AlphaLink won't look for the camera. Tap Connect when you want it");
+    }
+
     void connect() {
         if (store.ssid() == null || store.password() == null) {
             askCredentials();
             return;
         }
+        if (quiet && offline()) return; // only a tap (or the camera's tag) connects while working offline
+        store.setStr("offline", null);
         userDisconnected = false;
         if (store.opt("background")) { // back to the camera's own Wi-Fi: Send as you shoot ends
             store.setOpt("background", false);
@@ -323,6 +348,8 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     private volatile String cameraVersion;
     private boolean warnedLow, warnedCritical;
 
+    private volatile long cardGen = -1;
+
     private void readStatus(String json) {
         try {
             JSONObject o = new JSONObject(json);
@@ -330,6 +357,8 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             cameraBattery = o.optInt("battery", -1);
             Hub.cameraBattery = cameraBattery;
             if (o.has("versionName")) cameraVersion = o.optString("versionName");
+            long g = o.optLong("gen", -1); // the card changed (shot taken or deleted on the camera): list it again
+            if (g >= 0) { if (cardGen >= 0 && g != cardGen) listedThisLink = false; cardGen = g; }
             reportCameraUpdate(o.optJSONObject("update"));
         } catch (Exception ignored) {}
         if (cameraBattery >= 0 && cameraBattery < 20 && !warnedLow) {
@@ -552,6 +581,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         stopPolling();
         polling = true;
         listedThisLink = false;
+        cardGen = -1;
         poller = new Thread(new Runnable() {
             public void run() {
                 while (polling) {
@@ -664,43 +694,160 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     }
 
     /** Deletes shots (JPG and RAW) from the camera's card after asking; after runs once they're gone. */
+    /**
+     * Delete: from the camera's card, from this phone, or both, depending on where the shots are.
+     * after runs once the shots have left the library (or the camera, for the viewer).
+     */
     void confirmDelete(List<Photo> shots, final Runnable after) {
-        final List<Photo> fromPhone = new ArrayList<Photo>(), rest = new ArrayList<Photo>();
-        for (Photo p : shots) (PhoneShots.is(p) ? fromPhone : rest).add(p);
-        if (!fromPhone.isEmpty()) {
-            final int n = fromPhone.size();
-            Page.ask(this, "Remove " + n + (n == 1 ? " picture" : " pictures") + " from AlphaLink?",
-                    "Only taken out of the library. The " + (n == 1 ? "file stays" : "files stay") + " on your phone as they are, and saved edits stay in your gallery.",
-                    "Remove", true, new Runnable() {
-                        public void run() {
-                            PhoneShots.remove(MainActivity.this, fromPhone);
-                            List<Photo> left = new ArrayList<Photo>();
-                            for (Photo p : all) if (!fromPhone.contains(p)) left.add(p);
-                            all = left;
-                            selected.clear();
-                            refreshGrid();
-                            if (after != null && rest.isEmpty()) after.run();
-                        }
-                    }, "Cancel", null);
-            if (rest.isEmpty()) return;
-            shots = rest;
+        final List<Photo> onCam = new ArrayList<Photo>(), onPhone = new ArrayList<Photo>();
+        int phonePics = 0;
+        for (Photo p : shots) {
+            if (thumbs.live(p)) onCam.add(p);
+            if (store.anyImported(p)) onPhone.add(p);
+            if (PhoneShots.is(p)) phonePics++;
         }
-        final List<Photo> picked = new ArrayList<Photo>();
+        final Sheet s = new Sheet(this);
+        int n = shots.size();
+        s.title("Delete " + n + (n == 1 ? " shot" : " shots"), null, null);
+        if (!onPhone.isEmpty())
+            s.action(Icon.PHONE, "From this phone", onPhone.size() + (onPhone.size() == 1 ? " shot" : " shots") + ": the files saved on the phone"
+                    + (phonePics > 0 ? ", your phone's own pictures included" : "") + ". Edited copies stay", Ui.ALERT, new Runnable() {
+                public void run() { s.dismiss(); askDeleteOnPhone(onPhone, after); }
+            });
+        if (!onCam.isEmpty())
+            s.action(Icon.CAMERA, "From the camera", onCam.size() + (onCam.size() == 1 ? " shot" : " shots") + " on its card", Ui.ALERT, new Runnable() {
+                public void run() { s.dismiss(); askDeleteOnCamera(onCam, after); }
+            });
+        if (!onCam.isEmpty() && !onPhone.isEmpty())
+            s.action(Icon.DELETE, "From both", "The camera's card and this phone", Ui.ALERT, new Runnable() {
+                public void run() {
+                    s.dismiss();
+                    Page.ask(MainActivity.this, "Delete from the camera and this phone?", "Gone from both. This can't be undone. Edited copies stay in your gallery.",
+                            "Delete", true, new Runnable() { public void run() { deleteOnCamera(onCam); deleteOnPhone(onPhone, after); } }, "Cancel", null);
+                }
+            });
+        // Shots not on the card (or phone pictures): AlphaLink can just forget them, files untouched.
+        final List<Photo> off = new ArrayList<Photo>();
+        for (Photo p : shots) if (PhoneShots.is(p) || !thumbs.live(p)) off.add(p);
+        if (!off.isEmpty()) {
+            String what = onPhone.isEmpty() && onCam.isEmpty()
+                    ? "Not on the camera's card and not saved on this phone: AlphaLink only remembers " + (off.size() == 1 ? "it" : "them")
+                    : (phonePics > 0 ? "Your phone's own pictures stay where they are" : "Saved files stay on this phone");
+            s.action(Icon.CLOSE, "Take out of AlphaLink", what, Ui.TEXT, new Runnable() {
+                public void run() {
+                    s.dismiss();
+                    List<Photo> pics = new ArrayList<Photo>();
+                    for (Photo p : off) if (PhoneShots.is(p)) pics.add(p);
+                    if (!pics.isEmpty()) PhoneShots.remove(MainActivity.this, pics);
+                    dropFromLibrary(off);
+                    toast(off.size() + (off.size() == 1 ? " shot" : " shots") + " taken out of AlphaLink");
+                    if (after != null) after.run();
+                }
+            });
+        }
+        s.show();
+    }
+
+    private void askDeleteOnCamera(final List<Photo> picked, final Runnable after) {
         int notOnPhone = 0;
-        for (Photo p : shots)
-            if (thumbs.live(p)) {
-                picked.add(p);
-                if (!store.isPhotoImported(p)) notOnPhone++;
-            }
-        if (!link.isUp() || picked.isEmpty()) {
-            toast("Connect to " + cameraLabel() + " to delete from it");
-            return;
-        }
+        for (Photo p : picked) if (!store.isPhotoImported(p)) notOnPhone++;
         String msg = "The files are removed from the camera's card. This can't be undone.";
         if (notOnPhone > 0)
             msg += "\n\n" + notOnPhone + (notOnPhone == 1 ? " of them isn't" : " of them aren't") + " on this phone yet.";
         Page.ask(this, "Delete " + picked.size() + (picked.size() == 1 ? " shot" : " shots") + " from the camera?", msg,
                 "Delete", true, new Runnable() { public void run() { deleteOnCamera(picked); if (after != null) after.run(); } }, "Cancel", null);
+    }
+
+    private void askDeleteOnPhone(final List<Photo> picked, final Runnable after) {
+        int onCard = 0;
+        for (Photo p : picked) if (thumbs.live(p) || (!p.gone && !PhoneShots.is(p) && link.isUp())) onCard++;
+        String msg = "The JPG and RAW files AlphaLink saved are deleted from this phone. Edited copies stay in your gallery."
+                + (onCard > 0 ? "\n\nStill on the camera's card, so you can get them again." : "\n\nNot on the camera's card any more: this can't be undone.");
+        Page.ask(this, "Delete " + picked.size() + (picked.size() == 1 ? " shot" : " shots") + " from this phone?", msg,
+                "Delete", true, new Runnable() { public void run() { deleteOnPhone(picked, after); } }, "Cancel", null);
+    }
+
+    // phone deletes Android asks about (files AlphaLink didn't make, or from before a reinstall)
+    private static final int REQ_DELETE = 44;
+    private List<Photo> deletePending;
+    private Runnable deleteAfter;
+
+    /** Deletes the phone's files of these shots: AlphaLink's own at once, the rest after Android asks. */
+    private void deleteOnPhone(final List<Photo> picked, final Runnable after) {
+        selected.clear();
+        new Thread(new Runnable() {
+            public void run() {
+                final ArrayList<Uri> ask = new ArrayList<Uri>();
+                for (Photo p : picked)
+                    for (String ext : new String[] { "JPG", "ARW" }) {
+                        Uri u = store.importedUri(p.id + "." + ext);
+                        if (u == null) continue;
+                        Uri m = u;
+                        if (PhoneShots.is(p)) try { // a picked document: its MediaStore entry, which can be deleted
+                            if (android.provider.DocumentsContract.isDocumentUri(MainActivity.this, u)) m = MediaStore.getMediaUri(MainActivity.this, u);
+                        } catch (Exception ignored) {}
+                        if (m == null) { ask.add(u); continue; }
+                        try {
+                            if (getContentResolver().delete(m, null, null) > 0 || !thumbs.exists(u)) store.forgetImported(p.id + "." + ext);
+                            else ask.add(m);
+                        } catch (SecurityException e) {
+                            ask.add(m);
+                        } catch (Exception e) {
+                            if (!thumbs.exists(u)) store.forgetImported(p.id + "." + ext); // already gone
+                        }
+                    }
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (!ask.isEmpty()) {
+                            try { // Android's own "Allow AlphaLink to delete?" for files it doesn't own
+                                android.app.PendingIntent pi = MediaStore.createDeleteRequest(getContentResolver(), ask);
+                                deletePending = picked;
+                                deleteAfter = after;
+                                startIntentSenderForResult(pi.getIntentSender(), REQ_DELETE, null, 0, 0, 0);
+                                return;
+                            } catch (Exception e) {
+                                toast("Couldn't delete " + ask.size() + (ask.size() == 1 ? " file" : " files") + ": " + e.getMessage());
+                            }
+                        }
+                        phoneDeleted(picked, after);
+                    }
+                });
+            }
+        }, "delete-phone").start();
+    }
+
+    /** After deleting on the phone: forget what's gone, take shots that are nowhere now out of the library. */
+    private void phoneDeleted(List<Photo> picked, Runnable after) {
+        List<Photo> nowhere = new ArrayList<Photo>();
+        int files = 0;
+        for (Photo p : picked) {
+            for (String ext : new String[] { "JPG", "ARW" }) {
+                Uri u = store.importedUri(p.id + "." + ext);
+                if (u != null && !thumbs.exists(u)) store.forgetImported(p.id + "." + ext);
+                if (u != null && !store.isImported(p.id + "." + ext)) files++;
+            }
+            if (!store.anyImported(p) && (p.gone || PhoneShots.is(p))) nowhere.add(p); // still on the card: stays, to get again
+        }
+        List<Photo> pics = new ArrayList<Photo>();
+        for (Photo p : nowhere) if (PhoneShots.is(p)) pics.add(p);
+        if (!pics.isEmpty()) PhoneShots.remove(this, pics);
+        dropFromLibrary(nowhere);
+        toast(files == 0 ? "Nothing deleted" : files + (files == 1 ? " file" : " files") + " deleted from this phone");
+        if (viewer != null) viewer.refresh();
+        if (after != null && !nowhere.isEmpty()) after.run();
+    }
+
+    /** Takes shots out of the library (and the camera's remembered list), now. */
+    private void dropFromLibrary(List<Photo> gone) {
+        if (gone.isEmpty()) { refreshGrid(); return; }
+        Set<String> ids = new HashSet<String>();
+        for (Photo p : gone) ids.add(p.id);
+        List<Photo> left = new ArrayList<Photo>();
+        for (Photo p : all) if (!ids.contains(p.id)) left.add(p);
+        all = left;
+        for (Photo p : gone) if (!PhoneShots.is(p)) Library.forgetShot(p);
+        selected.clear();
+        refreshGrid();
     }
 
     private void deleteOnCamera(final List<Photo> picked) {
@@ -1075,7 +1222,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         h.setText("Tap your phone on the camera");
         card.addView(h);
         TextView s = Ui.text(this, 14, Ui.SECONDARY, false);
-        s.setText("Start AlphaLink on the camera, then hold the middle of this phone's back against its N mark. AlphaLink connects and shows the card here.");
+        s.setText("With the camera on, hold the middle of this phone's back against its N mark: AlphaLink starts on both. If AlphaLink is already open on the camera, its N mark is off: just open AlphaLink here and it connects by itself.");
         s.setLineSpacing(0, 1.3f);
         s.setPadding(0, dp(8), 0, 0);
         card.addView(s);
@@ -1134,6 +1281,10 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             }
         });
         act.addView(cancel, Ui.lp(Ui.MATCH, Ui.WRAP));
+        TextView off = Ui.link(this, "Work offline: stop trying to connect", Ui.SECONDARY);
+        off.setGravity(Gravity.CENTER);
+        off.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { goOffline(); } });
+        act.addView(off, Ui.lp(Ui.MATCH, Ui.WRAP));
         col.addView(act);
         return col;
     }
@@ -2500,6 +2651,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     private String pillLabel() {
         if (store.ssid() == null && Cameras.all(store).isEmpty()) return "No camera yet";
         String cam = cameraLabel();
+        if (offline() && !link.isUp()) return cam + " · offline";
         if (store.opt("background") && !(link.isUp() && !link.isLan()))
             return cam + (Hub.bgFound ? " · sending as you shoot" + (Hub.bgSaved > 0 ? " · " + Hub.bgSaved + " saved" : "")
                     : " · Send as you shoot, waiting");
@@ -2787,7 +2939,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         Ui.Dot dot = new Ui.Dot(this, connColor);
         st.addView(dot, Ui.lp(dp(7), dp(7)));
         TextView stText = Ui.text(this, 13, Ui.SECONDARY, false);
-        stText.setText(known ? connFull : "Open AlphaLink on the camera and tap this phone on its N mark");
+        stText.setText(known ? connFull : "Tap this phone on the camera's N mark");
         stText.setPadding(dp(6), 0, 0, 0);
         st.addView(stText, Ui.weight(1));
         texts.addView(st);
@@ -2808,7 +2960,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             how.setPadding(dp(16), dp(16), dp(16), dp(16));
             how.addView(new TapIllustration(this), Ui.lp(dp(60), dp(60)));
             TextView t = Ui.text(this, 14, 0xFFC9CDD2, false);
-            t.setText("Open AlphaLink on the camera, then hold this phone's back on its N mark.");
+            t.setText("With AlphaLink closed on the camera, hold this phone's back on its N mark. Already open there? Its N mark is off: tap Connect instead.");
             t.setLineSpacing(0, 1.3f);
             t.setPadding(dp(14), 0, 0, 0);
             how.addView(t, Ui.weight(1));
@@ -2865,8 +3017,14 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         tiles.addView(tile(Icon.CAMERAS, "All cameras", new Runnable() { public void run() { s.dismiss(); showCameras(); } }), tileLp(true));
         s.add(tiles);
 
-        if (live) s.secondary("Disconnect", new Runnable() { public void run() { s.dismiss(); disconnectCamera(); } });
-        else if (known) s.primary(linkBusy() ? "Connecting…" : "Connect", new Runnable() { public void run() { s.dismiss(); quiet = false; attempts = 0; joinUntil = System.currentTimeMillis() + JOIN_WINDOW_MS; connect(); } });
+        if (live) {
+            s.secondary("Disconnect", new Runnable() { public void run() { s.dismiss(); disconnectCamera(); } });
+            s.secondary("Disconnect and work offline", new Runnable() { public void run() { s.dismiss(); disconnectCamera(); goOffline(); } });
+        }
+        else if (known) {
+            s.primary(linkBusy() ? "Connecting…" : "Connect", new Runnable() { public void run() { s.dismiss(); quiet = false; attempts = 0; joinUntil = System.currentTimeMillis() + JOIN_WINDOW_MS; connect(); } });
+            if (!offline()) s.secondary("Work offline", new Runnable() { public void run() { s.dismiss(); goOffline(); } });
+        }
         else s.primary("Enter Wi-Fi details", new Runnable() { public void run() { s.dismiss(); askCredentials(); } });
         s.show();
         return s;
@@ -3075,7 +3233,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     /** After Send as you shoot: connect the usual way, once the phone's hotspot has closed. */
     private void backToNormal() {
-        if (!visible || store.ssid() == null || !store.opt("autoConnect") || link.isUp() || link.joining()) return;
+        if (!visible || offline() || store.ssid() == null || !store.opt("autoConnect") || link.isUp() || link.joining()) return;
         ui.postDelayed(new Runnable() {
             public void run() {
                 if (!visible || link.isUp() || link.joining() || store.opt("background")) return;
@@ -3383,6 +3541,21 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_DELETE) {
+            List<Photo> picked = deletePending;
+            Runnable after = deleteAfter;
+            deletePending = null;
+            deleteAfter = null;
+            if (picked != null) {
+                if (res == RESULT_OK) for (Photo p : picked) // Android deleted them
+                    for (String ext : new String[] { "JPG", "ARW" }) {
+                        Uri u = store.importedUri(p.id + "." + ext);
+                        if (u != null && (PhoneShots.is(p) || !thumbs.exists(u))) store.forgetImported(p.id + "." + ext);
+                    }
+                phoneDeleted(picked, after);
+            }
+            return;
+        }
         if (req == PhoneShots.REQ) {
             if (res != RESULT_OK || data == null) return;
             final Intent d = data;

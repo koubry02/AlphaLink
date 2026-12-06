@@ -77,6 +77,7 @@ Sony closed its app store, but the camera can still install apps with community 
 ## Use it
 
 1. With the camera on, hold the middle of the phone's back against the camera's **N mark**. AlphaLink opens on the camera and on the phone.
+   The N mark only answers while no camera app is open. If AlphaLink is already running on the camera, just open AlphaLink on the phone: it connects by itself.
 2. The first time, Android asks to connect to the camera's Wi-Fi. Accept.
 3. That's it: the card appears on the phone.
 4. Browse, then tap **Get** for everything new, or long-press to pick shots.

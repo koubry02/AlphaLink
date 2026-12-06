@@ -806,7 +806,7 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                 else if (everConnected)
                     screen.setStatus(StatusScreen.WAIT, "Phone disconnected");
                 else
-                    screen.setStatus(StatusScreen.WAIT, "Ready. Tap your phone on the N mark");
+                    screen.setStatus(StatusScreen.WAIT, "Ready. Open AlphaLink on the phone");
                 screen.setWifi(groupUp ? ssid : "", key);
                 if (phoneConnected && sending != null)
                     screen.setActivity("Sending " + sending + "   " + Math.round(Math.max(0, sendProgress) * 100) + "%", sendProgress);
