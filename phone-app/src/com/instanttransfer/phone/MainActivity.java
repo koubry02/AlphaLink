@@ -171,6 +171,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                     0x02000000 /* FLAG_MUTABLE: NFC fills in the tag */);
             nfc.enableForegroundDispatch(this, pi, null, null);
         }
+        if (store.opt("background")) bgTicker.run();
         // back in the app and not connected: connect by itself, no tap needed
         if (!userDisconnected && !store.opt("background") && store.ssid() != null && store.opt("autoConnect") && !link.isUp() && !link.joining() && !link.isLan()) {
             quiet = true;
@@ -183,6 +184,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     protected void onPause() {
         super.onPause();
         visible = false;
+        ui.removeCallbacks(bgTicker);
         if (!TrackService.running()) Geo.stop(this);
         NfcAdapter nfc = NfcAdapter.getDefaultAdapter(this);
         if (nfc != null)
@@ -236,6 +238,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                         attempts = 0; // a tap means the camera is right here: start again from the first try
                         if (store.ssid() != null) {
                             userDisconnected = false;
+                            joinUntil = System.currentTimeMillis() + JOIN_WINDOW_MS; // the camera needs a few seconds to open its Wi-Fi
                             connect();
                         } else {
                             showGallery();
@@ -259,8 +262,15 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         if (store.opt("background")) { // back to the camera's own Wi-Fi: Send as you shoot ends
             store.setOpt("background", false);
             BackgroundService.apply(this);
+            boolean hadHotspot = Hotspot.on();
             Hotspot.stop();
             handingOver = false;
+            Hub.bgFound = false;
+            if (hadHotspot) { // Wi-Fi needs a moment to close the hotspot before it can join the camera
+                setConn(Ui.MARKER, "Closing the phone's hotspot, then joining " + cameraLabel());
+                ui.postDelayed(new Runnable() { public void run() { if (!userDisconnected && !link.isUp()) connect(); } }, 2000);
+                return;
+            }
         }
         boolean prefix = attempts % 2 == 1; // every other try: accept any DIRECT-... network
         attempts++;
@@ -268,13 +278,17 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         joiningTitle.setText("Joining " + cameraLabel());
         if (!quiet && !link.isUp() && !everListed && error.getVisibility() != View.VISIBLE)
             show(joining);
-        setConn(Ui.SECONDARY, "Joining " + cameraLabel());
+        long left = (joinUntil - System.currentTimeMillis()) / 1000;
+        setConn(Ui.MARKER, "Joining " + cameraLabel() + (attempts > 1 ? ", try " + attempts : "")
+                + (left > 0 ? ". Keeps trying for " + left + " s" : "") + (lastLinkError != null ? ". Last try: " + lastLinkError : ""));
         link.connect(store.ssid(), store.password(), prefix, this);
     }
 
     public void onLinkUp() {
         quiet = false;
         attempts = 0;
+        joinUntil = 0;
+        lastLinkError = null;
         pollFails = 0;
         importer.linkChanged();
         setConn(Ui.OK, connectedText());
@@ -392,6 +406,16 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (userDisconnected || store.opt("background"))
             return;
+        lastLinkError = reason;
+        if (System.currentTimeMillis() < joinUntil && store.ssid() != null) { // just tapped or asked: keep at it
+            setConn(Ui.MARKER, "Joining " + cameraLabel() + ", trying again" + (reason != null ? ". Last try: " + reason : ""));
+            ui.postDelayed(new Runnable() {
+                public void run() {
+                    if (!userDisconnected && !link.isUp() && !link.joining()) connect();
+                }
+            }, 1500);
+            return;
+        }
         if (attempts >= 6 && (everListed || quiet)) { // not around: keep looking, slowly, while the app is open
             setConn(Ui.SECONDARY, cameraLabel() + " not found. Looking again; open AlphaLink on the camera");
             refreshGrid();
@@ -657,9 +681,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             Cameras.Cam c = Cameras.current(store);
             int waiting = 0;
             if (c != null) for (Photo p : all) if (c.id.equals(p.cam) && !store.isPhotoImported(p)) waiting++;
+            if (store.opt("background")) { turnOffSendAsYouShoot(); return; }
             getAfterConnect = waiting > 0;
             quiet = false;
             attempts = 0;
+            joinUntil = System.currentTimeMillis() + JOIN_WINDOW_MS;
             connect();
         } else {
             int n = 0;
@@ -2277,6 +2303,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         if (queued > 0) {
             primaryBtn.setText(sheet.dockLabel());
             Ui.setPrimaryEnabled(primaryBtn, true);
+        } else if (!link.isUp() && store.opt("background")) {
+            primaryBtn.setText("Turn off Send as you shoot");
+            Ui.setPrimaryEnabled(primaryBtn, true);
         } else if (!link.isUp()) {
             int waiting = 0;
             Cameras.Cam c = Cameras.current(store);
@@ -2295,6 +2324,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     private String pillLabel() {
         if (store.ssid() == null && Cameras.all(store).isEmpty()) return "No camera yet";
         String cam = cameraLabel();
+        if (store.opt("background") && !(link.isUp() && !link.isLan()))
+            return cam + (Hub.bgFound ? " · sending as you shoot" + (Hub.bgSaved > 0 ? " · " + Hub.bgSaved + " saved" : "")
+                    : " · Send as you shoot, waiting");
         if (link.isUp() && connColor == Ui.OK) return cam + (cameraBattery >= 0 ? " · " + cameraBattery + "%" : " · connected");
         if (connColor == Ui.MARKER) {
             int colon = connFull.indexOf(':');
@@ -2622,6 +2654,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             if (rejects > 0) s.action(Icon.DELETE, "Delete " + rejects + (rejects == 1 ? " reject" : " rejects"), "From the camera's card. Asks first", Ui.ALERT,
                     new Runnable() { public void run() { s.dismiss(); deleteRejects(); } });
         }
+        if (store.opt("background"))
+            s.action(Icon.WIFI, "Turn off Send as you shoot", "The phone stops listening and its hotspot. The camera's AlphaLink stops too", Ui.TEXT,
+                    new Runnable() { public void run() { s.dismiss(); turnOffSendAsYouShoot(); } });
         if (store.opt("location"))
             s.toggle("Record location", "For shots taken while AlphaLink is closed. Stops after 6 hours", TrackService.running(), new Page.Flip() {
                 public void set(boolean on) { if (on != TrackService.running()) toggleTrack(); }
@@ -2641,7 +2676,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         s.add(tiles);
 
         if (live) s.secondary("Disconnect", new Runnable() { public void run() { s.dismiss(); disconnectCamera(); } });
-        else if (known) s.primary(linkBusy() ? "Connecting…" : "Connect", new Runnable() { public void run() { s.dismiss(); quiet = false; attempts = 0; connect(); } });
+        else if (known) s.primary(linkBusy() ? "Connecting…" : "Connect", new Runnable() { public void run() { s.dismiss(); quiet = false; attempts = 0; joinUntil = System.currentTimeMillis() + JOIN_WINDOW_MS; connect(); } });
         else s.primary("Enter Wi-Fi details", new Runnable() { public void run() { s.dismiss(); askCredentials(); } });
         s.show();
         return s;
@@ -2816,6 +2851,55 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     // ---------------------------------------------------------------- send as you shoot
 
     private boolean handingOver;
+    private static final long JOIN_WINDOW_MS = 45000;
+    private long joinUntil;
+    private String lastLinkError;
+    private long bgListSeen;
+
+    /** While Send as you shoot is on: the pill follows the background service, and new shots appear. */
+    private final Runnable bgTicker = new Runnable() {
+        public void run() {
+            ui.removeCallbacks(this);
+            if (!store.opt("background")) {
+                if (connFull != null && connFull.startsWith("Send as you shoot")) {
+                    setConn(Ui.SECONDARY, "Send as you shoot ended");
+                    refreshGrid();
+                }
+                return;
+            }
+            String text = "Send as you shoot: " + Hub.bgState + (Hub.bgSaved > 0 ? ". " + Hub.bgSaved + (Hub.bgSaved == 1 ? " file" : " files") + " saved" : "");
+            setConn(Hub.bgFound ? Ui.OK : Ui.MARKER, text);
+            if (Hub.bgListAt != bgListSeen) {
+                bgListSeen = Hub.bgListAt;
+                all = Library.loadAll(store);
+                refreshGrid();
+            }
+            if (visible) ui.postDelayed(this, 2000);
+        }
+    };
+
+    private void turnOffSendAsYouShoot() {
+        final String cam = link.isLan() ? link.host() : null;
+        store.setOpt("background", false);
+        if (cam != null) new Thread(new Runnable() { // the camera's AlphaLink stops and turns its Wi-Fi off
+            public void run() {
+                try {
+                    java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL("http://" + cam + ":8080/api/stop").openConnection();
+                    c.setConnectTimeout(2000);
+                    c.setReadTimeout(3000);
+                    c.getInputStream().close();
+                } catch (Exception ignored) {}
+            }
+        }, "stop-camera").start();
+        BackgroundService.apply(this);
+        Hotspot.stop();
+        handingOver = false;
+        userDisconnected = true;
+        Hub.bgFound = false;
+        setConn(Ui.SECONDARY, "Not connected");
+        toast("Send as you shoot is off");
+        refreshGrid();
+    }
 
     /**
      * Send as you shoot: gives the camera a network to join (the phone's own hotspot, made on the
@@ -2874,7 +2958,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                         Hub.liveCam = null;
                         store.setOpt("background", true);
                         BackgroundService.apply(MainActivity.this);
-                        setConn(Ui.OK, "Send as you shoot: new shots come by themselves");
+                        Hub.bgState = "Waiting for the camera to join " + (hotspot ? "this phone's hotspot" : ss);
+                        Hub.bgFound = false;
+                        bgTicker.run();
                         toast(cameraLabel() + " is joining " + (hotspot ? "this phone" : ss) + ". Shoot away");
                         refreshGrid();
                     }

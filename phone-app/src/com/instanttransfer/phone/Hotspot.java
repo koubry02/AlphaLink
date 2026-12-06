@@ -20,6 +20,9 @@ final class Hotspot {
 
     static boolean on() { return reservation != null; }
 
+    /** The hotspot's name while it runs, else null. */
+    static String name() { return reservation != null ? ssid : null; }
+
     static void start(Context c, final Done d) {
         if (reservation != null) { d.done(ssid, pass, null); return; }
         WifiManager wm = (WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);

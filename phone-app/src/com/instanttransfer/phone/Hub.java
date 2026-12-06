@@ -21,6 +21,12 @@ final class Hub {
     /** The user chose to go on below 10%. */
     static volatile boolean ignoreLowBattery;
 
+    // Send as you shoot, as the background service sees it (shown in the app's camera pill)
+    static volatile String bgState = "Waiting for the camera";
+    static volatile boolean bgFound;
+    static volatile int bgSaved;
+    static volatile long bgListAt; // when the service last saved the camera's shot list
+
     /** Under 20%: one file at a time, nothing loaded ahead. */
     static boolean lowBattery() { return cameraBattery >= 0 && cameraBattery < 20; }
     /** Under 10%: the file in flight finishes, nothing new starts unless the user says so. */

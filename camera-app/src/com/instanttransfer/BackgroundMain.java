@@ -144,6 +144,14 @@ public final class BackgroundMain {
             Object binder = sm.getMethod("getService", String.class).invoke(null, "wifi");
             Class<?> stub = Class.forName("android.net.wifi.IWifiManager$Stub");
             Object wm = stub.getMethod("asInterface", android.os.IBinder.class).invoke(null, binder);
+            try { // as the camera's own direct mode expects: no saved network left enabled to chase (the phone's hotspot is gone)
+                java.util.List<?> nets = (java.util.List<?>) wm.getClass().getMethod("getConfiguredNetworks").invoke(wm);
+                if (nets != null) for (Object n : nets)
+                    wm.getClass().getMethod("disableNetwork", int.class).invoke(wm, ((android.net.wifi.WifiConfiguration) n).networkId);
+                wm.getClass().getMethod("saveConfiguration").invoke(wm);
+            } catch (Throwable t) {
+                Log.e("Background: couldn't disable saved networks", t);
+            }
             wm.getClass().getMethod("setWifiEnabled", boolean.class).invoke(wm, false);
             Log.i("Background: Wi-Fi off");
         } catch (Throwable t) {

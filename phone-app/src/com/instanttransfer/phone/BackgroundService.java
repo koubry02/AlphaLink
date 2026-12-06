@@ -90,6 +90,9 @@ public class BackgroundService extends Service implements Importer.Listener {
         }
         if (!running) {
             running = true;
+            saved = 0;
+            Hub.bgSaved = 0;
+            Hub.bgState = "Waiting for the camera on " + network();
             Hub.listen(this);
             WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
             lock = wm.createMulticastLock("alphalink-beacon"); // keeps broadcast beacons coming with the screen off
@@ -108,6 +111,7 @@ public class BackgroundService extends Service implements Importer.Listener {
     @Override
     public void onDestroy() {
         running = false;
+        Hub.bgFound = false;
         Hub.unlisten(this);
         if (worker != null) worker.interrupt();
         if (lock != null && lock.isHeld()) lock.release();
@@ -127,45 +131,116 @@ public class BackgroundService extends Service implements Importer.Listener {
             s.bind(new InetSocketAddress(BEACON_PORT));
             s.setSoTimeout(3000);
         } catch (Exception e) {
-            update("Can't listen for the camera: " + e.getMessage());
+            s = null; // no beacons: the network search below still finds it
         }
         byte[] buf = new byte[256];
+        long since = System.currentTimeMillis(), lastSearch = 0;
+        Hub.bgFound = false;
         while (running) {
-            String ip = null;
+            String ip = null, how = null;
             if (s != null) {
                 try {
                     DatagramPacket p = new DatagramPacket(buf, buf.length);
                     s.receive(p);
-                    if (new String(p.getData(), 0, p.getLength(), "UTF-8").startsWith("ALPHALINK "))
+                    if (new String(p.getData(), 0, p.getLength(), "UTF-8").startsWith("ALPHALINK ")) {
                         ip = p.getAddress().getHostAddress();
+                        how = "heard";
+                    }
                 } catch (SocketTimeoutException e) {
-                    // nothing heard: try the last address below
+                    // nothing heard: try the last address and a search below
                 } catch (Exception e) {
                     sleep(2000);
                 }
-            }
+            } else sleep(3000);
             if (ip == null) {
                 String last = Hub.store.str("bgHost");
-                if (last != null && answers(last)) ip = last;
+                if (last != null && answers(last)) { ip = last; how = "last"; }
+            }
+            long now = System.currentTimeMillis();
+            if (ip == null && now - lastSearch > 10000) { // no beacon came through: ask every address nearby
+                lastSearch = now;
+                ip = search();
+                how = "search";
             }
             if (ip == null) {
-                update("Looking for the camera");
+                long secs = (now - since) / 1000;
+                update("Waiting for the camera on " + network() + (secs >= 20 ? ", nothing heard for " + secs + " s" : ""));
+                continue;
+            }
+            if (!"search".equals(how) && !"last".equals(how) && !answers(ip)) {
+                update("Heard the camera at " + ip + " but it doesn't answer. Is Local network allowed for AlphaLink?");
+                sleep(3000);
                 continue;
             }
             Hub.store.setStr("bgHost", ip);
             Hub.link.useLan(ip);
             Hub.importer.linkChanged();
-            update("Connected to the camera");
-            session();
-            if (running) update("Camera gone. Looking for it");
+            Hub.bgFound = true;
+            update("Camera connected on " + network() + ". New shots come by themselves");
+            String why = session();
+            Hub.bgFound = false;
+            if (Hub.link.isLan()) Hub.link.leaveLan();
+            since = System.currentTimeMillis();
+            if (running) update("Camera gone" + (why != null ? " (" + why + ")" : "") + ". Waiting for it on " + network());
         }
         if (s != null) s.close();
     }
 
+    /** The network the camera was sent to, in words. */
+    private static String network() {
+        if ("home".equals(Hub.store.str("bgNet"))) {
+            String h = Hub.store.str("homeSsid");
+            return h != null ? h : "your Wi-Fi";
+        }
+        String n = Hotspot.name();
+        return n != null ? "this phone's hotspot " + n : "this phone's hotspot";
+    }
+
+    /**
+     * Asks every address on the phone's Wi-Fi and hotspot networks (their /24) for AlphaLink,
+     * many at once with short timeouts: a few seconds in all. For when beacons don't get through.
+     */
+    private String search() {
+        final java.util.List<String> hosts = new java.util.ArrayList<String>();
+        try {
+            for (java.net.NetworkInterface ni : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+                String n = ni.getName().toLowerCase(java.util.Locale.US);
+                if (!ni.isUp() || ni.isLoopback() || !(n.contains("wlan") || n.startsWith("ap") || n.contains("wifi") || n.contains("softap")))
+                    continue;
+                for (java.net.InetAddress a : java.util.Collections.list(ni.getInetAddresses())) {
+                    if (!(a instanceof java.net.Inet4Address) || !a.isSiteLocalAddress()) continue;
+                    byte[] b = a.getAddress();
+                    String base = (b[0] & 255) + "." + (b[1] & 255) + "." + (b[2] & 255) + ".";
+                    for (int i = 1; i < 255; i++) if (i != (b[3] & 255)) hosts.add(base + i);
+                }
+            }
+        } catch (Exception ignored) {}
+        if (hosts.isEmpty()) return null;
+        final String[] found = new String[1];
+        final java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
+        Thread[] ts = new Thread[48];
+        for (int t = 0; t < ts.length; t++) {
+            ts[t] = new Thread(new Runnable() {
+                public void run() {
+                    int i;
+                    while (found[0] == null && running && (i = next.getAndIncrement()) < hosts.size())
+                        if (answers(hosts.get(i), 350)) synchronized (found) { if (found[0] == null) found[0] = hosts.get(i); }
+                }
+            }, "search");
+            ts[t].start();
+        }
+        for (Thread t : ts) try { t.join(); } catch (InterruptedException ignored) {}
+        return found[0];
+    }
+
     private boolean answers(String ip) {
+        return answers(ip, 800);
+    }
+
+    private boolean answers(String ip, int connectMs) {
         try {
             java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL("http://" + ip + ":8080/api/info").openConnection();
-            c.setConnectTimeout(800);
+            c.setConnectTimeout(connectMs);
             c.setReadTimeout(1500);
             String body = new String(CameraLink.readAll(c.getInputStream()), "UTF-8");
             return body.contains("\"background\"");
@@ -176,32 +251,43 @@ public class BackgroundService extends Service implements Importer.Listener {
 
     // ---------------------------------------------------------------- receiving
 
-    /** Waits for new shots until the camera stops answering. */
-    private void session() {
+    /** Waits for new shots until the camera stops answering. Returns why it ended. */
+    private String session() {
         Set<String> known = new HashSet<String>();
         long gen;
+        String cam = Hub.store.cameraId();
         try {
-            JSONObject root = new JSONObject(new String(Hub.link.get("/api/photos", 20000), "UTF-8"));
+            byte[] b = Hub.link.get("/api/photos", 20000);
+            Library.saveList(cam, b);
+            Hub.bgListAt = System.currentTimeMillis();
+            JSONObject root = new JSONObject(new String(b, "UTF-8"));
             gen = root.optLong("gen", -1);
-            List<Photo> list = Photo.parseList(root, Hub.store.cameraId());
+            List<Photo> list = Photo.parseList(root, cam);
             for (Photo p : list) known.add(p.id);
             catchUp(list);
         } catch (Exception e) {
-            return;
+            return "couldn't read its shots: " + e.getMessage();
         }
         int fails = 0;
         while (running) {
             try {
-                JSONObject root = new JSONObject(new String(Hub.link.get("/api/wait?gen=" + gen, 35000), "UTF-8"));
-                gen = root.optLong("gen", gen);
-                for (Photo p : Photo.parseList(root, Hub.store.cameraId()))
+                byte[] b = Hub.link.get("/api/wait?gen=" + gen, 35000);
+                JSONObject root = new JSONObject(new String(b, "UTF-8"));
+                long g = root.optLong("gen", gen);
+                if (g != gen) {
+                    Library.saveList(cam, b);
+                    Hub.bgListAt = System.currentTimeMillis();
+                }
+                gen = g;
+                for (Photo p : Photo.parseList(root, cam))
                     if (known.add(p.id)) queue(p);
                 fails = 0;
             } catch (Exception e) {
-                if (++fails >= 3) return;
+                if (++fails >= 3) return e.getMessage();
                 sleep(1500);
             }
         }
+        return null;
     }
 
     /** Shots taken while nothing was listening: everything newer than the newest one already saved. */
@@ -228,6 +314,8 @@ public class BackgroundService extends Service implements Importer.Listener {
 
     public void onImported(Importer.Job job, Uri uri) {
         saved++;
+        Hub.bgSaved = saved;
+        update(Hub.link.isLan() ? "Camera connected on " + network() + ". New shots come by themselves" : state);
     }
 
     public void onFailed(Importer.Job job, String reason) {
@@ -235,13 +323,14 @@ public class BackgroundService extends Service implements Importer.Listener {
     }
 
     public void onIdle() {
-        update(Hub.link.isLan() ? "Connected to the camera" : "Looking for the camera");
+        if (Hub.link.isLan()) update("Camera connected on " + network() + ". New shots come by themselves");
     }
 
     // ---------------------------------------------------------------- notification
 
     private void update(String s) {
         state = s;
+        Hub.bgState = s;
         try {
             ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(NOTE_ID, build());
         } catch (Exception ignored) {}
