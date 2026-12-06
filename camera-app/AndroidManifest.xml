@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.instanttransfer.camera"
-    android:versionCode="55"
-    android:versionName="5.33">
+    android:versionCode="56"
+    android:versionName="5.34">
 
     <uses-sdk android:minSdkVersion="10" android:targetSdkVersion="10" />
 
@@ -28,6 +28,7 @@
             <intent-filter>
                 <action android:name="com.instanttransfer.STATIC_IP_OFF" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.ACTION_SHUTDOWN" />
             </intent-filter>
         </receiver>
 

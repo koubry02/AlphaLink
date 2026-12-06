@@ -12,6 +12,10 @@ import android.content.Intent;
 public class StaticIpOff extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (Intent.ACTION_SHUTDOWN.equals(intent.getAction())) {
+            Background.stop(true); // switching off: the background part says bye, so the phone goes back to normal at once
+            return;
+        }
         try {
             android.provider.Settings.System.putInt(context.getContentResolver(), android.provider.Settings.System.WIFI_USE_STATIC_IP, 0);
             Log.i("Fixed address off");

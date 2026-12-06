@@ -42,11 +42,25 @@ public class BackgroundService extends Service implements Importer.Listener {
     /** Nothing from the camera this long: it's off or back to normal, so Send as you shoot ends. */
     static final long GIVE_UP_MS = 3 * 60000;
 
-    /** Send as you shoot is on but the camera hasn't been heard from for GIVE_UP_MS. */
+    /** Once the camera has been found: this long without a word means it was switched off. */
+    static final long LOST_MS = 60000;
+
+    /**
+     * Send as you shoot is on but the camera is gone: never found within GIVE_UP_MS of starting
+     * (joining can be slow), or found and then silent for LOST_MS (switched off).
+     */
     static boolean stale(Store s) {
         if (!s.opt("background")) return false;
+        long since = parse(s.str("bgSince")), seen = parse(s.str("bgSeen")), now = System.currentTimeMillis();
+        if (seen > since) return now - seen > LOST_MS;
+        return now - since > GIVE_UP_MS;
+    }
+
+    /** Seconds left before giving up on a camera that was found and went quiet, or -1. */
+    static long secondsLeft(Store s) {
         long since = parse(s.str("bgSince")), seen = parse(s.str("bgSeen"));
-        return System.currentTimeMillis() - Math.max(since, seen) > GIVE_UP_MS;
+        if (seen <= since) return -1;
+        return Math.max(0, (LOST_MS - (System.currentTimeMillis() - seen)) / 1000);
     }
 
     private static long parse(String v) {
@@ -55,7 +69,7 @@ public class BackgroundService extends Service implements Importer.Listener {
 
     private void markSeen() {
         long now = System.currentTimeMillis();
-        if (now - seenSaved < 20000) return;
+        if (now - seenSaved < 10000) return;
         seenSaved = now;
         Hub.store.setStr("bgSeen", String.valueOf(now));
     }
@@ -67,10 +81,18 @@ public class BackgroundService extends Service implements Importer.Listener {
         Hub.store.setOpt("background", false);
         running = false;
         Hotspot.stop();
+        try { // says so where the ongoing notice was
+            Notification.Builder b = builder("shots", "New shots");
+            b.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentTitle("Send as you shoot ended")
+                    .setContentText(why + (saved > 0 ? ". " + saved + (saved == 1 ? " file saved" : " files saved") : ""))
+                    .setContentIntent(PendingIntent.getActivity(this, 4, new Intent(this, MainActivity.class), 0x04000000))
+                    .setAutoCancel(true);
+            ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(9, b.build());
+        } catch (Throwable ignored) {}
         stopSelf();
     }
     private static final int NOTE_ID = 7;
-    private static final String CHANNEL = "background";
 
     private volatile boolean running;
     /** The service is up (the app restarts it if Send as you shoot is on and it isn't). */
@@ -238,7 +260,14 @@ public class BackgroundService extends Service implements Importer.Listener {
                 how = "search";
             }
             if (bye) { end("the camera went back to normal"); break; }
-            if (ip == null && stale(Hub.store)) { end("nothing from the camera for 3 minutes, it's off or back to normal"); break; }
+            if (ip == null && stale(Hub.store)) {
+                end(secondsLeft(Hub.store) >= 0 ? "the camera went quiet for a minute, it's off" : "nothing from the camera for 3 minutes, it's off or back to normal");
+                break;
+            }
+            if (ip == null && secondsLeft(Hub.store) >= 0) {
+                update("Camera gone, switched off? Back to normal in " + secondsLeft(Hub.store) + " s unless it comes back");
+                continue;
+            }
             if (ip == null) {
                 long secs = (now - since) / 1000;
                 update("Waiting for the camera on " + network() + (secs >= 20 ? ", nothing heard for " + secs + " s" + searched : "")
@@ -358,9 +387,11 @@ public class BackgroundService extends Service implements Importer.Listener {
             return "couldn't read its shots: " + e.getMessage();
         }
         int fails = 0;
+        long lastOk = System.currentTimeMillis();
         while (running && !bye) {
             try {
                 byte[] b = Hub.link.get("/api/wait?gen=" + gen, 35000);
+                lastOk = System.currentTimeMillis();
                 JSONObject root = new JSONObject(new String(b, "UTF-8"));
                 long g = root.optLong("gen", gen);
                 if (g != gen) {
@@ -373,7 +404,7 @@ public class BackgroundService extends Service implements Importer.Listener {
                 fails = 0;
                 markSeen();
             } catch (Exception e) {
-                if (++fails >= 3) return e.getMessage();
+                if (++fails >= 3 || System.currentTimeMillis() - lastOk > 40000) return e.getMessage(); // switched off: don't wait on it
                 sleep(1500);
             }
         }
@@ -405,6 +436,7 @@ public class BackgroundService extends Service implements Importer.Listener {
     public void onImported(Importer.Job job, Uri uri) {
         saved++;
         Hub.bgSaved = saved;
+        shotNotice(job.fileName(), uri);
         update(Hub.link.isLan() ? "Camera connected on " + network() + ". New shots come by themselves" : state);
     }
 
@@ -436,26 +468,60 @@ public class BackgroundService extends Service implements Importer.Listener {
         }
     }
 
-    private Notification build() {
+    /** A channel shown in the shade (not only under "Silent"), with no sound. */
+    private Notification.Builder builder(String id, String name) {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        Notification.Builder b;
         try {
             Class<?> ch = Class.forName("android.app.NotificationChannel");
             Object channel = ch.getConstructor(String.class, CharSequence.class, int.class)
-                    .newInstance(CHANNEL, "Camera in background", 2 /* IMPORTANCE_LOW: no sound */);
+                    .newInstance(id, name, 3 /* IMPORTANCE_DEFAULT: in the shade and the status bar */);
+            ch.getMethod("setSound", Uri.class, android.media.AudioAttributes.class).invoke(channel, null, null);
+            ch.getMethod("enableVibration", boolean.class).invoke(channel, false);
             NotificationManager.class.getMethod("createNotificationChannel", ch).invoke(nm, channel);
-            b = Notification.Builder.class.getConstructor(Context.class, String.class).newInstance(this, CHANNEL);
+            return Notification.Builder.class.getConstructor(Context.class, String.class).newInstance(this, id);
         } catch (Exception e) {
-            b = new Notification.Builder(this);
+            return new Notification.Builder(this);
         }
+    }
+
+    private static final int SHOTS_ID = 8;
+
+    /** "3 new shots from the camera", with the newest one's picture. */
+    private void shotNotice(final String name, final Uri uri) {
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    Notification.Builder b = builder("shots", "New shots");
+                    PendingIntent open = PendingIntent.getActivity(BackgroundService.this, 3, new Intent(BackgroundService.this, MainActivity.class), 0x04000000);
+                    b.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                            .setContentTitle(saved == 1 ? "New shot from the camera" : saved + " new shots from the camera")
+                            .setContentText(name)
+                            .setContentIntent(open)
+                            .setAutoCancel(true)
+                            .setOnlyAlertOnce(true);
+                    try {
+                        android.graphics.Bitmap t = getContentResolver().loadThumbnail(uri, new android.util.Size(640, 640), null);
+                        b.setLargeIcon(t).setStyle(new Notification.BigPictureStyle().bigPicture(t));
+                    } catch (Throwable ignored) {}
+                    ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(SHOTS_ID, b.build());
+                } catch (Throwable ignored) {}
+            }
+        }, "shot-notice").start();
+    }
+
+    private Notification build() {
+        try { NotificationManager.class.getMethod("deleteNotificationChannel", String.class).invoke(getSystemService(NOTIFICATION_SERVICE), "background"); } catch (Throwable ignored) {} // the old, silent one
+        Notification.Builder b = builder("sending", "Send as you shoot");
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), 0x04000000 /* IMMUTABLE */);
         PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, BackgroundService.class).setAction(STOP_CAMERA), 0x04000000);
         PendingIntent off = PendingIntent.getService(this, 2, new Intent(this, BackgroundService.class).setAction(TURN_OFF), 0x04000000);
         String text = saved > 0 ? state + ". " + saved + (saved == 1 ? " file saved" : " files saved") : state;
         b.setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("AlphaLink")
+                .setContentTitle("Send as you shoot")
                 .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setContentIntent(open)
+                .setOnlyAlertOnce(true)
                 .setOngoing(true)
                 .addAction(0, "Stop camera", stop)
                 .addAction(0, "Turn off", off);

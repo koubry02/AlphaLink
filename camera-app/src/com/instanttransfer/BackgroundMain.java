@@ -61,6 +61,12 @@ public final class BackgroundMain {
         long idleMs = (args.length > 0 ? parse(args[0], 10) : 10) * 60000L;
         if (args.length > 1 && !args[1].equals("-")) phones = args[1].split(",");
         Log.i("Background: starting, idle stop after " + idleMs / 60000 + " min");
+        Runtime.getRuntime().addShutdownHook(new Thread() { // the camera switching off: tell the phone
+            public void run() {
+                if (stopping || phones == null) return;
+                for (String p : phones) try { hello(p, "bye"); } catch (Throwable ignored) {}
+            }
+        });
 
         final CardScanner scanner = new CardScanner();
         while (!scanner.scan()) sleep(2000);

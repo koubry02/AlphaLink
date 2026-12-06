@@ -3110,6 +3110,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
      */
     /** Starts Send as you shoot now if the camera is connected the normal way. */
     void startSendAsYouShoot() {
+        android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm != null && !nm.areNotificationsEnabled()) { // works without, but shows nothing: ask, and say where
+            requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 5);
+            toast("Allow notifications to see Send as you shoot and each new shot (Settings > Apps > AlphaLink > Notifications)");
+        }
         if (link.isUp() && !link.isLan() && !store.opt("background")) handOver();
     }
 

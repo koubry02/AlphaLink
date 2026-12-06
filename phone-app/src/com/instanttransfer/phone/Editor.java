@@ -75,6 +75,13 @@ final class Editor {
             return;
         }
         final Editor e = new Editor(a, p, version);
+        boolean rawOk = RawLoader.reachable(a, p), jpgOk = p.hasJpg() && (a.store.isImported(p.id + ".JPG") || a.thumbs.live(p));
+        if (p.hasRaw() && p.hasJpg() && (!rawOk || !jpgOk)) { // only one of the pair at hand: that one, no question
+            if (e.params != null && e.params.raw != rawOk && !e.fresh)
+                a.toast(rawOk ? "The JPG isn't on this phone: editing the RAW" : "The RAW isn't on this phone: editing the JPG. Get the RAW, or connect, to edit it");
+            e.startFrom(rawOk);
+            return;
+        }
         if (ask && p.hasRaw() && p.hasJpg() && e.fresh) {
             String pref = a.store.str("editSource");
             if ("raw".equals(pref) || "jpg".equals(pref)) { e.startFrom("raw".equals(pref)); return; }
@@ -334,7 +341,7 @@ final class Editor {
             hdrChip.setTextSize(13);
             hdrChip.setMinHeight(dp(40));
             hdrChip.setMinimumHeight(dp(40));
-            hdrChip.setPadding(dp(14), 0, dp(14), 0);
+            hdrChip.setPadding(dp(10), 0, dp(10), 0);
             hdrChip.setTooltipText("Save as an HDR photo");
             hdrChip.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -379,6 +386,12 @@ final class Editor {
             }
         });
         stage.addView(gl, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        grid = new GridOverlay(a, engine);
+        stage.addView(grid, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        engine.onShown = new Runnable() { public void run() { grid.postInvalidate(); } };
+        int gk = 0, gt = 0;
+        try { gk = Integer.parseInt(a.store.str("editGrid")); gt = Integer.parseInt(a.store.str("editGridTurn")); } catch (Exception ignored) {}
+        grid.set(Math.max(0, Math.min(GridOverlay.KINDS.length - 1, gk)), gt);
         compare = Ui.text(a, 13, Ui.TEXT, true);
         compare.setText("Original");
         compare.setPadding(dp(14), dp(6), dp(14), dp(6));
@@ -427,6 +440,14 @@ final class Editor {
         FrameLayout.LayoutParams ml = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.END);
         ml.setMargins(0, 0, dp(12), dp(12));
         stage.addView(cmpWrap, ml);
+        FrameLayout gridWrap = new FrameLayout(a); // beside compare: the top bar is full
+        gridWrap.setBackground(Ui.round(0xCC1B1C1E, dp(24)));
+        View gridBtn = Ui.iconButton(a, Icon.GRID, Ui.TEXT, "Grid to line things up");
+        gridBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { chooseGrid(); } });
+        gridWrap.addView(gridBtn, new FrameLayout.LayoutParams(dp(48), dp(48)));
+        FrameLayout.LayoutParams gwl = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.END);
+        gwl.setMargins(0, 0, dp(68), dp(12));
+        stage.addView(gridWrap, gwl);
         status = Ui.text(a, 14, Ui.SECONDARY, false);
         status.setGravity(Gravity.CENTER);
         stage.addView(status, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
@@ -795,9 +816,26 @@ final class Editor {
         redoBtn.setEnabled(r);
     }
 
+    private GridOverlay grid;
+
+    /** Which composition grid to show over the photo (on screen only), remembered for next time. */
+    private void chooseGrid() {
+        String[] labels = new String[GridOverlay.KINDS.length];
+        for (int i = 0; i < labels.length; i++) labels[i] = (i == grid.kind() ? "✓ " : "") + GridOverlay.KINDS[i];
+        Page.choose(a, "Grid", labels, GridOverlay.NOTES, new Page.Pick() {
+            public void picked(int which) {
+                int turn = which == 6 && grid.kind() == 6 ? grid.turn() + 1 : grid.turn(); // the spiral again: turn it
+                grid.set(which, turn);
+                a.store.setStr("editGrid", String.valueOf(which));
+                a.store.setStr("editGridTurn", String.valueOf(grid.turn()));
+            }
+        });
+    }
+
     /** The RAW / JPG badge: edits from the other file of the pair, keeping every setting. */
     private void switchSource() {
         if (!(p.hasRaw() && p.hasJpg()) || small == null) return;
+        if (!linear && !RawLoader.reachable(a, p)) { a.toast("The RAW isn't on this phone. Get it, or connect to the camera, to edit it"); return; }
         params.raw = !linear;
         remember();
         a.toast(params.raw ? "Editing the RAW: more room in highlights and shadows" : "Editing the JPG: the camera's own colours");
@@ -959,7 +997,7 @@ final class Editor {
     private void showHdr() {
         if (hdrChip == null) return;
         boolean on = a.store.opt("ultraHdr");
-        hdrChip.setText(on ? "HDR on" : "HDR");
+        hdrChip.setText("HDR"); // yellow when on: the top bar has no room for more
         hdrChip.setTextColor(on ? Ui.MARKER : Ui.SECONDARY);
     }
 

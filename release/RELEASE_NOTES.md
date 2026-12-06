@@ -1,9 +1,9 @@
-# AlphaLink 5.33
+# AlphaLink 5.34
 
-Install both: the camera app adds setting its clock from the phone.
+Install both: the camera app tells the phone when it switches off.
 
-- **Camera clock from the phone:** when the camera's clock is wrong (for example after the battery was out), AlphaLink asks once on connecting whether to set it to the phone's time, and the camera menu (tap the camera pill) shows "Set the camera's clock". It uses the camera's own clock, the one written into photos. If the camera's firmware doesn't let apps set it, AlphaLink says so and where to set it on the camera.
-- **Pictures from this phone:** "+ Phone photos" in the library adds pictures from the phone (its camera, downloads and so on) to edit, share and keep with your shots. The files stay where they are and are never changed. Filter: From this phone. Delete only takes them out of AlphaLink.
-- **HDR in one tap:** the editor has an HDR switch next to Save (Android 14 and later). It's remembered for the next edits. HDR works best on a RAW, which has real highlight detail.
-- **HDR shown and tagged:** saved HDR edits show in HDR in AlphaLink, are tagged "HDR" in the library and on the Edits page, and the viewer shows an "HDR edit" button (or "Edited") on shots with a saved edit.
-- **RAW-only shots look sharp:** shots with only the RAW on the phone show the RAW's own full-screen preview in the library and the viewer, without the camera, instead of the small thumbnail.
+- **Send as you shoot ends when the camera is switched off:** the camera tells the phone as it shuts down, and if it can't, the phone goes back to normal after a minute without hearing from it (it counts down in its notice). Before the camera is first found, it still waits up to 3 minutes for it to join.
+- **Notifications you can see:** Send as you shoot now shows in the notification shade (not only under Silent), with no sound. Each new shot updates one notice with the picture and the count, and a notice says when Send as you shoot ended and why. If notifications are off for AlphaLink, switching Send as you shoot on asks for them.
+- **Edit which file? only when both are at hand:** with only the JPG on the phone and the camera off, the editor opens the JPG without asking (and the reverse for the RAW). A RAW already on the phone opens from the phone, without the camera.
+- **Grids in the editor:** the grid button by the compare button shows thirds, golden ratio, a square grid, diagonals, centre lines or the golden spiral (choose it again to turn it). On screen only, never in the saved copy; remembered for next time.
+- The editor's HDR switch is a compact "HDR", yellow when on.

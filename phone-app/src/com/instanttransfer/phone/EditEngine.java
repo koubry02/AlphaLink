@@ -355,7 +355,21 @@ final class EditEngine implements GLSurfaceView.Renderer {
         offY = viewY;
         draw(original ? neutral(p) : p, g, sx * z, sy * z, 1, pixel, preview.getWidth(), preview.getHeight(), original ? -1 : showMask);
         offX = offY = 0;
+        // where the photo landed, in view pixels, for the composition grid drawn over it
+        float l = (1 + viewX - sx * z) / 2 * viewW, r = (1 + viewX + sx * z) / 2 * viewW;
+        float t = (1 - viewY - sy * z) / 2 * viewH, b = (1 - viewY + sy * z) / 2 * viewH;
+        float[] was = shown;
+        if (was == null || was[0] != l || was[1] != t || was[2] != r || was[3] != b) {
+            shown = new float[] { l, t, r, b };
+            Runnable c = onShown;
+            if (c != null) c.run();
+        }
     }
+
+    /** The photo's rectangle on screen (left, top, right, bottom in view pixels), or null before the first frame. */
+    volatile float[] shown;
+    /** Called (on the GL thread) when that rectangle changes. */
+    volatile Runnable onShown;
 
     /** The same crop and turn, nothing else: what "hold to compare" shows. */
     private static EditParams neutral(EditParams p) {

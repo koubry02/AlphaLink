@@ -206,6 +206,13 @@ public class RawLoader {
         return fetch(a, p, main, cb);
     }
 
+    /** The RAW can be opened now: cached, on the phone, or on the connected camera. */
+    static boolean reachable(MainActivity a, Photo p) {
+        if (!p.hasRaw()) return false;
+        File f = new File(new File(a.getCacheDir(), "raw"), p.folder + "_" + p.base + ".ARW");
+        return (f.exists() && f.length() == p.raw) || a.thumbs.localRaw(p) != null || a.thumbs.live(p);
+    }
+
     private static File fetch(MainActivity a, Photo p, Handler main, Callback cb) throws IOException {
         File dir = new File(a.getCacheDir(), "raw");
         dir.mkdirs();
@@ -215,6 +222,24 @@ public class RawLoader {
             return f;
         }
         File part = new File(dir, f.getName() + ".part");
+        Uri onPhone = a.thumbs.localRaw(p);
+        if (onPhone != null) { // already on the phone: no camera needed
+            post(main, cb, "Loading RAW");
+            InputStream in = a.getContentResolver().openInputStream(onPhone);
+            OutputStream out = new FileOutputStream(part);
+            try {
+                byte[] buf = new byte[1 << 20];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            } finally {
+                out.close();
+                in.close();
+            }
+            if (!part.renameTo(f)) throw new IOException("Couldn't save the RAW to the cache");
+            trim(dir);
+            return f;
+        }
+        if (!a.thumbs.live(p)) throw new IOException("The RAW isn't on this phone. Connect to the camera, or get the RAW first");
         HttpURLConnection c = a.link.open("/file/" + p.folder + "/" + p.base + ".ARW", 30000);
         c.setRequestProperty("Accept-Encoding", "identity");
         try {
