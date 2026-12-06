@@ -153,6 +153,7 @@ public class SettingsScreen extends Page {
                                 });
                     }
                 }));
+                switches(group("Options"), "Editing");
                 note("Edits stay as numbers next to the shot; the original file is never changed. Save writes an edited copy to Pictures/AlphaLink/Edited.");
             } else if (topic.equals("Gallery")) {
                 g = group(null);
@@ -210,6 +211,7 @@ public class SettingsScreen extends Page {
         private void switches(LinearLayout card, String group, boolean adv) {
             for (final String[] o : Store.OPTIONS) {
                 if (!o[3].equals(group) || ADVANCED.contains(o[0]) != adv) continue;
+                if (o[0].equals("ultraHdr") && !UltraHdr.supported()) continue; // Android 14+ only
                 add(card, toggle(o[1], o[4], a.store.opt(o[0]), new Flip() {
                     public void set(boolean on) {
                         a.store.setOpt(o[0], on);

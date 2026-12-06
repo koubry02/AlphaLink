@@ -155,6 +155,8 @@ public class Store {
             {"shoots", "Group shots into shoots", "1", "Gallery", "A new shoot starts after a two-hour break. Tap a heading to select it, long-press to name it"},
             {"autoConnect", "Connect when the app opens", "1", "Connection", ""},
             {"location", "Add where each shot was taken", "1", "Location", "From this phone's location at the time. Kept on the phone"},
+            {"shareSized", "Share at the size each app keeps", "1", "Gallery", "WhatsApp, Instagram, Facebook and Telegram get a copy at their own size: sharper and faster than letting them shrink 24 MP"},
+            {"ultraHdr", "Save edits as HDR photos", "0", "Editing", "Brighter highlights on HDR screens (Android 14 and later). Other viewers see a normal JPG"},
             {"stripLocation", "Remove location when sharing", "1", "Location", "Shared copies leave out where the shot was taken. Your own files keep it"},
             {"autoUpdate", "Check for updates", "1", "Updates", "Looks for a new AlphaLink on GitHub once a day, for the phone and the camera"},
             {"batterySaver", "Battery saver", "0", "Battery", "Heavy work such as editing and AI waits until the phone charges. Location uses less power"},

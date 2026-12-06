@@ -77,8 +77,8 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [x] Capture screens (Settings, About) walks the app by itself: library, selecting, sheets, viewer, editor, pages
 
 ## Quick wins
-- [ ] Share sized for the app it goes to: WhatsApp, Instagram and Facebook resize and recompress, so send them the size they keep instead of 24 MP
-- [ ] Save copy as Ultra HDR JPEG (a JPG with a gain map: Android 14+ shows it brighter on HDR screens, every other viewer sees a normal JPG)
+- [x] Share sized for the app it goes to: WhatsApp, Instagram and Facebook resize and recompress, so send them the size they keep instead of 24 MP
+- [x] Save copy as Ultra HDR JPEG (a JPG with a gain map: Android 14+ shows it brighter on HDR screens, every other viewer sees a normal JPG)
 
 ## Photo formats
 - [ ] Research the formats Android and iOS now read and write (Ultra HDR / ISO gain-map JPEG, HEIC/HEIF, AVIF, JPEG XL), and what Instagram, WhatsApp and Facebook accept and keep (HDR kept or flattened, size limits, recompression)
@@ -93,7 +93,17 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [x] Shots deleted on the camera stay in the library
 - [x] Send as you shoot: the phone's own hotspot or home Wi-Fi
 - [ ] Confirm Send as you shoot on the camera (Wi-Fi after leaving the app, power save, reading a shot while it's written)
-- [ ] Collections: make one from a shoot with one tap; rename the folder too; name from the place
+- [x] Collections: make one from a shoot with one tap; rename the folder too
+
+## Next big ones (see docs/research.md)
+- [ ] Lens correction from the ARW's own Sony tables (distortion, colour fringing, vignetting)
+- [ ] True HDR from RAW: second render without highlight roll-off as the gain map
+- [ ] Smaller file: HEIC copies through HeifWriter
+- [ ] Tap-to-select subject mask (MediaPipe Interactive Segmenter)
+- [ ] Blur and closed-eyes marks, Keep the best in bursts
+- [ ] Clean up noise (NAFNet)
+- [ ] WhatsApp sticker pack from selected shots
+- [ ] Search by words (open-weight CLIP)
 
 ## Next
 - [ ] Install the camera app from the phone over a USB OTG cable (first-time setup without a computer; port of the Sony-PMCA-RE USB install)

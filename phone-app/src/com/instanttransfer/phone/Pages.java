@@ -223,6 +223,9 @@ final class Pages {
             add(g, command("Edit the whole shoot", "Auto edit, paste an edit or a preset, save copies", new Runnable() {
                 public void run() { close(); a.editMany(a.shootPhotos(sh)); }
             }));
+            add(g, command("Make it a collection", "Its own folder in Pictures/AlphaLink, with the files moved there", new Runnable() {
+                public void run() { close(); a.collectionFromShoot(sh); }
+            }));
             if (sh.hasPlace)
                 add(g, command("Open in Maps", String.format(Locale.US, "%.4f, %.4f", sh.lat, sh.lon), new Runnable() {
                     public void run() { Geo.openMap(a, sh.lat, sh.lon, a.shootLabel(sh)); }

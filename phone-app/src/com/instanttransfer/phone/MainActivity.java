@@ -689,7 +689,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         lastSavedMime = job.ext.equals("ARW") ? "image/x-sony-arw" : "image/jpeg";
         if (job.key().equals(shareWhenSaved)) {
             shareWhenSaved = null;
-            share(uri, lastSavedMime, job.fileName());
+            share(uri, lastSavedMime, job.fileName(), store.rotation(job.id));
         }
         sheet.finished(job, true);
         refreshGrid();
@@ -756,7 +756,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         String key = p.id + "." + ext;
         Uri u = store.importedUri(key);
         if (u != null && thumbs.exists(u)) {
-            share(u, ext.equals("ARW") ? "image/x-sony-arw" : "image/jpeg", p.base + "." + ext);
+            share(u, ext.equals("ARW") ? "image/x-sony-arw" : "image/jpeg", p.base + "." + ext, store.rotation(p.id));
             return;
         }
         if (!thumbs.live(p)) {
@@ -774,6 +774,12 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
      * Shares a saved file. A JPG with a location goes as a copy without it when "Remove location
      * when sharing" is on; the file in the gallery keeps it.
      */
+    void share(final Uri uri, final String mime, final String name, int turn) {
+        if (mime.equals("image/jpeg") && pickSize(java.util.Collections.singletonList(uri), java.util.Collections.singletonList(name),
+                java.util.Collections.singletonList(turn), new Runnable() { public void run() { share(uri, mime, name); } })) return;
+        share(uri, mime, name);
+    }
+
     void share(final Uri uri, final String mime, final String name) {
         if (!mime.equals("image/jpeg") || !store.opt("stripLocation")) { shareNow(uri, mime, name); return; }
         new Thread(new Runnable() {
@@ -1306,6 +1312,15 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         }
     }
 
+    /** A shoot becomes a collection: its shots join it and their files move to its folder. */
+    void collectionFromShoot(Shoot sh) {
+        final List<Photo> list = shootPhotos(sh);
+        String name = store.str("shoot:" + sh.key);
+        askName("Make a collection", name != null ? name : shootLabel(sh), "Make", new Page.Text() {
+            public void done(String v) { moveTo(list, Collections.create(store, v)); }
+        });
+    }
+
     /** Asks for a name, then starts a collection (the one that was on turns off). */
     void newCollection(final List<Photo> moveIn) {
         askName(moveIn == null ? "New collection" : "Move to a new collection", Collections.suggest(), "Start", new Page.Text() {
@@ -1353,11 +1368,20 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 c.on(), new Page.Flip() {
                     public void set(boolean on) { Collections.setOn(store, id, on); refreshGrid(); }
                 });
-        s.action(Icon.EDIT, "Rename", "The folder keeps its name for shots already in it", Ui.TEXT, new Runnable() {
+        s.action(Icon.EDIT, "Rename", "Its folder too", Ui.TEXT, new Runnable() {
             public void run() {
                 s.dismiss();
                 askName("Rename", c.name, "Rename", new Page.Text() {
-                    public void done(String v) { Collections.rename(store, id, v); refreshGrid(); }
+                    public void done(String v) {
+                        Collections.rename(store, id, v);
+                        final Collections.Col now = Collections.get(store, id);
+                        final List<Photo> in = new ArrayList<Photo>();
+                        for (Photo p : all) if (id.equals(Collections.of(store, p))) in.add(p);
+                        new Thread(new Runnable() { // the folder follows the name
+                            public void run() { for (Photo p : in) Collections.moveFiles(MainActivity.this, store, p, now.folder(), now.folder()); }
+                        }).start();
+                        refreshGrid();
+                    }
                 });
             }
         });
@@ -1484,6 +1508,58 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         }
         final boolean anyRaw = raw;
         final int left = missing;
+        if (!anyRaw) {
+            final List<Integer> turns = new ArrayList<Integer>();
+            for (Photo p : all) if (selected.contains(p.id) && store.importedUri(p.id + ".JPG") != null && thumbs.exists(store.importedUri(p.id + ".JPG")))
+                turns.add(store.rotation(p.id));
+            if (turns.size() == found.size() && pickSize(found, names, turns, new Runnable() { public void run() { shareFull(found, mimes, names, false, left); } })) return;
+        }
+        shareFull(found, mimes, names, anyRaw, left);
+    }
+
+    /**
+     * With "Share at the size each app keeps" on and one of those apps installed: asks where to,
+     * then sends copies at that app's size straight to it. False when it doesn't apply.
+     */
+    private boolean pickSize(final List<Uri> uris, final List<String> names, final List<Integer> turns, final Runnable full) {
+        if (!store.opt("shareSized")) return false;
+        List<String[]> apps = ShareSize.installed(this);
+        if (apps.isEmpty()) return false;
+        final Sheet s = new Sheet(this);
+        s.title(uris.size() == 1 ? "Share to" : "Share " + uris.size() + " shots to", null, null);
+        for (final String[] app : apps)
+            s.action(Icon.SHARE, app[1], app[4], Ui.TEXT, new Runnable() {
+                public void run() {
+                    s.dismiss();
+                    toast("Making " + app[1] + "-sized " + (uris.size() == 1 ? "copy" : "copies"));
+                    final boolean keep = !store.opt("stripLocation");
+                    new Thread(new Runnable() {
+                        public void run() {
+                            final ArrayList<Uri> out = new ArrayList<Uri>();
+                            for (int k = 0; k < uris.size(); k++)
+                                try {
+                                    out.add(ShareProvider.uriFor(ShareSize.resized(MainActivity.this, uris.get(k), names.get(k),
+                                            Integer.parseInt(app[2]), Integer.parseInt(app[3]), turns.get(k), keep)));
+                                } catch (Throwable t) { /* left out */ }
+                            ui.post(new Runnable() {
+                                public void run() {
+                                    if (out.isEmpty()) { toast("Couldn't make the copies"); return; }
+                                    try { startActivity(ShareSize.intent(MainActivity.this, out, app[0])); }
+                                    catch (Exception e) { startActivity(Intent.createChooser(ShareSize.intent(MainActivity.this, out, null), "Share")); }
+                                }
+                            });
+                        }
+                    }, "share-sized").start();
+                }
+            });
+        s.action(Icon.SHARE, "Other apps", "Full size, as it came from the camera", Ui.TEXT, new Runnable() {
+            public void run() { s.dismiss(); full.run(); }
+        });
+        s.show();
+        return true;
+    }
+
+    private void shareFull(final List<Uri> found, final List<String> mimes, final List<String> names, final boolean anyRaw, final int left) {
         new Thread(new Runnable() {
             public void run() {
                 final ArrayList<Uri> uris = new ArrayList<Uri>();

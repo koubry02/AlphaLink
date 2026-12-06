@@ -2,6 +2,13 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.17
+
+- **Share at the right size:** sharing JPGs asks where to: WhatsApp (4096 px, what it keeps in HD), Instagram (1440 px wide), Facebook (2048 px), Telegram (2560 px) or other apps at full size. The copy is made from the original, turned the right way, so it looks sharper and sends faster than letting the app shrink 24 MP. Switch it off in Settings > Gallery.
+- **HDR photos:** Settings > Editing > Save edits as HDR photos (Android 14 and later). Saved edits get a gain map, so bright skies and lights glow on HDR screens and in Instagram posts. Other viewers see the normal JPG.
+- **Shoot to collection:** on a shoot's page, Make it a collection moves the whole shoot into its own folder.
+- **Rename moves the folder:** renaming a collection now moves its files to the new folder name.
+
 ## 5.16
 
 - **Send as you shoot:** turn it on in Settings > Getting shots. The next time the phone connects, it makes its own small hotspot and gives its name and password to the camera, so there's nothing to type. The camera joins it, AlphaLink keeps running in the background, and the camera goes back to shooting. Each new shot comes to the phone by itself, into the collection that's on.

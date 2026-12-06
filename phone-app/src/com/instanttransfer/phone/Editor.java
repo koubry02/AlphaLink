@@ -977,8 +977,9 @@ final class Editor {
             File f = new File(ShareProvider.dir(a), name);
             FileOutputStream fo = new FileOutputStream(f);
             try { out.compress(Bitmap.CompressFormat.JPEG, 95, fo); } finally { fo.close(); }
-            out.recycle();
             copyExif(a, p, f);
+            if (a.store.opt("ultraHdr")) UltraHdr.write(out, f); // stays a normal JPG where it can't
+            out.recycle();
             Cameras.Cam c = Cameras.get(a.store, p.cam);
             Uri u = Importer.saveToGallery(a, f, name, "image/jpeg", FOLDER, p.time + (c == null ? 0 : c.offset));
             f.delete();

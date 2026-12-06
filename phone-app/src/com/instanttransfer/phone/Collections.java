@@ -123,6 +123,19 @@ final class Collections {
         return c;
     }
 
+    /** A collection that isn't on: shots join it only by being moved in. */
+    static Col create(Store s, String name) {
+        List<Col> list = all(s);
+        Col c = new Col();
+        long now = System.currentTimeMillis();
+        c.id = Long.toString(now, 36);
+        c.name = name;
+        c.last = now;
+        list.add(0, c);
+        save(s, list);
+        return c;
+    }
+
     static void setOn(Store s, String id, boolean on) {
         List<Col> list = all(s);
         long now = System.currentTimeMillis();
