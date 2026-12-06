@@ -22,6 +22,7 @@ public final class BackgroundMain {
 
     private static volatile long lastActivity = System.currentTimeMillis();
     private static volatile boolean stopping = false;
+    private static volatile PhotoServer server;
 
     public static void main(String[] args) {
         long idleMs = (args.length > 0 ? parse(args[0], 10) : 10) * 60000L;
@@ -40,6 +41,7 @@ public final class BackgroundMain {
             public void onTransfer(String name, long bytes, long millis, boolean compressed) { lastActivity = System.currentTimeMillis(); }
         };
         final PhotoServer server = new PhotoServer(scanner, http);
+        BackgroundMain.server = server;
         final FastSender fast = new FastSender(scanner, udp);
         server.mode = "background";
         server.onStopRequest = new Runnable() {
@@ -133,7 +135,8 @@ public final class BackgroundMain {
         if (stopping) return;
         stopping = true;
         Log.i("Background: stopping, " + why);
-        wifiOff();
+        PhotoServer sv = server;
+        if (sv == null || !sv.stopKeepsWifi) wifiOff(); // the camera app taking over keeps Wi-Fi for its own
         System.exit(0);
     }
 
@@ -144,14 +147,6 @@ public final class BackgroundMain {
             Object binder = sm.getMethod("getService", String.class).invoke(null, "wifi");
             Class<?> stub = Class.forName("android.net.wifi.IWifiManager$Stub");
             Object wm = stub.getMethod("asInterface", android.os.IBinder.class).invoke(null, binder);
-            try { // as the camera's own direct mode expects: no saved network left enabled to chase (the phone's hotspot is gone)
-                java.util.List<?> nets = (java.util.List<?>) wm.getClass().getMethod("getConfiguredNetworks").invoke(wm);
-                if (nets != null) for (Object n : nets)
-                    wm.getClass().getMethod("disableNetwork", int.class).invoke(wm, ((android.net.wifi.WifiConfiguration) n).networkId);
-                wm.getClass().getMethod("saveConfiguration").invoke(wm);
-            } catch (Throwable t) {
-                Log.e("Background: couldn't disable saved networks", t);
-            }
             wm.getClass().getMethod("setWifiEnabled", boolean.class).invoke(wm, false);
             Log.i("Background: Wi-Fi off");
         } catch (Throwable t) {

@@ -328,8 +328,9 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
         }
         background = false;
         if (Background.info() != null) { // phone mode needs the ports: end a background service first
-            Background.stop();
-            SystemClock.sleep(600);
+            Background.stop(true); // it leaves Wi-Fi alone: turning it off late would take down the camera's own network
+            for (int i = 0; i < 20 && Background.info() != null; i++) SystemClock.sleep(150);
+            SystemClock.sleep(300);
         }
 
         IntentFilter f = new IntentFilter();
@@ -399,8 +400,41 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
             return;
         }
         DirectConfiguration c = (DirectConfiguration) configs.get(configs.size() - 1);
+        repairNetworks(c);
         Log.i("Starting group " + c.getSsid());
         directManager.startGo(c.getNetworkId());
+    }
+
+    /**
+     * The camera's own network is one of the saved networks. Joining another one used to switch
+     * all the others off with it, so the camera said Ready while its Wi-Fi never came up. Turns
+     * it back on, and turns off the network Send as you shoot added so it isn't chased.
+     */
+    private void repairNetworks(DirectConfiguration d) {
+        try {
+            String given = getSharedPreferences("alphalink", 0).getString("bgSsid", null);
+            java.util.List<android.net.wifi.WifiConfiguration> nets = wifiManager.getConfiguredNetworks();
+            if (nets == null) return;
+            boolean changed = false;
+            String own = d.getSsid();
+            for (android.net.wifi.WifiConfiguration n : nets) {
+                String s = n.SSID == null ? "" : n.SSID.replace("\"", "");
+                boolean mine = n.networkId == d.getNetworkId() || s.startsWith("DIRECT-") || (own != null && s.equals(own));
+                boolean off = n.status == android.net.wifi.WifiConfiguration.Status.DISABLED;
+                if (mine && off) {
+                    wifiManager.enableNetwork(n.networkId, false);
+                    Log.i("Re-enabled the camera's own network " + s + " (" + n.networkId + ")");
+                    changed = true;
+                } else if (!mine && !off && given != null && s.equals(given)) {
+                    wifiManager.disableNetwork(n.networkId);
+                    Log.i("Disabled the Send as you shoot network " + s);
+                    changed = true;
+                }
+            }
+            if (changed) wifiManager.saveConfiguration();
+        } catch (Throwable t) {
+            Log.e("repairNetworks", t);
+        }
     }
 
     // ---------------------------------------------------------------- background probe
@@ -467,7 +501,7 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                         nc.priority = top + 1;
                         givenId = wifiManager.addNetwork(nc);
                         wifiManager.saveConfiguration();
-                        if (givenId >= 0) wifiManager.enableNetwork(givenId, true);
+                        if (givenId >= 0) wifiManager.enableNetwork(givenId, false); // false: the camera's own network must stay enabled
                         Log.i("Saved " + given + " as network " + givenId);
                     }
 
@@ -496,8 +530,7 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                             state = String.valueOf(wifiManager.getConnectionInfo().getSupplicantState());
                             bg(StatusScreen.WAIT, "Joining " + name + "  " + s + " s  (" + state + ")");
                             if (s == 20) { // not joined by itself: enable the saved networks and push the best one
-                                for (android.net.wifi.WifiConfiguration c : saved) wifiManager.enableNetwork(c.networkId, false);
-                                wifiManager.enableNetwork(chosen.networkId, true);
+                                wifiManager.enableNetwork(chosen.networkId, false);
                                 wifiManager.reconnect();
                             }
                             SystemClock.sleep(1000);

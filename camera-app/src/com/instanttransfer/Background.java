@@ -73,10 +73,12 @@ final class Background {
         }
     }
 
-    /** Asks a running service to stop (it also turns Wi-Fi off). */
-    static void stop() {
+    /** Asks a running service to stop. It turns Wi-Fi off unless keepWifi. */
+    static void stop() { stop(false); }
+
+    static void stop(boolean keepWifi) {
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL("http://127.0.0.1:" + PhotoServer.PORT + "/api/stop").openConnection();
+            HttpURLConnection c = (HttpURLConnection) new URL("http://127.0.0.1:" + PhotoServer.PORT + "/api/stop" + (keepWifi ? "?wifi=keep" : "")).openConnection();
             c.setConnectTimeout(400);
             c.setReadTimeout(1500);
             c.getInputStream().close();

@@ -235,6 +235,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 ui.post(new Runnable() {
                     public void run() {
                         if (c != null) store.setCamera(c.ssid, c.password);
+                        toast(c != null ? "Read the camera's tag. Joining " + c.ssid : "Tag touched, but its Wi-Fi details didn't read. Trying the saved ones");
                         attempts = 0; // a tap means the camera is right here: start again from the first try
                         if (store.ssid() != null) {
                             userDisconnected = false;

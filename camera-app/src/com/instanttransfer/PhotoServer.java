@@ -63,6 +63,8 @@ public class PhotoServer {
     public volatile Network onNetwork;
     /** Runs when the phone asks the background service to stop. */
     public volatile Runnable onStopRequest;
+    /** The last stop request asked to leave Wi-Fi on (the camera app is taking over). */
+    public volatile boolean stopKeepsWifi;
     /** Last time a phone asked for anything, for the background idle timer. */
     public volatile long lastRequestAt = System.currentTimeMillis();
     /** For the image database and updates; null in the background service. */
@@ -278,6 +280,7 @@ public class PhotoServer {
         } else if (p.equals("/api/stop")) {
             JSONObject o = new JSONObject();
             o.put("stopping", onStopRequest != null);
+            stopKeepsWifi = "keep".equals(req.query.get("wifi"));
             json(out, o);
             out.flush();
             final Runnable r = onStopRequest;
