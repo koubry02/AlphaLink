@@ -11,6 +11,8 @@ public class Photo {
     /** id is "camera/folder/base": two cameras can both have 100MSDCF/_DSC0001. */
     public final String id, cam, folder, base;
     public final long time, jpg, raw;
+    /** Deleted from the camera's card; the phone still has it. */
+    public final boolean gone;
 
     Photo(JSONObject o, String cam) {
         this.cam = cam;
@@ -20,6 +22,7 @@ public class Photo {
         time = o.optLong("time");
         jpg = o.optLong("jpg", 0);
         raw = o.optLong("raw", 0);
+        gone = o.optBoolean("gone");
     }
 
     public boolean hasJpg() {

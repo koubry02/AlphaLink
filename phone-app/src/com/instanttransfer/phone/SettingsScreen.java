@@ -58,6 +58,19 @@ public class SettingsScreen extends Page {
                 add(g, value("Format", a.store.format(), new Runnable() { public void run() { Pages.format(a, Topic.this); } }));
                 add(g, value("Folders", a.store.folders(), new Runnable() { public void run() { Pages.folders(a, Topic.this); } }));
                 switches(group("Options"), "Getting shots");
+                g = group("Collections");
+                final int h = Collections.hours(a.store);
+                add(g, value("Turn off after", h == 0 ? "Never" : h + " h with nothing new", new Runnable() {
+                    public void run() {
+                        final int[] hs = { 2, 6, 12, 24, 0 };
+                        Page.choose(a, "Stop collecting after", new String[] { "2 hours", "6 hours", "12 hours", "A day", "Never" },
+                                new String[] { "With no new shots", "With no new shots (usual)", "With no new shots", "With no new shots", "Until you turn it off" },
+                                new Page.Pick() {
+                                    public void picked(int w) { a.store.setStr("colHours", String.valueOf(hs[w])); refresh(); }
+                                });
+                    }
+                }));
+                note("A collection is a folder in Pictures/AlphaLink. Shots taken while it's on go into it, even ones still on the camera.");
             } else if (topic.equals("Editing")) {
                 g = group(null);
                 add(g, value("RAW + JPG shots", Editor.sourceSetting(a), new Runnable() {

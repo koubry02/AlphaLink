@@ -35,6 +35,14 @@ public class FrameCell extends FrameLayout {
     private boolean edited;
     private android.graphics.drawable.Drawable pencil;
 
+    private boolean gone;
+    private android.graphics.drawable.Drawable phone;
+
+    /** A small phone, bottom left: deleted from the camera, kept on this phone. */
+    public void setGone(boolean g) {
+        if (g != gone) { gone = g; invalidate(); }
+    }
+
     /** A small pencil, bottom right: this shot has edits (the cell still shows the original). */
     public void setEdited(boolean e) {
         if (e != edited) { edited = e; invalidate(); }
@@ -183,6 +191,14 @@ public class FrameCell extends FrameLayout {
             int h = Math.round(5.5f * d);
             pencil.setBounds(Math.round(cx) - h, Math.round(cy) - h, Math.round(cx) + h, Math.round(cy) + h);
             pencil.draw(c);
+        }
+        if (gone) {
+            float r = 9 * d, cx = 5 * d + r, cy = getHeight() - 5 * d - r;
+            c.drawCircle(cx, cy, r, tickBg);
+            if (phone == null) phone = new Icon(Icon.PHONE, Ui.TEXT);
+            int h = Math.round(5.5f * d);
+            phone.setBounds(Math.round(cx) - h, Math.round(cy) - h, Math.round(cx) + h, Math.round(cy) + h);
+            phone.draw(c);
         }
         if (drawn > 0 && measure != null) {
             partial.reset();

@@ -24,7 +24,32 @@ final class Library {
         return d;
     }
 
+    /**
+     * Saves the camera's list. Shots already on the phone that the card no longer has stay in it,
+     * marked "gone", so deleting on the camera never takes them out of the library.
+     */
     static void saveList(String cam, byte[] json) {
+        try {
+            JSONObject now = new JSONObject(new String(json, "UTF-8"));
+            org.json.JSONArray arr = now.optJSONArray("photos");
+            if (arr == null) { arr = new org.json.JSONArray(); now.put("photos", arr); }
+            java.util.Set<String> ids = new java.util.HashSet<String>();
+            for (int i = 0; i < arr.length(); i++) ids.add(arr.optJSONObject(i).optString("id"));
+            byte[] old = read(new File(dir(cam), "photos.json"));
+            if (old != null && Hub.store != null) {
+                org.json.JSONArray was = new JSONObject(new String(old, "UTF-8")).optJSONArray("photos");
+                if (was != null) for (int i = 0; i < was.length(); i++) {
+                    JSONObject o = was.optJSONObject(i);
+                    if (o == null || ids.contains(o.optString("id"))) continue;
+                    String id = cam + "/" + o.optString("id");
+                    if (Hub.store.isImported(id + ".JPG") || Hub.store.isImported(id + ".ARW")) {
+                        o.put("gone", true);
+                        arr.put(o);
+                    }
+                }
+            }
+            json = now.toString().getBytes("UTF-8");
+        } catch (Exception ignored) {}
         try {
             File f = new File(dir(cam), "photos.json"), tmp = new File(dir(cam), "photos.tmp");
             FileOutputStream o = new FileOutputStream(tmp);

@@ -85,7 +85,7 @@ public class ThumbLoader {
 
     /** True when this shot's camera is the one connected now, so it can be asked for files. */
     public boolean live(Photo p) {
-        return link.isUp() && p.cam.equals(Hub.liveCam);
+        return link.isUp() && !p.gone && p.cam.equals(Hub.liveCam);
     }
 
     private static String key(Photo p, String kind, int maxSide) {

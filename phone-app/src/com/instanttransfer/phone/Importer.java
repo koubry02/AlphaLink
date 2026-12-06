@@ -434,8 +434,16 @@ public class Importer {
 
     private Uri save(Job job, File part) throws IOException {
         boolean raw = job.ext.equals("ARW");
+        // a shot in a collection goes to the collection's folder; one saved while a collection is on joins it
+        String col = Collections.of(store, job.id, job.cam, job.time);
+        Collections.Col c = Collections.get(store, col);
+        if (c == null) {
+            c = Collections.active(store);
+            if (c != null && store.str("col:" + job.id) == null) Collections.assign(store, job.id, c.id);
+        }
+        if (c != null) Collections.touch(store, c.id);
         return saveToGallery(context, part, job.fileName(), raw ? "image/x-sony-arw" : "image/jpeg",
-                folderFor(store, job.cam, job.time, raw), job.time);
+                c != null ? c.folder() : folderFor(store, job.cam, job.time, raw), job.time);
     }
 
     /**
