@@ -1487,7 +1487,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     // ---------------------------------------------------------------- filters
 
-    static final String[] FILTERS = { "Picks", "Hide rejects", "RAW+JPG", "JPG only", "RAW only", "Turned by you", "Bursts", "With a place", "Edited" };
+    static final String[] FILTERS = { "Picks", "Hide rejects", "RAW+JPG", "JPG only", "RAW only", "Turned by you", "Bursts", "With a place", "Edited", "On phone" };
 
     Set<String> filters() {
         Set<String> f = new HashSet<String>();
@@ -1513,6 +1513,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         if (query.length() > 0 && !matches(p)) return false;
         if (f.isEmpty()) return true;
         if (f.contains("New") && store.isPhotoImported(p) && !selected.contains(p.id)) return false;
+        if (f.contains("On phone") && !store.isPhotoImported(p)) return false;
         int flag = store.flag(p.id);
         if (f.contains("Picks") && flag != 1) return false;
         if (f.contains("Hide rejects") && flag == -1) return false;
@@ -2252,7 +2253,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     // ---------------------------------------------------------------- filter and sort sheet
 
     private static final String[] FILE_KEYS = { null, "RAW+JPG", "JPG only", "RAW only" };
-    private static final String[][] SHOW_ONLY = { { "Picks", "Picks" }, { "New", "Not on phone" }, { "Edited", "Edited" },
+    private static final String[][] SHOW_ONLY = { { "Picks", "Picks" }, { "On phone", "On phone" }, { "New", "Not on phone" }, { "Edited", "Edited" },
             { "Bursts", "Bursts" }, { "With a place", "With a place" }, { "Turned by you", "Turned" } };
 
     Sheet showFilters() {
@@ -2287,13 +2288,17 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         }));
         s.heading("Show only");
         Ui.Flow only = s.chips();
+        final java.util.Map<String, TextView> onlyChips = new java.util.HashMap<String, TextView>();
         for (final String[] o : SHOW_ONLY) {
             final TextView c = Ui.toggleChip(this, o[1], f.contains(o[0]));
+            onlyChips.put(o[0], c);
             c.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     boolean on = !f.contains(o[0]);
                     if (on) f.add(o[0]); else f.remove(o[0]);
                     Ui.setChipOn(c, on);
+                    String other = o[0].equals("New") ? "On phone" : o[0].equals("On phone") ? "New" : null;
+                    if (on && other != null && f.remove(other)) Ui.setChipOn(onlyChips.get(other), false); // one or the other
                     apply.run();
                 }
             });
