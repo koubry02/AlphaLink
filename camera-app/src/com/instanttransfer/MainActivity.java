@@ -619,7 +619,7 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                         nc.priority = top + 1;
                         givenId = wifiManager.addNetwork(nc);
                         wifiManager.saveConfiguration();
-                        if (givenId >= 0) wifiManager.enableNetwork(givenId, false); // false: the camera's own network must stay enabled
+                        if (givenId >= 0) wifiManager.enableNetwork(givenId, true); // only this one: else the camera may pick another saved network (its own comes back in repairNetworks)
                         Log.i("Saved " + given + " as network " + givenId);
                     }
 
@@ -646,7 +646,14 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                         wifiBusySince = System.currentTimeMillis();
                         android.net.wifi.WifiInfo now = wifiManager.getConnectionInfo();
                         wifiBusySince = 0;
-                        joined = now != null && now.getIpAddress() != 0; // an address is all it takes
+                        String on = now == null || now.getSSID() == null ? "" : now.getSSID().replace("\"", "");
+                        boolean right = given == null || on.equals(given);
+                        joined = now != null && now.getIpAddress() != 0 && right; // on the phone's network, with an address
+                        if (now != null && now.getIpAddress() != 0 && !right && s % 5 == 0) { // another saved network: back to the phone's
+                            Log.i("On " + on + " instead of " + given + ": switching");
+                            wifiManager.enableNetwork(chosen.networkId, true);
+                            wifiManager.reconnect();
+                        }
                         if (!joined) {
                             state = now == null ? "?" : String.valueOf(now.getSupplicantState());
                             boolean done = "COMPLETED".equals(state);
@@ -657,7 +664,7 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                                 wifiManager.reassociate();
                             }
                             if (s == 20) { // not joined by itself: enable the saved networks and push the best one
-                                wifiManager.enableNetwork(chosen.networkId, false);
+                                wifiManager.enableNetwork(chosen.networkId, true);
                                 wifiManager.reconnect();
                             }
                             SystemClock.sleep(1000);
