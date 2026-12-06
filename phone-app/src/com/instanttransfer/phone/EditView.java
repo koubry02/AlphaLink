@@ -1,0 +1,219 @@
+package com.instanttransfer.phone;
+
+import android.app.Dialog;
+import android.graphics.Bitmap;
+import android.graphics.ImageDecoder;
+import android.net.Uri;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsets;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import org.json.JSONArray;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * A photo's saved edits, full screen, to look at and share without opening the editor.
+ * Swipe between them; Edit opens the editor on the one shown.
+ */
+final class EditView implements ZoomImageView.Listener {
+    private final MainActivity a;
+    private final Photo photo;
+    private final List<Integer> saved = new ArrayList<Integer>(); // indices of edits with a saved copy
+    private int at;
+    private Dialog d;
+    private ZoomImageView img;
+    private TextView name, when;
+    private View top, bottom;
+    private boolean barsShown = true;
+    private int loadToken;
+
+    /** Opens on edit number {@code start} (an index into the photo's edits), or the newest saved one. */
+    static boolean open(MainActivity a, Photo p, int start) {
+        EditView v = new EditView(a, p);
+        if (v.saved.isEmpty()) return false;
+        int i = v.saved.indexOf(start);
+        v.at = i >= 0 ? i : v.saved.size() - 1;
+        v.show();
+        return true;
+    }
+
+    /** The newest saved edited copy of a shot, or null. */
+    static Uri latest(Store s, String id) {
+        JSONArray vs = Edits.all(s, id);
+        int cur = Edits.current(s, id, vs);
+        String u = cur < vs.length() ? Edits.uri(vs, cur) : null;
+        for (int i = vs.length() - 1; u == null && i >= 0; i--) u = Edits.uri(vs, i);
+        return u == null ? null : Uri.parse(u);
+    }
+
+    private EditView(MainActivity a, Photo p) {
+        this.a = a;
+        this.photo = p;
+        JSONArray vs = Edits.all(a.store, p.id);
+        for (int i = 0; i < vs.length(); i++) if (Edits.uri(vs, i) != null) saved.add(i);
+    }
+
+    private int dp(float v) { return Ui.dp(a, v); }
+
+    private Uri uri() {
+        String u = Edits.uri(Edits.all(a.store, photo.id), saved.get(at));
+        return u == null ? null : Uri.parse(u);
+    }
+
+    private void show() {
+        d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        if (android.os.Build.VERSION.SDK_INT >= 34) try { d.getWindow().setColorMode(2); } catch (Throwable ignored) {} // HDR edits light up
+        FrameLayout root = new FrameLayout(a);
+        root.setBackgroundColor(Ui.BLACK);
+        img = new ZoomImageView(a);
+        img.setListener(this);
+        root.addView(img, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+
+        LinearLayout t = Ui.row(a);
+        t.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] { 0xCC000000, 0x66000000, 0x00000000 }));
+        View back = Ui.iconButton(a, Icon.BACK, Ui.TEXT, "Back");
+        back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { d.dismiss(); } });
+        t.addView(back, Ui.lp(dp(48), dp(48)));
+        LinearLayout nt = Ui.column(a);
+        nt.setPadding(dp(4), 0, 0, 0);
+        name = Ui.text(a, 16, Ui.TEXT, true);
+        when = Ui.text(a, 12.5f, Ui.SECONDARY, false);
+        when.setPadding(0, dp(3), 0, 0);
+        nt.addView(name);
+        nt.addView(when);
+        t.addView(nt, Ui.weight(1));
+        root.addView(t, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.TOP));
+        top = t;
+
+        LinearLayout b = Ui.column(a);
+        b.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[] { 0xCC000000, 0x66000000, 0x00000000 }));
+        LinearLayout bar = Ui.row(a);
+        bar.setPadding(dp(8), dp(10), dp(8), 0);
+        action(bar, Icon.EDIT, "Edit", new Runnable() {
+            public void run() { d.dismiss(); Editor.open(a, photo, false, saved.get(at)); }
+        });
+        action(bar, Icon.SHARE, "Share", new Runnable() { public void run() { share(); } });
+        action(bar, Icon.FILE, "Gallery", new Runnable() {
+            public void run() { Uri u = uri(); if (u != null) a.openInGallery(u, mime(u)); }
+        });
+        action(bar, Icon.DELETE, "Delete", new Runnable() { public void run() { delete(); } });
+        b.addView(bar);
+        root.addView(b, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM));
+        bottom = b;
+
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
+                top.setPadding(dp(4) + in.getSystemWindowInsetLeft(), dp(4) + in.getSystemWindowInsetTop(), dp(4) + in.getSystemWindowInsetRight(), dp(16));
+                bottom.setPadding(in.getSystemWindowInsetLeft(), dp(24), in.getSystemWindowInsetRight(), dp(8) + in.getSystemWindowInsetBottom());
+                return in;
+            }
+        });
+        d.setContentView(root);
+        d.show();
+        load();
+    }
+
+    private void action(LinearLayout bar, String icon, String label, final Runnable r) {
+        LinearLayout v = Ui.barAction(a, icon, label, Ui.TEXT);
+        v.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { r.run(); } });
+        bar.addView(v, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
+    }
+
+    private void load() {
+        final Uri u = uri();
+        name.setText(photo.base + " · Edit " + (saved.get(at) + 1));
+        when.setText(saved.size() > 1 ? "Saved copy " + (at + 1) + " of " + saved.size() + ". Swipe for the others" : "Saved copy. The original is unchanged");
+        img.setImageBitmap(null);
+        if (u == null) return;
+        final int token = ++loadToken;
+        final int max = Math.min(4096, 2 * Math.max(a.getResources().getDisplayMetrics().widthPixels, a.getResources().getDisplayMetrics().heightPixels));
+        new Thread(new Runnable() {
+            public void run() {
+                final float[] full = new float[1];
+                Bitmap bm = null;
+                try {
+                    bm = ImageDecoder.decodeBitmap(ImageDecoder.createSource(a.getContentResolver(), u), new ImageDecoder.OnHeaderDecodedListener() {
+                        public void onHeaderDecoded(ImageDecoder dec, ImageDecoder.ImageInfo info, ImageDecoder.Source src) {
+                            int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                            full[0] = w;
+                            float s = Math.min(1f, max / (float) Math.max(w, h));
+                            if (s < 1f) dec.setTargetSize(Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s)));
+                        }
+                    });
+                } catch (Throwable e) {
+                    android.util.Log.w("AlphaLink", "edit view: " + e);
+                }
+                final Bitmap shown = bm;
+                a.runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (token != loadToken || d == null || !d.isShowing()) return;
+                        if (shown == null) { a.toast("That copy is gone from the gallery. Delete the edit or save it again"); return; }
+                        img.setFullWidth(full[0]);
+                        img.show(shown);
+                    }
+                });
+            }
+        }, "edit-view").start();
+    }
+
+    private String mime(Uri u) {
+        String m = null;
+        try { m = a.getContentResolver().getType(u); } catch (Exception ignored) {}
+        return m != null ? m : "image/jpeg";
+    }
+
+    private void share() {
+        Uri u = uri();
+        if (u == null) return;
+        String m = mime(u);
+        String n = photo.base + "-edit" + (saved.get(at) + 1) + (m.contains("heic") || m.contains("heif") ? ".HEIC" : ".JPG");
+        a.share(u, m, n, 0);
+    }
+
+    private void delete() {
+        final int k = saved.get(at);
+        Page.ask(a, "Delete edit " + (k + 1) + "?", "Its settings go. The copy stays in your gallery.", "Delete", true, new Runnable() {
+            public void run() {
+                Edits.remove(a.store, photo.id, k);
+                a.refreshGrid();
+                saved.clear();
+                JSONArray vs = Edits.all(a.store, photo.id);
+                for (int i = 0; i < vs.length(); i++) if (Edits.uri(vs, i) != null) saved.add(i);
+                if (saved.isEmpty()) { d.dismiss(); return; }
+                at = Math.min(at, saved.size() - 1);
+                load();
+            }
+        }, "Cancel", null);
+    }
+
+    // ---------------------------------------------------------------- ZoomImageView.Listener
+
+    public void onSwipe(int direction) {
+        int n = at + direction;
+        if (n < 0 || n >= saved.size()) return;
+        at = n;
+        load();
+    }
+
+    public void onTap() {
+        barsShown = !barsShown;
+        top.animate().alpha(barsShown ? 1f : 0f).setDuration(150).start();
+        bottom.animate().alpha(barsShown ? 1f : 0f).setDuration(150).start();
+        top.setVisibility(View.VISIBLE);
+        bottom.setVisibility(View.VISIBLE);
+        top.setClickable(barsShown);
+        bottom.setClickable(barsShown);
+    }
+
+    public void onZoomedIn() {}
+    public void onZoom(float zoom, float actualPercent) {}
+    public void onSwipeDown() { d.dismiss(); }
+    public void onSwipeUp() {}
+}

@@ -391,6 +391,8 @@ public class Viewer implements ZoomImageView.Listener {
         s.title("More", null, null);
         final Uri u = uri(p);
         if (u != null) s.action(Icon.FILE, "Open in Gallery", "The phone's own copy", Ui.TEXT, new Runnable() { public void run() { s.dismiss(); a.openInGallery(u, mime(p)); } });
+        if (EditView.latest(a.store, p.id) != null) s.action(Icon.EDIT, "See the edited copies", "Look at and share your saved edits, without the editor", Ui.TEXT,
+                new Runnable() { public void run() { s.dismiss(); EditView.open(a, p, -1); } });
         s.action(Icon.ROTATE, "Turn a quarter", "Remembered, and written into the phone's copy", Ui.TEXT, new Runnable() { public void run() { s.dismiss(); rotate(); } });
         if (p.hasRaw()) s.action(Icon.COPY, "Save as DNG", "The RAW for Lightroom or Snapseed, in Pictures/AlphaLink/RAW", Ui.TEXT, new Runnable() { public void run() { s.dismiss(); saveDng(p); } });
         if (a.thumbs.live(p)) {

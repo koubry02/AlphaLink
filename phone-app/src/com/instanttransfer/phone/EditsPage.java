@@ -21,7 +21,7 @@ final class EditsPage extends Page {
     EditsPage(MainActivity a, Photo photo) {
         super(a, "Edits");
         this.photo = photo;
-        setSubtitle(photo.base + ". Each edit is kept on its own; the original never changes. Long-press an edit to delete it.");
+        setSubtitle(photo.base + ". Each edit is kept on its own; the original never changes. Tap a saved copy to see it, share it or edit it again. Long-press an edit to delete it.");
     }
 
     @Override
@@ -38,7 +38,10 @@ final class EditsPage extends Page {
             final int k = i;
             String u = Edits.uri(vs, i);
             grid.addView(tile(size, u, photo, "Edit " + (i + 1), u != null ? "Saved copy" : "Not saved yet", new Runnable() {
-                public void run() { close(); Editor.open(a, photo, false, k); }
+                public void run() { // a saved copy opens to look at; one not saved yet opens in the editor
+                    if (Edits.uri(Edits.all(a.store, photo.id), k) != null && EditView.open(a, photo, k)) return;
+                    close(); Editor.open(a, photo, false, k);
+                }
             }, new Runnable() {
                 public void run() {
                     Page.ask(a, "Delete edit " + (k + 1) + "?", "Its settings go. A copy you saved stays in your gallery.", "Delete", true, new Runnable() {

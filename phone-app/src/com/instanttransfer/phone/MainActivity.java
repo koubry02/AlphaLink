@@ -780,6 +780,25 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     /** Share a shot: asks JPG or RAW when it has both; fetches the file first if needed. */
     void shareShot(final Photo p) {
+        final Uri edit = EditView.latest(store, p.id);
+        if (edit != null) { // an edited copy exists: offer it first
+            final java.util.List<String> kinds = new java.util.ArrayList<String>();
+            java.util.List<String> labels = new java.util.ArrayList<String>(), subs = new java.util.ArrayList<String>();
+            kinds.add("EDIT"); labels.add("Edited copy"); subs.add("The last edit you saved");
+            if (p.hasJpg()) { kinds.add("JPG"); labels.add("Original JPG"); subs.add(mb(p.jpg) + ", as the camera made it"); }
+            if (p.hasRaw()) { kinds.add("ARW"); labels.add("RAW"); subs.add(mb(p.raw) + ", sent as a file"); }
+            Page.choose(this, "Share " + p.base, labels.toArray(new String[0]), subs.toArray(new String[0]), new Page.Pick() {
+                public void picked(int which) {
+                    String k = kinds.get(which);
+                    if (!k.equals("EDIT")) { shareFile(p, k); return; }
+                    String m = null;
+                    try { m = getContentResolver().getType(edit); } catch (Exception ignored) {}
+                    if (m == null) m = "image/jpeg";
+                    share(edit, m, p.base + "-edit" + (m.contains("hei") ? ".HEIC" : ".JPG"), 0);
+                }
+            });
+            return;
+        }
         if (p.hasJpg() && p.hasRaw()) {
             Page.choose(this, "Share " + p.base, new String[] { "JPG", "RAW" },
                     new String[] { mb(p.jpg) + ", ready for WhatsApp and the like", mb(p.raw) + ", sent as a file" }, new Page.Pick() {
@@ -1636,12 +1655,35 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     /** Shares the selected shots that are on the phone, as JPG where there is one. */
     private void shareSelected() {
+        int withEdits = 0;
+        for (Photo p : all) if (selected.contains(p.id) && EditView.latest(store, p.id) != null) withEdits++;
+        if (withEdits == 0) { shareSelected(false); return; }
+        Page.choose(this, "Share " + selected.size() + " shots", new String[] { "Edited copies", "Originals" },
+                new String[] { withEdits + " of them have a saved edit; the rest go as they are", "As the camera made them" }, new Page.Pick() {
+                    public void picked(int which) { shareSelected(which == 0); }
+                });
+    }
+
+    private void shareSelected(boolean edits) {
         final List<Uri> found = new ArrayList<Uri>();
         final List<String> mimes = new ArrayList<String>(), names = new ArrayList<String>();
+        final List<Integer> turns = new ArrayList<Integer>();
         int missing = 0;
         boolean raw = false;
         for (Photo p : all) {
             if (!selected.contains(p.id)) continue;
+            Uri e = edits ? EditView.latest(store, p.id) : null;
+            if (e != null) {
+                String m = null;
+                try { m = getContentResolver().getType(e); } catch (Exception ignored) {}
+                if (m != null) { // null: the copy is gone, fall back to the original
+                    found.add(e);
+                    mimes.add(m);
+                    names.add(p.base + "-edit" + (m.contains("hei") ? ".HEIC" : ".JPG"));
+                    turns.add(0);
+                    continue;
+                }
+            }
             String ext = "JPG";
             Uri u = p.hasJpg() ? store.importedUri(p.id + ".JPG") : null;
             if (u == null && p.hasRaw()) { ext = "ARW"; u = store.importedUri(p.id + ".ARW"); raw |= u != null; }
@@ -1649,20 +1691,16 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 found.add(u);
                 mimes.add(ext.equals("JPG") ? "image/jpeg" : "image/x-sony-arw");
                 names.add(p.base + "." + ext);
+                turns.add(ext.equals("JPG") ? store.rotation(p.id) : 0);
             } else missing++;
         }
         if (found.isEmpty()) { toast("Get the shots first, then share them"); return; }
-        if (found.size() == 1 && selected.size() == 1) {
+        if (!edits && found.size() == 1 && selected.size() == 1) {
             for (Photo p : all) if (selected.contains(p.id)) { shareShot(p); return; }
         }
         final boolean anyRaw = raw;
         final int left = missing;
-        if (!anyRaw) {
-            final List<Integer> turns = new ArrayList<Integer>();
-            for (Photo p : all) if (selected.contains(p.id) && store.importedUri(p.id + ".JPG") != null && thumbs.exists(store.importedUri(p.id + ".JPG")))
-                turns.add(store.rotation(p.id));
-            if (turns.size() == found.size() && pickSize(found, names, turns, new Runnable() { public void run() { shareFull(found, mimes, names, false, left); } })) return;
-        }
+        if (!anyRaw && pickSize(found, names, turns, new Runnable() { public void run() { shareFull(found, mimes, names, false, left); } })) return;
         shareFull(found, mimes, names, anyRaw, left);
     }
 
@@ -1716,7 +1754,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 ui.post(new Runnable() {
                     public void run() {
                         Intent i = new Intent(Intent.ACTION_SEND_MULTIPLE);
-                        i.setType(anyRaw ? "*/*" : "image/jpeg");
+                        boolean allJpg = true;
+                        for (String m : mimes) allJpg &= m.equals("image/jpeg");
+                        i.setType(anyRaw ? "*/*" : allJpg ? "image/jpeg" : "image/*");
                         i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
                         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                         startActivity(Intent.createChooser(i, "Share " + uris.size() + " shots"));
