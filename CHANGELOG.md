@@ -2,6 +2,10 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.29
+
+- **The camera retries a stalled join:** if joining the phone's network stops at the password exchange (shown as GROUP_HANDSHAKE or FOUR_WAY_HANDSHAKE), it starts the join over after 8 s, up to three times.
+
 ## 5.28
 
 - **Send as you shoot is started by hand, each time:** switch it on in the camera menu (tap the camera pill) while connected. It no longer starts by itself when the phone connects, and once it ends the switch is off again. Settings keeps only how it works (network, RAW).

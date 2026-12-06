@@ -641,7 +641,7 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                     android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
                     boolean joined = false;
                     String state = "";
-                    int completedFor = 0;
+                    int completedFor = 0, handshakeFor = 0;
                     for (int s = 0; s < 60 && !joined; s++) {
                         wifiBusySince = System.currentTimeMillis();
                         android.net.wifi.WifiInfo now = wifiManager.getConnectionInfo();
@@ -659,6 +659,15 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
                             boolean done = "COMPLETED".equals(state);
                             completedFor = done ? completedFor + 1 : 0;
                             bg(StatusScreen.WAIT, "Joining " + name + "  " + s + " s  (" + (done ? "joined, waiting for an address from the phone" : state) + ")");
+                            boolean shake = state.endsWith("_HANDSHAKE");
+                            handshakeFor = shake ? handshakeFor + 1 : 0;
+                            if (handshakeFor == 8 || handshakeFor == 20 || handshakeFor == 35) { // the password exchange stalled: start it over
+                                Log.i("Stuck in " + state + " for " + handshakeFor + " s: disconnecting and joining again");
+                                wifiManager.disconnect();
+                                SystemClock.sleep(500);
+                                wifiManager.enableNetwork(chosen.networkId, true);
+                                wifiManager.reconnect();
+                            }
                             if (completedFor == 12 || completedFor == 30) { // joined but no address: ask again
                                 Log.i("No address after " + completedFor + " s: reassociating");
                                 wifiManager.reassociate();
