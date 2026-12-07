@@ -1060,6 +1060,7 @@ final class Editor {
         if (small != null && history.size() > 1 && AutoEdit.hasFinish(params) && !same(opened, params)) AutoEdit.learnFinish(a.store, small, params);
         d.dismiss();
         a.refreshGrid();
+        Ai.releaseLater(); // the models' memory back to the phone
     }
 
     // ---------------------------------------------------------------- saving
@@ -1104,7 +1105,7 @@ final class Editor {
     }
 
     /** The model Larger uses: Snapdragon (Qualcomm's QuickSRNet) unless Real-ESRGAN was chosen. */
-    static String upscaler(MainActivity a) { return "best".equals(a.store.str("upscaler")) ? Ai.SR_BEST : Ai.SR_FAST; }
+    static String upscaler(MainActivity a) { return UpscaleService.upscaler(a.store); }
 
     /**
      * The saved copy made larger by AI when the edit asks: twice the size, or a crop back to the
@@ -1112,9 +1113,7 @@ final class Editor {
      */
     static Bitmap larger(MainActivity a, EditParams e, Bitmap out, int srcW, int srcH, Ai.Steps steps) {
         if (e.larger == 0 || out == null || !Ai.have(a, upscaler(a))) return out;
-        int w = out.getWidth(), h = out.getHeight();
-        float k = e.larger == 2 ? 2f : Math.max(srcW, srcH) / (float) Math.max(w, h);
-        k = (float) Math.min(Math.min(k, 4), Math.sqrt(48e6 / ((double) w * h)));
+        float k = UpscaleService.factor(e.larger, out.getWidth(), out.getHeight(), srcW, srcH);
         if (k < 1.05f) return out;
         Bitmap big = Ai.upscale(a, out, upscaler(a), k, steps);
         if (big == null) return out;
@@ -1125,7 +1124,24 @@ final class Editor {
     private void write(Bitmap out, Bitmap gain) {
         String msg;
         try {
-            if (params.larger != 0) {
+            // in the background: saved at its own size now, made larger afterwards (see UpscaleService)
+            boolean later = savedAs.larger != 0 && out != null && a.store.opt("upscaleBg")
+                    && UpscaleService.factor(savedAs.larger, out.getWidth(), out.getHeight(), engine.sourceWidth(), engine.sourceHeight()) >= 1.05f;
+            if (later) {
+                File[] kept = UpscaleService.keep(a, out, gain);
+                String name = saveCopy(a, p, out, gain);
+                String u = a.store.str("edited:" + p.id);
+                if (u != null && !u.equals("1")) {
+                    UpscaleService.queue(a, a.store, u, name, kept, savedAs.larger, engine.sourceWidth(), engine.sourceHeight());
+                    msg = "Saved " + name + ". Making it larger in the background: see the notification";
+                } else {
+                    for (File f : kept) if (f != null) f.delete();
+                    msg = "Saved " + name + " to " + FOLDER.replaceAll("/$", "") + ". It couldn't be made larger";
+                }
+                finishSave(msg);
+                return;
+            }
+            if (savedAs.larger != 0) {
                 out = larger(a, savedAs, out, engine.sourceWidth(), engine.sourceHeight(), new Ai.Steps() {
                     public boolean at(final int done, final int total) {
                         ui.post(new Runnable() { public void run() { status.setText("Making it larger with AI: " + (done * 100 / Math.max(1, total)) + "%"); } });
@@ -1141,6 +1157,10 @@ final class Editor {
         } catch (Throwable t) {
             msg = "Couldn't save the copy: " + t.getMessage();
         }
+        finishSave(msg);
+    }
+
+    private void finishSave(String msg) {
         final String m = msg;
         ui.post(new Runnable() {
             public void run() {
@@ -1729,7 +1749,7 @@ final class Editor {
         status.setVisibility(View.VISIBLE);
         final EditParams now = params.copy();
         final int sw = engine.sourceWidth(), sh = engine.sourceHeight();
-        new Thread(new Runnable() {
+        AI_WORK.execute(new Runnable() {
             public void run() {
                 List<Framing.Crop> got = new ArrayList<Framing.Crop>();
                 try {
@@ -1756,7 +1776,7 @@ final class Editor {
                     }
                 });
             }
-        }, "framing").start();
+        });
     }
 
     private void showSuggestion(int i) {
@@ -2382,7 +2402,7 @@ final class Editor {
         if (need) {
             final Runnable w = work;
             withModels(new String[] { Ai.ERASE }, "Filling in what you painted over", w);
-        } else new Thread(work, "erase").start();
+        } else AI_WORK.execute(work);
     }
 
     // ---------------------------------------------------------------- depth: lens blur and fog
@@ -2433,10 +2453,17 @@ final class Editor {
         android.view.ViewGroup r2 = chipRow(col);
         chipIn(r2, "Snapdragon \u00b7 fast", !best, new Runnable() { public void run() { a.store.setStr("upscaler", "fast"); refresh(); } });
         chipIn(r2, "Real-ESRGAN \u00b7 cleanest", best, new Runnable() { public void run() { a.store.setStr("upscaler", "best"); refresh(); } });
+        final boolean bg = a.store.opt("upscaleBg");
+        if (params.larger != 0) {
+            android.view.ViewGroup r3 = chipRow(col);
+            chipIn(r3, "In the background", bg, new Runnable() { public void run() { a.store.setOpt("upscaleBg", true); refresh(); } });
+            chipIn(r3, "Wait for it", !bg, new Runnable() { public void run() { a.store.setOpt("upscaleBg", false); refresh(); } });
+        }
         note(col, (params.larger == 0 ? "Saved at the photo's own size. "
                 : params.larger == 2 ? "Saved twice as wide and tall, detail drawn in by AI (up to 48 MP). "
                 : "The crop saved as large as the whole photo, detail drawn in by AI. ")
-                + (best ? "Real-ESRGAN: cleanest, takes minutes." : "Snapdragon: Qualcomm's QuickSRNet, quick, keeps texture."));
+                + (best ? "Real-ESRGAN: cleanest, takes minutes. " : "Snapdragon: Qualcomm's QuickSRNet, quick, keeps texture. ")
+                + (params.larger == 0 ? "" : bg ? "Saved at once, made larger while you carry on." : "Saving waits until it's done."));
     }
 
     // ---------------------------------------------------------------- masks
@@ -2502,6 +2529,22 @@ final class Editor {
     private boolean asking;
 
     /**
+     * The models' work, one job at a time: two models side by side would need their memory at
+     * once, and the phone slows for everything else. Downloads run beside it.
+     */
+    static final java.util.concurrent.ExecutorService AI_WORK = java.util.concurrent.Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+        public Thread newThread(Runnable r) {
+            final Runnable job = r;
+            return new Thread(new Runnable() {
+                public void run() {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                    job.run();
+                }
+            }, "ai");
+        }
+    });
+
+    /**
      * Makes sure the models are on the phone, then runs then on a background thread. Small ones
      * download straight away; a big one (tens of MB) asks first. Download progress shows in the status.
      */
@@ -2534,15 +2577,19 @@ final class Editor {
                                 return;
                             }
                         }
-                        ui.post(new Runnable() { public void run() { status.setText(what); status.setVisibility(View.VISIBLE); } });
-                        try { then.run(); }
-                        catch (final Throwable t) {
-                            android.util.Log.w("AlphaLink", what, t);
-                            ui.post(new Runnable() { public void run() { a.toast("Couldn't do it: " + t.getMessage()); } });
-                        }
-                        ui.post(new Runnable() { public void run() { if (!busyAi()) status.setVisibility(View.GONE); } });
+                        AI_WORK.execute(new Runnable() {
+                            public void run() {
+                                ui.post(new Runnable() { public void run() { status.setText(what); status.setVisibility(View.VISIBLE); } });
+                                try { then.run(); }
+                                catch (final Throwable t) {
+                                    android.util.Log.w("AlphaLink", what, t);
+                                    ui.post(new Runnable() { public void run() { a.toast("Couldn't do it: " + t.getMessage()); } });
+                                }
+                                ui.post(new Runnable() { public void run() { if (!busyAi()) status.setVisibility(View.GONE); } });
+                            }
+                        });
                     }
-                }, "ai").start();
+                }, "ai-download").start();
             }
         };
         if (big == 0 || asking) { go.run(); return; }
@@ -2639,7 +2686,7 @@ final class Editor {
         final int gw = skyW, gh = skyH;
         final Bitmap src = segSource;
         final boolean lin = linear;
-        new Thread(new Runnable() {
+        AI_WORK.execute(new Runnable() {
             public void run() {
                 float[] got = null;
                 int w = src.getWidth(), h = src.getHeight();
@@ -2667,7 +2714,7 @@ final class Editor {
                     }
                 });
             }
-        }, "sky").start();
+        });
     }
 
     private boolean finding;
@@ -2679,7 +2726,7 @@ final class Editor {
         final float x = m.x0, y = m.y0;
         final Bitmap src = segSource;
         final boolean lin = linear;
-        new Thread(new Runnable() {
+        AI_WORK.execute(new Runnable() {
             public void run() {
                 String err = Ai.fetch(a, Ai.SUBJECT);
                 float[] map = null;
@@ -2706,7 +2753,7 @@ final class Editor {
                     }
                 });
             }
-        }, "subject").start();
+        });
     }
 
     /** A linear copy brightened to look about right, for the models. */

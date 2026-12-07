@@ -65,6 +65,12 @@ public class FrameCell extends FrameLayout {
     public void setHdr(boolean h) {
         if (h != hdr) { hdr = h; invalidate(); }
     }
+
+    /** The saved edit was made larger with AI: its tag ("AI 2×") next to the edit mark, or null. */
+    private String larger;
+    public void setLarger(String tag) {
+        if (tag == null ? larger != null : !tag.equals(larger)) { larger = tag; invalidate(); }
+    }
     private final Paint flagInk = new Paint(Paint.ANTI_ALIAS_FLAG);
     private boolean selectMode;
     private int stackSize;
@@ -261,18 +267,21 @@ public class FrameCell extends FrameLayout {
             int h = Math.round(5.5f * d);
             pencil.setBounds(Math.round(cx) - h, Math.round(cy) - h, Math.round(cx) + h, Math.round(cy) + h);
             pencil.draw(c);
-            if (hdr) {
+            float right = cx - r - 3 * d;
+            for (String tag : new String[] { hdr ? "HDR" : null, larger }) {
+                if (tag == null) continue;
                 if (hdrInk == null) {
                     hdrInk = new Paint(Paint.ANTI_ALIAS_FLAG);
                     hdrInk.setColor(Ui.ON_MARKER);
                     hdrInk.setTextSize(9 * d);
                     hdrInk.setFakeBoldText(true);
                 }
-                float tw = hdrInk.measureText("HDR"), right = cx - r - 3 * d, left = right - tw - 8 * d;
+                float tw = hdrInk.measureText(tag), left = right - tw - 8 * d;
                 Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
                 bg.setColor(Ui.MARKER_FILL);
                 c.drawRoundRect(new android.graphics.RectF(left, cy - 7 * d, right, cy + 7 * d), 7 * d, 7 * d, bg);
-                c.drawText("HDR", left + 4 * d, cy + 3.2f * d, hdrInk);
+                c.drawText(tag, left + 4 * d, cy + 3.2f * d, hdrInk);
+                right = left - 3 * d;
             }
         }
         if (cull != null) {

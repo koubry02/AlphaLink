@@ -158,6 +158,8 @@ public class Store {
             {"shareSized", "Share at the size each app keeps", "1", "Gallery", "WhatsApp, Instagram, Facebook and Telegram get a copy at their own size: sharper and faster than letting them shrink 24 MP"},
             {"saveHeic", "Save edits as HEIC", "0", "Editing", "About half the size of a JPG and looks the same. Most apps open it; some older ones don't"},
             {"lensFix", "Correct the lens in RAW edits", "1", "Editing", "Straightens bent lines and evens out dark corners and colour fringes, from the camera's own data for the lens"},
+            {"aiGpu", "AI on the graphics chip", "0", "Editing", "Depth, erasing and the masks' models finish sooner, but the phone can stutter or get warm while they work. Off: on the processor, gently. Real-ESRGAN always uses it"},
+            {"upscaleBg", "Make copies larger in the background", "1", "Editing", "With Larger on, the copy is saved at once and made larger afterwards, with a notification, while you carry on. Off: saving waits for it"},
             {"ultraHdr", "Save edits as HDR photos", "0", "Editing", "Brighter highlights on HDR screens (Android 14 and later). Other viewers see a normal JPG"},
             {"stripLocation", "Remove location when sharing", "1", "Location", "Shared copies leave out where the shot was taken. Your own files keep it"},
             {"autoUpdate", "Check for updates", "1", "Updates", "Looks for a new AlphaLink on GitHub once a day, for the phone and the camera"},

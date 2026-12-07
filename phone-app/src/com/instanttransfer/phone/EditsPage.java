@@ -17,6 +17,8 @@ import org.json.JSONArray;
  */
 final class EditsPage extends Page {
     private final Photo photo;
+    /** Captions and tags of copies being made larger, by address: kept up to date while it works. */
+    private final java.util.Map<String, TextView[]> live = new java.util.HashMap<String, TextView[]>();
 
     EditsPage(MainActivity a, Photo photo) {
         super(a, "Edits");
@@ -27,6 +29,8 @@ final class EditsPage extends Page {
     @Override
     protected void build() {
         final JSONArray vs = Edits.all(a.store, photo.id);
+        live.clear();
+        UpscaleService.listener = new Runnable() { public void run() { tick(); } };
         Ui.Flow grid = new Ui.Flow(a, 8);
         grid.setPadding(dp(4), dp(12), dp(4), dp(8));
         list.addView(grid, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -37,7 +41,7 @@ final class EditsPage extends Page {
         for (int i = vs.length() - 1; i >= 0; i--) {
             final int k = i;
             String u = Edits.uri(vs, i);
-            grid.addView(tile(size, u, photo, "Edit " + (i + 1), u != null ? (Edits.hdr(a.store, u) ? "Saved copy · HDR" : "Saved copy") : "Not saved yet", new Runnable() {
+            grid.addView(tile(size, u, photo, "Edit " + (i + 1), sub(u), new Runnable() {
                 public void run() { // a saved copy opens to look at; one not saved yet opens in the editor
                     if (Edits.uri(Edits.all(a.store, photo.id), k) != null && EditView.open(a, photo, k)) return;
                     close(); Editor.open(a, photo, false, k);
@@ -50,6 +54,33 @@ final class EditsPage extends Page {
                 }
             }));
         }
+    }
+
+    private String sub(String u) {
+        if (u == null) return "Not saved yet";
+        String st = Edits.largerState(a.store, u), tag = Edits.largerTag(a.store, u);
+        return "Saved copy" + (Edits.hdr(a.store, u) ? " · HDR" : "") + (st != null ? " · " + st : tag != null ? " · " + tag.substring(3) + " with AI" : "");
+    }
+
+    /** A copy being made larger moved on: its caption and tag follow; once done, its picture too. */
+    private void tick() {
+        if (!d.isShowing()) { UpscaleService.listener = null; return; }
+        boolean finished = false;
+        for (java.util.Map.Entry<String, TextView[]> e : live.entrySet()) {
+            String u = e.getKey();
+            if (Edits.largerState(a.store, u) == null) finished = true;
+            e.getValue()[0].setText(sub(u));
+            String tag = Edits.largerTag(a.store, u);
+            e.getValue()[1].setText(tag == null ? "" : tag);
+            e.getValue()[1].setVisibility(tag == null ? View.GONE : View.VISIBLE);
+        }
+        if (finished) refresh();
+    }
+
+    @Override
+    void close() {
+        if (UpscaleService.listener != null) UpscaleService.listener = null;
+        super.close();
     }
 
     private View tile(int s, final String uri, Photo original, String label, String sub, final Runnable tap, final Runnable hold) {
@@ -77,6 +108,16 @@ final class EditsPage extends Page {
             a.thumbs.thumb(original, iv, false); // not saved yet: the original, marked as such
             iv.setAlpha(0.55f);
         }
+        // made larger with AI (or being made larger): a tag on the picture
+        TextView tag = Ui.text(a, 11, Ui.ON_MARKER, true);
+        tag.setBackground(Ui.round(Ui.MARKER_FILL, dp(10)));
+        tag.setPadding(dp(7), dp(2), dp(7), dp(2));
+        String tg = uri == null ? null : Edits.largerTag(a.store, uri);
+        tag.setText(tg == null ? "" : tg);
+        tag.setVisibility(tg == null ? View.GONE : View.VISIBLE);
+        FrameLayout.LayoutParams tl = new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.START);
+        tl.setMargins(dp(8), dp(8), 0, 0);
+        f.addView(tag, tl);
         c.addView(f, new LinearLayout.LayoutParams(s, s));
         TextView l = Ui.text(a, 14, Ui.TEXT, true);
         l.setText(label);
@@ -86,6 +127,7 @@ final class EditsPage extends Page {
         t.setText(sub);
         t.setPadding(dp(2), dp(2), 0, dp(6));
         c.addView(t);
+        if (uri != null && Edits.largerState(a.store, uri) != null) live.put(uri, new TextView[] { t, tag });
         c.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); tap.run(); } });
         if (hold != null) c.setOnLongClickListener(new View.OnLongClickListener() {
             public boolean onLongClick(View v) { v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); hold.run(); return true; }

@@ -123,10 +123,18 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     // ---------------------------------------------------------------- lifecycle
 
     @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        // in the background, or the phone short of memory: the AI models go (they reload when needed)
+        if (level >= 10 /* TRIM_MEMORY_RUNNING_LOW */) Ai.releaseLater();
+    }
+
+    @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         Hub.init(this);
         store = Hub.store;
+        Ai.afterCrash(this);
         Ui.init(Ui.wantsLight(this, store.str("theme")));
         setTheme(Ui.light ? android.R.style.Theme_DeviceDefault_Light_NoActionBar : android.R.style.Theme_DeviceDefault_NoActionBar);
         link = Hub.link;
@@ -134,6 +142,8 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         importer = Hub.importer;
         Hub.listen(this);
         BackgroundService.apply(this);
+        UpscaleService.library = new java.lang.ref.WeakReference<MainActivity>(this);
+        UpscaleService.resume(this);
         buildUi();
         Ui.bars(getWindow(), Ui.light);
         listenUsb();
@@ -3186,6 +3196,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         c.bind(p.id, badge, label, sel, onPhone, queued, store.flag(p.id), away);
         c.setEdited(store.str("edit:" + p.id) != null || store.str("versions:" + p.id) != null);
         c.setHdr(store.str("versions:" + p.id) != null && Edits.latestHdr(store, p.id));
+        c.setLarger(store.str("versions:" + p.id) != null ? Edits.latestLarger(store, p.id) : null);
         c.setCull(Culling.blurry(store, p.id) ? "Blurry" : Culling.eyes(store, p.id) ? "Eyes closed" : null);
         c.setGone(p.gone);
         int flag = store.flag(p.id);

@@ -620,7 +620,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
             if (GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) != GLES30.GL_FRAMEBUFFER_COMPLETE) return null;
             GLES30.glViewport(0, 0, w, h);
             // flipped: the first row read back is the top of the photo
-            draw(p, g, 1, 1, -1, Math.max(1f, g[0] / w), fw, fh, -1);
+            drawInStrips(p, g, w, h, fw, fh);
             ByteBuffer bb = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder());
             GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bb);
             bb.position(0);
@@ -646,6 +646,28 @@ final class EditEngine implements GLSurfaceView.Renderer {
             GLES30.glDeleteTextures(2, tex, 0);
         }
         return out;
+    }
+
+    /**
+     * A full-size draw in bands of rows, each finished before the next: one draw over 24 MP with
+     * lens blur can keep the graphics chip busy for seconds, which stutters the whole phone and
+     * on some phones gets the graphics reset. Between bands the screen gets drawn.
+     */
+    private void drawInStrips(EditParams p, float[] g, int w, int h, int fw, int fh) {
+        int heavy = p.lensBlur > 0 || smoothing(p) ? 4 : 1;
+        int rows = Math.max(16, 4000000 / heavy / Math.max(1, w));
+        if (rows >= h) { draw(p, g, 1, 1, -1, Math.max(1f, g[0] / w), fw, fh, -1); return; }
+        GLES30.glEnable(GLES30.GL_SCISSOR_TEST);
+        try {
+            for (int y = 0; y < h; y += rows) {
+                GLES30.glScissor(0, y, w, Math.min(rows, h - y));
+                draw(p, g, 1, 1, -1, Math.max(1f, g[0] / w), fw, fh, -1);
+                GLES30.glFinish();
+                Thread.yield();
+            }
+        } finally {
+            GLES30.glDisable(GLES30.GL_SCISSOR_TEST);
+        }
     }
 
     private static boolean smoothing(EditParams p) {

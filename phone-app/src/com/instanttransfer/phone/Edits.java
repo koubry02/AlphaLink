@@ -67,6 +67,31 @@ final class Edits {
         return uri != null && s.str("hdr:" + uri) != null;
     }
 
+    /**
+     * For a saved copy made larger with AI: its tag ("AI 2×"), "AI …" while it's being made larger,
+     * or null for a copy at its own size.
+     */
+    static String largerTag(Store s, String uri) {
+        String v = uri == null ? null : s.str("larger:" + uri);
+        if (v == null) return null;
+        if (!v.equals("wait")) return "AI " + v;
+        Integer p = UpscaleService.progress.get(uri);
+        return p == null ? null : p < 0 ? "AI \u2026" : "AI " + p + "%";
+    }
+
+    /** What a saved copy being made larger is at, for its caption, or null when it isn't. */
+    static String largerState(Store s, String uri) {
+        if (uri == null || !"wait".equals(s.str("larger:" + uri))) return null;
+        Integer p = UpscaleService.progress.get(uri);
+        return p == null ? null : p < 0 ? "larger soon" : "getting larger";
+    }
+
+    /** The tag of the shot's newest saved edit when it was made larger (see largerTag), or null. */
+    static String latestLarger(Store s, String id) {
+        android.net.Uri u = EditView.latest(s, id);
+        return u == null ? null : largerTag(s, u.toString());
+    }
+
     /** True when the shot's newest saved edit is an HDR photo. */
     static boolean latestHdr(Store s, String id) {
         android.net.Uri u = EditView.latest(s, id);

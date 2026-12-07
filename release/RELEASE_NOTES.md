@@ -1,12 +1,8 @@
-# AlphaLink 5.55
+# AlphaLink 5.56
 
-- The editor's panels never scroll: chips wrap, one slider for the chosen setting, so swipes can't move a slider by mistake. The tool bar's names sit under their icons.
-- More masks found for you: people, plants, water, buildings, mountains, road, ground, and face, skin (starts smoothed), eyes (start brighter), hair, clothes, near or far.
-- Lens blur from a depth map (tap to focus) and fog, in Effects.
-- Erase: paint over a person, a wire or dust and it's filled in.
-- Match my style in Auto: your usual light, colour, look and finish for photos like this.
-- Crop suggestions in Crop.
-- Larger when saved: 2x, or a crop back to full size, with Snapdragon (QuickSRNet) or Real-ESRGAN.
-- AI models download once (the big ones ask first) and run on the phone, on its GPU when it can.
+- AI is gentle on the phone: masks, depth and erase run on the processor at low priority, one job at a time, and free their memory when you leave the editor. The graphics chip is a Settings switch (Editing), off by default; a model that brought AlphaLink or the phone down stays off it.
+- Saving at full size with lens blur or skin smoothing no longer stalls the phone.
+- Larger works in the background: the copy is saved at once, made larger with a notification (with Stop), then replaces the saved one. "Wait for it" in Larger saves the old way.
+- Copies made larger are tagged "AI 2×" in the edits and the library.
 
 Install both APKs: the phone app first, then the camera app over USB from the phone (Settings > Camera on USB), or with a computer.

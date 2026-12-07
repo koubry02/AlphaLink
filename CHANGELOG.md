@@ -2,6 +2,13 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.56
+
+- **AI no longer takes the phone over:** the models run on the processor with two threads at background priority, one job at a time, and let go of their memory when you leave the editor or the phone runs short. The graphics chip is a Settings switch (Editing, AI on the graphics chip), off by default; a model that was running on it when AlphaLink or the phone went down stays off it from then on.
+- **Saving full size draws in bands,** so lens blur or smoothing over 24 MP no longer stalls the graphics chip for seconds at a time.
+- **Larger in the background:** with Larger on, the copy is saved straight away and made larger afterwards, with a notification showing how far it is and a Stop button; the larger copy then takes the place of the one saved. "Wait for it" in Larger (or Settings) saves the old way. Battery saver waits for the charger. Real-ESRGAN rests the graphics chip between tiles.
+- **Tagged in the edits:** a copy made larger shows "AI 2×" on its picture in the edits and next to the edit mark in the library; while it works, how far it is.
+
 ## 5.55
 
 - **The editor's panels never scroll:** every tool fits under the photo. Settings show as chips that wrap onto a second line, with one slider for the chosen one, so swiping can't move a slider by mistake. Masks group their settings (Light, Colour, Detail, Shape); looks pick their group from a list.

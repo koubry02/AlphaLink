@@ -109,6 +109,11 @@ final class Ai {
         c.getSharedPreferences("alphalink", 0).edit().remove("model:" + model).apply();
     }
 
+    /** release() off the main thread: it waits for a model that's still working. */
+    static void releaseLater() {
+        new Thread(new Runnable() { public void run() { release(); } }, "ai-release").start();
+    }
+
     /** Lets go of the loaded models (they reload on next use). */
     static synchronized void release() {
         for (Interpreter i : new Interpreter[] { subject, detector, landmarks, skyNet, partsNet }) if (i != null) try { i.close(); } catch (Throwable ignored) {}
@@ -269,9 +274,66 @@ final class Ai {
     private static Interpreter subject, detector, landmarks, skyNet, partsNet;
 
     private static Interpreter open(Context c, String file) {
-        Interpreter.Options o = new Interpreter.Options();
-        o.setNumThreads(Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())));
-        return new Interpreter(new File(dir(c), file), o);
+        return new Interpreter(new File(dir(c), file), cpu());
+    }
+
+    // ---------------------------------------------------------------- gentle on the phone
+
+    /**
+     * Two threads, at background priority: the models never take the whole phone, so scrolling,
+     * the camera and other apps stay smooth while they work. The model's own worker threads are
+     * made by the thread that opens it and keep its priority.
+     */
+    static int threads() { return Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors() - 1)); }
+
+    /** Lowers this thread for a model's work; give the result to restore() after. */
+    static int lower() {
+        int t = android.os.Process.myTid(), was = 0;
+        try {
+            was = android.os.Process.getThreadPriority(t);
+            if (was < android.os.Process.THREAD_PRIORITY_BACKGROUND) android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        } catch (Throwable ignored) {}
+        return was;
+    }
+
+    static void restore(int was) {
+        try { android.os.Process.setThreadPriority(was); } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Whether a model may use the graphics chip: when Settings asks for it, or for Real-ESRGAN
+     * (far too slow on the CPU), and never once it went wrong on this phone.
+     */
+    static boolean gpuAllowed(Context c, String model) {
+        if (c.getSharedPreferences("alphalink", 0).getBoolean("gpuBad:" + model, false)) return false;
+        return model.equals(SR_BEST) || (Hub.store != null && Hub.store.opt("aiGpu"));
+    }
+
+    /**
+     * A model's first run on the graphics chip is written down before it starts and crossed out
+     * after. If AlphaLink (or the phone) went down in between, the note is still there next time
+     * and that model stays on the CPU from then on.
+     */
+    private static void trying(Context c, String model) {
+        c.getSharedPreferences("alphalink", 0).edit().putString("aiTrying", model).commit();
+    }
+
+    private static void tried(Context c) {
+        c.getSharedPreferences("alphalink", 0).edit().remove("aiTrying").commit();
+    }
+
+    /** At start: a model that was running on the graphics chip when AlphaLink stopped stays off it. */
+    static void afterCrash(Context c) {
+        android.content.SharedPreferences sp = c.getSharedPreferences("alphalink", 0);
+        String m = sp.getString("aiTrying", null);
+        if (m != null) sp.edit().remove("aiTrying").putBoolean("gpuBad:" + m, true).commit();
+    }
+
+    /** Runs a model, noting a first run on the graphics chip (see trying()). */
+    static void run(Context c, Net net, Object in, Object out) {
+        boolean first = net.onGpu() && !net.ran;
+        if (first) trying(c, net.model);
+        try { net.i.run(in, out); } finally { if (first) { net.ran = true; tried(c); } }
     }
 
     // ---------------------------------------------------------------- subject
@@ -280,7 +342,12 @@ final class Ai {
      * The thing under (x, y) (0..1 over the picture): a 512 x 512 map of how sure it is, 0..1.
      * The picture is squeezed to a square, as the model was trained.
      */
-    static synchronized float[] subject(Context c, Bitmap pic, float x, float y) {
+    static float[] subject(Context c, Bitmap pic, float x, float y) {
+        int pr = lower();
+        try { return subject0(c, pic, x, y); } finally { restore(pr); }
+    }
+
+    private static synchronized float[] subject0(Context c, Bitmap pic, float x, float y) {
         if (subject == null) subject = open(c, SUBJECT);
         int n = 512;
         Bitmap s = Bitmap.createScaledBitmap(pic, n, n, true);
@@ -336,7 +403,12 @@ final class Ai {
      * What each pixel is: a 512 x 512 map over the picture (squeezed to a square, as the model
      * was trained) of the scene model's kinds, 0 for none of them.
      */
-    static synchronized byte[] scene(Context c, Bitmap pic) {
+    static byte[] scene(Context c, Bitmap pic) {
+        int pr = lower();
+        try { return scene0(c, pic); } finally { restore(pr); }
+    }
+
+    private static synchronized byte[] scene0(Context c, Bitmap pic) {
         if (skyNet == null) skyNet = open(c, SKY);
         int n = 512;
         Bitmap s = Bitmap.createScaledBitmap(pic, n, n, true);
@@ -366,7 +438,12 @@ final class Ai {
      * The parts of the people in a 256 x 256 picture: for background, hair, body skin, face skin,
      * clothes and other things they wear, how likely each pixel is it (0..1, summing to 1).
      */
-    static synchronized float[][] parts(Context c, Bitmap pic256) {
+    static float[][] parts(Context c, Bitmap pic256) {
+        int pr = lower();
+        try { return parts0(c, pic256); } finally { restore(pr); }
+    }
+
+    private static synchronized float[][] parts0(Context c, Bitmap pic256) {
         if (partsNet == null) partsNet = open(c, PARTS);
         int n = 256;
         FloatBuffer in = rgb(pic256, 0f, 1f);
@@ -392,6 +469,7 @@ final class Ai {
         final Interpreter i;
         final Object gpu; // the GPU delegate, or null on the CPU
         final String model;
+        boolean ran;
         Net(Interpreter i, Object gpu, String model) { this.i = i; this.gpu = gpu; this.model = model; }
         public void close() {
             try { i.close(); } catch (Throwable ignored) {}
@@ -402,7 +480,7 @@ final class Ai {
 
     private static Interpreter.Options cpu() {
         Interpreter.Options o = new Interpreter.Options();
-        o.setNumThreads(Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())));
+        o.setNumThreads(threads());
         return o;
     }
 
@@ -410,7 +488,7 @@ final class Ai {
     static Net openNet(Context c, String model, boolean gpuFirst) {
         File f = new File(dir(c), model);
         android.content.SharedPreferences sp = c.getSharedPreferences("alphalink", 0);
-        if (gpuFirst && !sp.getBoolean("gpuBad:" + model, false)) {
+        if (gpuFirst && gpuAllowed(c, model)) {
             org.tensorflow.lite.gpu.CompatibilityList cl = null;
             org.tensorflow.lite.gpu.GpuDelegate g = null;
             try {
@@ -422,10 +500,13 @@ final class Ai {
                     File cache = new File(c.getCacheDir(), "gpu");
                     cache.mkdirs();
                     go.setSerializationParams(cache.getPath(), model.replace('.', '_') + "_" + f.length());
-                    g = new org.tensorflow.lite.gpu.GpuDelegate(go);
-                    Interpreter.Options o = new Interpreter.Options();
-                    o.addDelegate(g);
-                    return new Net(new Interpreter(f, o), g, model);
+                    trying(c, model); // making the delegate can bring a phone's graphics down too
+                    try {
+                        g = new org.tensorflow.lite.gpu.GpuDelegate(go);
+                        Interpreter.Options o = new Interpreter.Options();
+                        o.addDelegate(g);
+                        return new Net(new Interpreter(f, o), g, model);
+                    } finally { tried(c); }
                 }
             } catch (Throwable t) {
                 android.util.Log.w("AlphaLink", "GPU for " + model, t);
@@ -457,6 +538,11 @@ final class Ai {
      * disparity (1 / distance, up to scale), which is what a lens's blur follows too.
      */
     static float[] depth(Context c, Bitmap pic) {
+        int pr = lower();
+        try { return depth0(c, pic); } finally { restore(pr); }
+    }
+
+    private static float[] depth0(Context c, Bitmap pic) {
         int n = 518;
         Bitmap s = Bitmap.createScaledBitmap(pic, n, n, true);
         FloatBuffer in = rgb(s, 0f, 1f);
@@ -467,7 +553,7 @@ final class Ai {
             try {
                 float[][][][] out = new float[1][n][n][1];
                 in.rewind();
-                net.i.run(in, out);
+                run(c, net, in, out);
                 float[] v = new float[n * n];
                 for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) v[y * n + x] = out[0][y][x][0];
                 if (sane(v)) d = v;
@@ -493,6 +579,11 @@ final class Ai {
      * 512 x 512; returns the filled one as ARGB pixels.
      */
     static int[] erase(Context c, int[] px, float[] mask) {
+        int pr = lower();
+        try { return erase0(c, px, mask); } finally { restore(pr); }
+    }
+
+    private static int[] erase0(Context c, int[] px, float[] mask) {
         int n = 512;
         FloatBuffer img = ByteBuffer.allocateDirect(n * n * 3 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
         FloatBuffer m = ByteBuffer.allocateDirect(n * n * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
@@ -512,7 +603,9 @@ final class Ai {
                 float[][][][] out = new float[1][n][n][3];
                 java.util.Map<Integer, Object> outs = new java.util.HashMap<Integer, Object>();
                 outs.put(0, out);
-                net.i.runForMultipleInputsOutputs(new Object[] { img, m }, outs);
+                boolean first = net.onGpu();
+                if (first) trying(c, ERASE);
+                try { net.i.runForMultipleInputsOutputs(new Object[] { img, m }, outs); } finally { if (first) tried(c); }
                 float[] probe = new float[n * 3];
                 for (int x = 0; x < n; x++) for (int k = 0; k < 3; k++) probe[x * 3 + k] = out[0][n / 2][x][k];
                 if (!sane(probe)) { if (net.onGpu()) { gpuFailed(c, ERASE); continue; } throw new RuntimeException("the erase model gave nothing usable"); }
@@ -541,6 +634,11 @@ final class Ai {
      * Returns null when stopped.
      */
     static Bitmap upscale(Context c, Bitmap pic, String model, float scale, Steps steps) {
+        int pr = lower();
+        try { return upscale0(c, pic, model, scale, steps); } finally { restore(pr); }
+    }
+
+    private static Bitmap upscale0(Context c, Bitmap pic, String model, float scale, Steps steps) {
         int T = 128, O = 12; // tile in, overlap on each side
         int w = pic.getWidth(), h = pic.getHeight();
         int ow = Math.round(w * scale), oh = Math.round(h * scale);
@@ -568,7 +666,9 @@ final class Ai {
                             in.put(((p >> 16) & 255) / 255f).put(((p >> 8) & 255) / 255f).put((p & 255) / 255f);
                         }
                     in.rewind();
-                    net.i.run(in, res);
+                    long t0 = System.nanoTime();
+                    run(c, net, in, res);
+                    long took = (System.nanoTime() - t0) / 1000000;
                     if (!checked) {
                         float[] probe = new float[T * 4 * 3];
                         for (int x = 0; x < T * 4; x++) for (int k = 0; k < 3; k++) probe[x * 3 + k] = res[0][T * 2][x][k];
@@ -581,6 +681,9 @@ final class Ai {
                             net.i.run(in, res);
                         }
                     }
+                    // the graphics chip also draws the screen: rest as long as the tile took, so
+                    // everything else stays smooth; the CPU threads are already at background priority
+                    if (net.onGpu()) try { Thread.sleep(Math.max(8, Math.min(400, took))); } catch (InterruptedException e) { out.recycle(); return null; }
                     int B = T * 4;
                     for (int y = 0; y < B; y++)
                         for (int x = 0; x < B; x++) {
@@ -638,7 +741,12 @@ final class Ai {
     }
 
     /** Faces in a picture (a 1000-odd px copy is plenty), each with how open its eyes are. */
-    static synchronized List<Face> faces(Context c, Bitmap pic) {
+    static List<Face> faces(Context c, Bitmap pic) {
+        int pr = lower();
+        try { return faces0(c, pic); } finally { restore(pr); }
+    }
+
+    private static synchronized List<Face> faces0(Context c, Bitmap pic) {
         if (detector == null) detector = open(c, "face_detector.tflite");
         if (landmarks == null) landmarks = open(c, "face_landmarks_detector.tflite");
         int w = pic.getWidth(), h = pic.getHeight(), side = Math.max(w, h);
