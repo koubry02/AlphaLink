@@ -139,7 +139,7 @@ public class Store {
     public static final String[][] OPTIONS = {
             // key, label, default, group, explanation
             {"auto", "Get new shots when you connect", "0", "Getting shots", "Everything newer than the last shots you got"},
-            {"fastTransfer", "Fast transfer", "1", "Getting shots", "Camera's own UDP link with loss recovery, checked bit for bit. Off: plain HTTP"},
+            {"fastTransfer", "Fast transfer", "1", "Getting shots", "Faster, and every file checked to the last byte. Off: the slower standard way"},
             {"parallel", "Two files at once", "1", "Getting shots", "Keeps the Wi-Fi busy between files"},
             {"skipImported", "Skip shots already on the phone", "1", "Getting shots", ""},
             {"compress", "Compress when it saves time", "1", "Getting shots", "Usually off for JPG and RAW, decided per file"},

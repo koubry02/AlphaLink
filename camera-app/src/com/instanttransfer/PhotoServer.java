@@ -48,6 +48,8 @@ public class PhotoServer {
     public interface Listener {
         void onTransfer(String name, long bytes, long millis, boolean compressed);
         void onSending(String name, long sent, long total);
+        /** A send ended early: the phone hung up or the card read failed. */
+        void onStopped(String name);
         void onClient(String address);
     }
 
@@ -735,14 +737,19 @@ public class PhotoServer {
         byte[] buf = new byte[BUF];
         long sent = already, last = 0;
         int n;
-        while ((n = in.read(buf)) > 0) {
-            out.write(buf, 0, n);
-            sent += n;
-            long now = System.currentTimeMillis();
-            if (listener != null && now - last > 250) {
-                last = now;
-                listener.onSending(name, sent, total);
+        try {
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                sent += n;
+                long now = System.currentTimeMillis();
+                if (listener != null && now - last > 250) {
+                    last = now;
+                    listener.onSending(name, sent, total);
+                }
             }
+        } catch (IOException e) {
+            if (listener != null) listener.onStopped(name);
+            throw e;
         }
         if (listener != null)
             listener.onSending(name, sent, total);

@@ -26,6 +26,9 @@ final class Hub {
         return u != null && cam != null && cam.equals(u.cam);
     }
 
+    /** Id of the camera Send as you shoot is receiving from (null when none). */
+    static volatile String bgCam;
+
     /** Id of the camera connected right now (null when none). */
     static volatile String liveCam;
     /** The connected camera's battery, -1 when unknown. */
@@ -61,17 +64,22 @@ final class Hub {
             }
 
             public void onImported(Importer.Job job, Uri uri) {
-                if (job.ext.equals("JPG") && store.rotation(job.id) != 0) { // the user turned it: the copy shows it that way too
-                    final Uri u = uri;
-                    final int deg = thumbs.rotation(job.id);
-                    new Thread(new Runnable() { public void run() { thumbs.writeOrientation(u, deg); } }, "orient").start();
-                }
-                if (store.opt("location")) {
+                // EXIF changes one after the other (each rewrites the file), then the camera's copy goes,
+                // only once the phone's copy has been written and reads back whole
+                final boolean turn = job.ext.equals("JPG") && store.rotation(job.id) != 0; // the user turned it: the copy shows it that way too
+                final boolean geo = store.opt("location"), del = store.opt("deleteAfter");
+                if (turn || geo || del) {
                     final Importer.Job j = job;
                     final Uri u = uri;
-                    new Thread(new Runnable() { public void run() { Geo.tag(app, j, u); } }, "geotag").start();
+                    final int deg = turn ? thumbs.rotation(job.id) : 0;
+                    new Thread(new Runnable() {
+                        public void run() {
+                            try { if (turn) thumbs.writeOrientation(u, deg); } catch (Throwable ignored) {}
+                            try { if (geo) Geo.tag(app, j, u); } catch (Throwable ignored) {}
+                            if (del && intact(app, j, u)) deleteAfter(j);
+                        }
+                    }, "after-save").start();
                 }
-                if (store.opt("deleteAfter")) deleteAfter(job);
                 for (Importer.Listener l : listeners) l.onImported(job, uri);
             }
 
@@ -83,6 +91,25 @@ final class Hub {
                 for (Importer.Listener l : listeners) l.onIdle();
             }
         });
+    }
+
+    /** The saved copy opens and is about the size that came from the camera (EXIF edits change it a little). */
+    static boolean intact(Context c, Importer.Job j, Uri u) {
+        try {
+            android.os.ParcelFileDescriptor fd = c.getContentResolver().openFileDescriptor(u, "r");
+            if (fd == null) return false;
+            long size = fd.getStatSize();
+            fd.close();
+            if (size < j.size - 65536 || size > j.size + 1048576) return false;
+            if (!j.ext.equals("JPG")) return true;
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            java.io.InputStream in = c.getContentResolver().openInputStream(u);
+            try { android.graphics.BitmapFactory.decodeStream(in, null, o); } finally { in.close(); }
+            return o.outWidth > 0 && o.outHeight > 0;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     static void listen(Importer.Listener l) { listeners.addIfAbsent(l); }

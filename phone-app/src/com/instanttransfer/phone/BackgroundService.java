@@ -38,6 +38,7 @@ public class BackgroundService extends Service implements Importer.Listener {
     private volatile String searched = "";
     private volatile String helloProblem; // why the camera's hello can't arrive, if it can't
     private volatile boolean bye; // the camera said it's going back to normal
+    private volatile boolean stopAsked; // Stop camera was tapped in the notification
     private long seenSaved;
     /** Nothing from the camera this long: it's off or back to normal, so Send as you shoot ends. */
     static final long GIVE_UP_MS = 3 * 60000;
@@ -76,6 +77,7 @@ public class BackgroundService extends Service implements Importer.Listener {
 
     /** Back to normal: the hotspot closes, the service stops, the app connects the usual way. */
     private void end(String why) {
+        Hub.bgCam = null;
         Hub.bgState = "Send as you shoot ended: " + why;
         Hub.bgFound = false;
         Hub.store.setOpt("background", false);
@@ -142,7 +144,8 @@ public class BackgroundService extends Service implements Importer.Listener {
                 public void run() {
                     try {
                         Hub.link.get("/api/stop", 5000);
-                        update("Camera stopped. Waiting for it to start again");
+                        stopAsked = true;
+                        update("Camera stopped. Send as you shoot is ending");
                     } catch (Exception e) {
                         update("Camera not reachable");
                     }
@@ -152,6 +155,8 @@ public class BackgroundService extends Service implements Importer.Listener {
         }
         if (!running) {
             running = true;
+            stopAsked = false;
+            bye = false;
             saved = 0;
             Hub.bgSaved = 0;
             Hub.bgState = "Waiting for the camera on " + network();
@@ -259,7 +264,7 @@ public class BackgroundService extends Service implements Importer.Listener {
                 ip = search();
                 how = "search";
             }
-            if (bye) { end("the camera went back to normal"); break; }
+            if (bye) { end(stopAsked ? "you stopped the camera" : "the camera went back to normal"); break; }
             if (ip == null && stale(Hub.store)) {
                 end(secondsLeft(Hub.store) >= 0 ? "the camera went quiet for a minute, it's off" : "nothing from the camera for 3 minutes, it's off or back to normal");
                 break;
@@ -374,6 +379,7 @@ public class BackgroundService extends Service implements Importer.Listener {
         Set<String> known = new HashSet<String>();
         long gen;
         String cam = Hub.store.cameraId();
+        Hub.bgCam = cam; // the importer fetches this camera's files only
         try {
             byte[] b = Hub.link.get("/api/photos", 20000);
             Library.saveList(cam, b);

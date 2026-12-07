@@ -36,6 +36,8 @@ public class FastSender {
     public interface Listener {
         void onSending(String name, long sent, long total);
         void onTransfer(String name, long bytes, long millis, boolean compressed);
+        /** The send ended without the phone confirming it: cancelled, phone silent, or an error. */
+        void onStopped(String name);
     }
 
     private final CardScanner scanner;
@@ -90,7 +92,7 @@ public class FastSender {
                     synchronized (sessions) { s = sessions.get(id); }
                     if (s == null) continue;
                     if (type == T_FB) s.feedback(b);
-                    else if (type == T_DONE) s.done = true;
+                    else if (type == T_DONE) { s.received = true; s.done = true; }
                 }
             } catch (IOException e) {
                 if (running) Log.e("ALX receive", e);
@@ -156,6 +158,7 @@ public class FastSender {
         final long size;
         final int total;
         volatile boolean done;
+        volatile boolean received;   // the phone confirmed every byte
         volatile long lastFeedback = System.currentTimeMillis();
         private final TreeSet<Integer> resend = new TreeSet<Integer>();
         private final Map<Integer, Long> resentAt = new HashMap<Integer, Long>();
@@ -339,13 +342,14 @@ public class FastSender {
                         try { Thread.sleep(wait / 1000000, (int) (wait % 1000000)); } catch (InterruptedException e) { break; }
                     }
                 }
-                if (done && listener != null) {
+                if (received && listener != null) {
                     listener.onSending(file.getName(), size, size);
                     listener.onTransfer(file.getName(), size, System.currentTimeMillis() - t0, false);
                 }
             } catch (IOException e) {
                 Log.e("ALX session " + id, e);
             } finally {
+                if (!received && listener != null) listener.onStopped(file.getName());
                 if (raf != null) raf.close();
                 synchronized (sessions) { sessions.remove(id); }
             }

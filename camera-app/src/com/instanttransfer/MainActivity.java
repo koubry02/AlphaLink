@@ -783,6 +783,14 @@ public class MainActivity extends Activity implements PhotoServer.Listener, Fast
         ui.postDelayed(new Runnable() { public void run() { refresh(); } }, 4100);
     }
 
+    public void onStopped(String name) {
+        if (name.equals(sending)) {
+            sending = null;
+            sendProgress = -1;
+            refresh();
+        }
+    }
+
     public void onSending(String name, long sent, long total) {
         server.lastRequestAt = System.currentTimeMillis();
         ui.removeCallbacks(undim);

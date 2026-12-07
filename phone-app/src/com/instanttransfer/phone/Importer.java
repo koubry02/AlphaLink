@@ -203,6 +203,12 @@ public class Importer {
 
     private synchronized boolean wanted(Job j) { return pending.contains(j.key()); }
 
+    /** The job's own camera is connected, over the cable or Wi-Fi. */
+    private boolean reachable(Job j) {
+        if (Hub.usbServes(j.cam)) return true;
+        return link.isUp() && Hub.usb == null && (j.cam.equals(Hub.liveCam) || j.cam.equals(Hub.bgCam));
+    }
+
     private synchronized void flying(Job j, Object o) {
         if (o == null) inFlight.remove(j); else inFlight.put(j, o);
     }
@@ -238,8 +244,10 @@ public class Importer {
             int tries = store.opt("retry") ? MAX_TRIES : 1;
             for (int attempt = 1; attempt <= tries && running && wanted(job); attempt++) {
                 try {
-                    while (!link.isUp() && !Hub.usbServes(job.cam) && running)
+                    // only from the camera the job is for: another camera can have a file of the same name
+                    while (!reachable(job) && running && wanted(job))
                         Thread.sleep(500);
+                    if (!wanted(job)) break; // stopped while waiting for its camera
                     File part = download(job);
                     if (!wanted(job)) { part.delete(); break; } // stopped while it came in: not saved
                     uri = save(job, part);
@@ -412,6 +420,10 @@ public class Importer {
                     last[0] = bytes;
                 }
             });
+            if (ok && part.length() != job.size) { // not the file that was listed: never keep it
+                android.util.Log.w("AlphaLink", "fast transfer of " + job.fileName() + " gave " + part.length() + " bytes, expected " + job.size);
+                ok = false;
+            }
             if (ok) {
                 flying(job, null);
                 fastFailures = 0;
@@ -540,19 +552,28 @@ public class Importer {
         if (uri == null)
             throw new IOException("Could not create " + name + " in " + folder);
 
-        OutputStream out = r.openOutputStream(uri);
-        InputStream in = new FileInputStream(part);
         try {
-            byte[] buf = new byte[BUF];
-            int n;
-            while ((n = in.read(buf)) > 0)
-                out.write(buf, 0, n);
-        } catch (IOException e) {
-            r.delete(uri, null, null);
+            OutputStream out = r.openOutputStream(uri);
+            if (out == null) throw new IOException("Could not write " + name);
+            try {
+                InputStream in = new FileInputStream(part);
+                try {
+                    byte[] buf = new byte[BUF];
+                    int n;
+                    while ((n = in.read(buf)) > 0)
+                        out.write(buf, 0, n);
+                } finally {
+                    in.close();
+                }
+            } finally {
+                out.close();
+            }
+        } catch (IOException e) { // no half-made, hidden entry left behind
+            try { r.delete(uri, null, null); } catch (Exception ignored) {}
             throw e;
-        } finally {
-            in.close();
-            out.close();
+        } catch (RuntimeException e) {
+            try { r.delete(uri, null, null); } catch (Exception ignored) {}
+            throw new IOException("Could not write " + name + ": " + e.getMessage());
         }
         ContentValues done = new ContentValues();
         done.put("is_pending", 0);

@@ -705,9 +705,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         java.util.Collections.sort(later, new java.util.Comparator<Photo>() {
             public int compare(Photo x, Photo y) { return x.time < y.time ? -1 : x.time > y.time ? 1 : 0; }
         });
-        int n = 0;
-        for (Photo p : later) n += enqueue(p);
-        if (n > 0) toast("Getting " + later.size() + (later.size() == 1 ? " new shot" : " new shots"));
+        int n = 0, shots = 0;
+        for (Photo p : later) { int k = enqueue(p); n += k; if (k > 0) shots++; }
+        if (n > 0) toast("Getting " + shots + (shots == 1 ? " new shot" : " new shots"));
     }
 
     // ---------------------------------------------------------------- importing
@@ -974,14 +974,18 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     private void primaryClicked() {
         if (!selected.isEmpty()) {
-            int n = 0, away = 0;
+            int n = 0, away = 0, coming = 0;
             for (Photo p : all)
                 if (selected.contains(p.id)) {
-                    if (thumbs.live(p)) n += enqueue(p);
-                    else if (!store.isPhotoImported(p)) away++;
+                    if (thumbs.live(p)) {
+                        int k = enqueue(p);
+                        n += k;
+                        if (k == 0 && !store.isPhotoImported(p)) coming++;
+                    } else if (!store.isPhotoImported(p)) away++;
                 }
             selected.clear();
             if (away > 0) toast(away + (away == 1 ? " shot is" : " shots are") + " on a camera that isn't connected");
+            else if (n == 0 && coming > 0) toast("Already getting " + (coming == 1 ? "it" : "them"));
             else if (n == 0) toast("Those shots are already on your phone");
         } else if (importer.queued() > 0) {
             sheet.show();

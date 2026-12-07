@@ -106,6 +106,9 @@ public class CameraLink {
                 public void onLost(Network n) {
                     network = null;
                     cm.bindProcessToNetwork(null);
+                    // the request is over: nothing is being joined any more, so reconnecting isn't held back
+                    try { cm.unregisterNetworkCallback(this); } catch (Exception ignored) {}
+                    if (callback == this) callback = null;
                     post(false, "Camera Wi-Fi lost");
                 }
 

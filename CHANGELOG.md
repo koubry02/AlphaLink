@@ -2,6 +2,21 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.49
+
+Fixes from a review of the rest of the app:
+
+- **Shots from one camera are never fetched from another:** a queued file waits for the camera it came from. A different camera with the same file name can't fill in for it, and a file whose size doesn't match is refused.
+- **Delete after saving waits until the copy is checked:** the size is checked, and a JPG must open, before anything is deleted from the card. Direction and location are written one after the other, so they no longer overwrite each other.
+- **Stop always stops:** a file waiting for the camera no longer sits in the list after you tap Stop.
+- **Connecting again after the camera drops** no longer gets stuck on "Joining".
+- **The camera's screen is right about sending:** it shows a file as sent only when the phone confirmed it, and "Sending ... %" goes away when a send breaks off.
+- **The library list is saved safely** when two things change it at once.
+- **Stop camera in Send as you shoot** now says the mode is ending, and the end message says you stopped it.
+- **A failed save leaves nothing behind** in the gallery.
+- **Get says how many shots it queued**, and says "Already getting them" if you tap it twice.
+- **Fast transfer setting** explained in plain words.
+
 ## 5.48
 
 Fixes from a review of the USB code:

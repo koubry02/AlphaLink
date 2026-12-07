@@ -28,7 +28,7 @@ final class Library {
      * Saves the camera's list. Shots already on the phone that the card no longer has stay in it,
      * marked "gone", so deleting on the camera never takes them out of the library.
      */
-    static void saveList(String cam, byte[] json) {
+    static synchronized void saveList(String cam, byte[] json) { // one writer at a time: the app and Send as you shoot both save lists
         try {
             JSONObject now = new JSONObject(new String(json, "UTF-8"));
             org.json.JSONArray arr = now.optJSONArray("photos");
@@ -59,7 +59,7 @@ final class Library {
     }
 
     /** Forgets one shot from its camera's kept list (deleted from the phone and no longer on the card). */
-    static void forgetShot(Photo p) {
+    static synchronized void forgetShot(Photo p) {
         try {
             File f = listFile(p.cam);
             byte[] b = read(f);
@@ -130,7 +130,7 @@ final class Library {
         return b != null && b.length == 1 ? b[0] : 0;
     }
 
-    static void move(Store s, String from, String to) {
+    static synchronized void move(Store s, String from, String to) {
         File a = new File(ctx.getFilesDir(), "library/" + from), b = new File(ctx.getFilesDir(), "library/" + to);
         if (!a.exists()) return;
         if (!b.exists()) { a.renameTo(b); return; }
@@ -140,7 +140,7 @@ final class Library {
         // the list names shots by card path only, so it stays valid under the new id
     }
 
-    static void forget(String cam) {
+    static synchronized void forget(String cam) {
         File d = new File(ctx.getFilesDir(), "library/" + cam);
         File[] files = d.listFiles();
         if (files != null) for (File f : files) f.delete();

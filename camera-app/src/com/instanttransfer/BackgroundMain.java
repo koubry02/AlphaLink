@@ -110,6 +110,7 @@ public final class BackgroundMain {
         PhotoServer.Listener http = new PhotoServer.Listener() {
             public void onTransfer(String name, long bytes, long millis, boolean compressed) { lastActivity = System.currentTimeMillis(); }
             public void onSending(String name, long sent, long total) { lastActivity = System.currentTimeMillis(); }
+            public void onStopped(String name) { lastActivity = System.currentTimeMillis(); }
             public void onClient(String address) {
                 lastActivity = System.currentTimeMillis();
                 if (!address.startsWith("127.")) phoneSeenAt = lastActivity;
@@ -118,6 +119,7 @@ public final class BackgroundMain {
         FastSender.Listener udp = new FastSender.Listener() {
             public void onSending(String name, long sent, long total) { lastActivity = System.currentTimeMillis(); }
             public void onTransfer(String name, long bytes, long millis, boolean compressed) { lastActivity = System.currentTimeMillis(); }
+            public void onStopped(String name) { lastActivity = System.currentTimeMillis(); }
         };
         final PhotoServer server = new PhotoServer(scanner, http);
         BackgroundMain.server = server;

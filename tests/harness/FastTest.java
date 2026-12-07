@@ -13,6 +13,7 @@ public class FastTest {
     CardScanner sc = new CardScanner(); sc.scan();
     FastSender fs = new FastSender(sc, new FastSender.Listener() {
       public void onSending(String n, long s, long t) {}
+      public void onStopped(String n) { System.out.println("  camera: stopped " + n); }
       public void onTransfer(String n, long b, long ms, boolean c) { System.out.println("  camera: sent " + n + " in " + ms + " ms"); }
     });
     fs.start();

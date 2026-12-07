@@ -1,10 +1,10 @@
-# AlphaLink 5.48
+# AlphaLink 5.49
 
-USB fixes:
-- Stopping Get over USB really stops, and a broken-off copy no longer confuses the next request.
-- A second camera isn't mistaken for the first (serial number, or same files by name and size).
-- Previews over USB match Wi-Fi (full JPG when there's no big preview inside).
-- Delete after saving over USB re-reads the card; cable actions don't wait for small pictures to load.
-- Camera battery read on the camera's own scale; Sony game controllers no longer trigger AlphaLink.
+Fixes from a review of the whole app:
+- Queued shots are only fetched from the camera they came from; size mismatches are refused.
+- Delete after saving waits until the saved copy is checked; direction and location no longer overwrite each other.
+- Stop always clears waiting files; reconnecting after the camera drops no longer sticks on "Joining".
+- The camera shows a file as sent only when the phone confirmed it, and clears "Sending" when a send breaks off.
+- Safer library saves, no leftover gallery entries after a failed save, clearer Get and Stop camera messages.
 
 Install both APKs: the phone app first, then the camera app over USB from the phone (Settings > Camera on USB), or with a computer.

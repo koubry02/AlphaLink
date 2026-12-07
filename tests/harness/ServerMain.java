@@ -5,6 +5,7 @@ public class ServerMain {
     PhotoServer s = new PhotoServer(sc, new PhotoServer.Listener() {
       public void onTransfer(String n, long b, long ms, boolean c) { System.out.println("TRANSFER " + n + " " + b + " " + ms + "ms deflate=" + c); }
       public void onClient(String ad) {}
+      public void onStopped(String n) { System.out.println("STOPPED " + n); }
       public void onSending(String n, long s, long t) { if (s == t) System.out.println("SENDING-DONE " + n + " " + s + "/" + t); }
     });
     s.start();
