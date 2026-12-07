@@ -168,11 +168,11 @@ public class TransferSheet {
 
     public void progress(String name, long done, long total, double mbps, long eta) {
         curName.setText(name);
-        String speed = "";
-        if (a.store.opt("stats")) {
-            speed = String.format(Locale.US, ", %.1f MB/s", mbps);
+        boolean usb = "USB".equals(a.importer.via());
+        String speed = mbps > 0.05 ? String.format(Locale.US, ", %.1f MB/s over %s", mbps, usb ? "USB" : "Wi-Fi") : usb ? ", over USB" : "";
+        if (a.store.opt("stats") && !usb) {
             int link = a.link.linkSpeedMbps();
-            if (link > 0) speed += ", Wi-Fi " + link + " Mbps";
+            if (link > 0) speed += " (" + link + " Mbps link)";
         }
         curDetail.setText(String.format(Locale.US, "%.1f of %.1f MB%s", done / 1048576.0, total / 1048576.0, speed));
         List<Importer.Job> act = a.importer.active();

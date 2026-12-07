@@ -129,6 +129,11 @@ final class UsbPage extends Page {
             if (c.lens != null) s.append(s.length() > 0 ? " · " : "").append(c.lens);
             add(g, info(c.photos.size() + (c.photos.size() == 1 ? " shot" : " shots") + " on the card", s.toString()));
             if (c.capacity > 0) add(g, info("Card", MainActivity.mb(c.free) + " free of " + MainActivity.mb(c.capacity)));
+            if (c.clockOff != Long.MIN_VALUE) {
+                if (c.clockWrong() && c.clockSettable)
+                    add(g, command("Clock: " + c.clockText, "Wrong. Tap to set it to this phone's time", new Runnable() { public void run() { a.usbSetClock(c); } }));
+                else add(g, info("Clock", c.clockText + (c.clockWrong() ? ". Wrong: set it on the camera, MENU > Setup > Date/Time Setup" : ", right")));
+            }
         }
 
         if (shared != null && busy == null) {

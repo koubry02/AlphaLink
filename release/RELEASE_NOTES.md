@@ -1,7 +1,8 @@
-# AlphaLink 5.46
+# AlphaLink 5.47
 
-- **Get works over the USB cable.** With the camera plugged in (USB Connection: MTP), the library uses the cable for everything: Get, picked shots, previews, RAW editing, sharing and deleting from the camera.
-- **No Wi-Fi while the camera is on the cable.** AlphaLink drops the camera's Wi-Fi and Send as you shoot, and goes back to Wi-Fi when you unplug. The camera pill says "USB" with the battery.
-- Plugging in a camera in MTP mode just fills the library; Mass Storage or app install mode still opens the Camera on USB page for installing AlphaLink on the camera.
+- **Camera clock over USB:** AlphaLink checks the camera's clock on the cable and offers to set it from the phone when it's off (where the camera allows it).
+- **Camera battery over USB:** shown in the camera pill and used to slow down or pause Get on a low battery, like on Wi-Fi.
+- **Camera pill on the cable** opens the Camera on USB page.
+- **Speed shown:** Get's sheet shows MB/s and whether it's over USB or Wi-Fi; the "saved" message gives the average.
 
 Install both APKs: the phone app first, then the camera app over USB from the phone (Settings > Camera on USB), or with a computer.

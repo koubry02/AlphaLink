@@ -366,7 +366,6 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             JSONObject o = new JSONObject(json);
             cardFree = o.optLong("cardFree", -1);
             cameraBattery = o.optInt("battery", -1);
-            Hub.cameraBattery = cameraBattery;
             if (o.has("versionName")) cameraVersion = o.optString("versionName");
             String pr = o.optString("problem", null); // an error the camera's AlphaLink caught and survived
             if (pr != null && pr.length() > 0) {
@@ -381,6 +380,13 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             if (g >= 0) { if (cardGen >= 0 && g != cardGen) listedThisLink = false; cardGen = g; }
             reportCameraUpdate(o.optJSONObject("update"));
         } catch (Exception ignored) {}
+        batteryNow(cameraBattery);
+    }
+
+    /** The camera's battery (Wi-Fi or USB): one file at a time under 20%, a stop under 10%. */
+    private void batteryNow(int pct) {
+        cameraBattery = pct;
+        Hub.cameraBattery = pct;
         if (cameraBattery >= 0 && cameraBattery < 20 && !warnedLow) {
             warnedLow = true;
             ui.post(new Runnable() { public void run() { toast("Camera battery under 20%: one file at a time, nothing loaded ahead"); } });
@@ -1042,9 +1048,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         sheet.reset();
         sheet.hide();
         updateDock();
+        double mbps = importer.lastBatchMbps();
         if (shots > 0)
             showSnack(shots + (shots == 1 ? " shot" : " shots") + " saved to " + Importer.FOLDER.replaceAll("/$", "")
-                    + (failed > 0 ? ", " + failed + " failed" : ""));
+                    + (failed > 0 ? ", " + failed + " failed" : "")
+                    + (mbps > 0 ? String.format(Locale.US, " · %.1f MB/s over %s", mbps, importer.lastBatchVia()) : ""));
     }
 
     // ---------------------------------------------------------------- opening files
@@ -3026,6 +3034,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     /** The camera pill opens this: connect or disconnect, Wi-Fi, updates, all cameras, picks and rejects. */
     Sheet showCameraSheet() {
+        if (usbHold()) { openUsb(); return null; } // on the cable: its own page
         final Sheet s = new Sheet(this);
         final boolean live = link.isUp() && Hub.liveCam != null;
         final boolean known = store.ssid() != null;
@@ -3667,6 +3676,55 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         toast(c.label() + " on USB: " + c.photos.size() + (c.photos.size() == 1 ? " shot" : " shots") + ", no Wi-Fi needed");
         if (usbPage != null) usbPage.refresh();
         if (store.auto()) catchUp(c.photos);
+        warnedLow = warnedCritical = false;
+        Hub.ignoreLowBattery = false;
+        batteryNow(c.battery);
+        usbBatteryTicker.run();
+        if (c.clockWrong()) usbClockAsk(c);
+    }
+
+    /** Reads the battery on the cable every minute while it's plugged in. */
+    private final Runnable usbBatteryTicker = new Runnable() {
+        public void run() {
+            ui.removeCallbacks(this);
+            final UsbCamera c = Hub.usb;
+            if (c == null) return;
+            UsbCamera.io.execute(new Runnable() {
+                public void run() {
+                    c.refreshBattery();
+                    ui.post(new Runnable() { public void run() { if (Hub.usb == c) { batteryNow(c.battery); pillText.setText(pillLabel()); } } });
+                }
+            });
+            ui.postDelayed(this, 60000);
+        }
+    };
+
+    /** Once per plug-in: the camera's clock is off, so offer to set it from the phone over the cable. */
+    private void usbClockAsk(final UsbCamera c) {
+        String off = howFar(c.clockOff);
+        if (!c.clockSettable) {
+            Page.tell(this, "The camera's clock is wrong", "It says " + c.clockText + ", " + off + " off. New photos get that date. The camera doesn't take a new time over the cable: on the camera, MENU > Setup (toolbox) > Date/Time Setup.");
+            return;
+        }
+        Page.ask(this, "The camera's clock is wrong",
+                "It says " + c.clockText + ", " + off + " off. New photos get that date. Set it to this phone's time?",
+                "Set it", false, new Runnable() { public void run() { usbSetClock(c); } }, "Not now", null);
+    }
+
+    void usbSetClock(final UsbCamera c) {
+        toast("Setting the camera's clock");
+        UsbCamera.io.execute(new Runnable() {
+            public void run() {
+                final boolean ok = c.setClock();
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (ok) toast("Camera clock set: " + c.clockText);
+                        else Page.tell(MainActivity.this, "Camera clock not set", "The camera didn't take the new time over the cable. On the camera: MENU > Setup (toolbox) > Date/Time Setup.");
+                        if (usbPage != null) usbPage.refresh();
+                    }
+                });
+            }
+        });
     }
 
     private String usbText(UsbCamera c) {
@@ -3679,6 +3737,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     /** Unplugged (or turned off): back to Wi-Fi as usual. */
     void usbGone(UsbCamera c) {
         if (Hub.usb == c) Hub.usb = null;
+        ui.removeCallbacks(usbBatteryTicker);
+        Hub.cameraBattery = -1;
+        cameraBattery = -1;
         final UsbCamera old = c;
         UsbCamera.io.execute(new Runnable() { public void run() { old.close(); } });
         reading = false;

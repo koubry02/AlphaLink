@@ -98,6 +98,16 @@ public class Importer {
     private final long[] sampleT = new long[16], sampleB = new long[16];
     private int sampleN = 0;
     private long lastReport = 0;
+    // the batch since the queue was last empty: for "N shots saved, X MB/s over USB"
+    private long batchT0, batchB0;
+    private volatile double lastBatchMbps;
+    private volatile String via = "Wi-Fi", lastBatchVia = "Wi-Fi";
+
+    /** Average speed of the last finished batch (0 when too short to say), and over what. */
+    public double lastBatchMbps() { return lastBatchMbps; }
+    public String lastBatchVia() { return lastBatchVia; }
+    /** Over what the files are coming right now: "USB" or "Wi-Fi". */
+    public String via() { return via; }
 
     /** The file that started first among those in flight, or null. */
     public synchronized Job current() {
@@ -252,6 +262,12 @@ public class Importer {
                 if (!cancelled)
                     queuedBytes = Math.max(0, queuedBytes - job.size);
                 idle = pending.isEmpty() && active.isEmpty();
+                if (idle && batchT0 > 0) {
+                    long ms = SystemClock.elapsedRealtime() - batchT0;
+                    lastBatchMbps = ms > 1500 ? (received - batchB0) / 1048576.0 / (ms / 1000.0) : 0;
+                    lastBatchVia = via;
+                    batchT0 = 0;
+                }
                 if (cancelled) {
                     if (idle) main.post(new Runnable() { public void run() { listener.onIdle(); } });
                     continue;
@@ -274,6 +290,7 @@ public class Importer {
     private File download(Job job) throws IOException {
         File part = new File(context.getCacheDir(), job.id.replace('/', '_') + "." + job.ext + ".part");
         UsbCamera usb = Hub.usb;
+        via = usb != null && job.cam.equals(usb.cam) ? "USB" : "Wi-Fi";
         if (usb != null && job.cam.equals(usb.cam)) return overUsb(usb, job, part);
         File marker = new File(part.getPath() + ".fast");
         if (!store.opt("resume") || marker.exists()) { // an interrupted fast transfer has holes: start over
@@ -416,6 +433,7 @@ public class Importer {
             long[] d = active.get(job);
             if (d != null) d[0] = done;
             received += Math.max(0, delta);
+            if (batchT0 == 0) { batchT0 = now; batchB0 = received - Math.max(0, delta); }
             if (now - lastReport < 250) return;
             lastReport = now;
             sampleT[sampleN % 16] = now;

@@ -215,6 +215,7 @@ final class UsbPtp {
     static final class DeviceInfo {
         String vendorExtension = "", manufacturer = "", model = "", version = "", serial = "";
         java.util.Set<Integer> ops = new java.util.HashSet<Integer>();
+        java.util.Set<Integer> props = new java.util.HashSet<Integer>();
     }
 
     DeviceInfo deviceInfo() throws IOException {
@@ -226,7 +227,9 @@ final class UsbPtp {
         d.vendorExtension = str(b);
         b.getShort(); // functional mode
         for (int op : shorts(b)) d.ops.add(op);
-        shorts(b); shorts(b); shorts(b); shorts(b); // events, properties, capture and image formats
+        shorts(b); // events
+        for (int pr : shorts(b)) d.props.add(pr);
+        shorts(b); shorts(b); // capture and image formats
         d.manufacturer = str(b);
         d.model = str(b);
         d.version = str(b);
@@ -305,6 +308,19 @@ final class UsbPtp {
     }
 
     // ---------------------------------------------------------------- PTP data types
+
+    /** A PTP string: length in characters with the closing zero, then UTF-16LE. */
+    static byte[] ptpString(String s) {
+        ByteBuffer b = ByteBuffer.allocate(1 + 2 * (s.length() + 1)).order(ByteOrder.LITTLE_ENDIAN);
+        b.put((byte) (s.length() + 1));
+        for (int i = 0; i < s.length(); i++) b.putShort((short) s.charAt(i));
+        b.putShort((short) 0);
+        return b.array();
+    }
+
+    static String readString(byte[] data) {
+        return data == null ? "" : str(ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN));
+    }
 
     private static String str(ByteBuffer b) {
         if (b.remaining() < 1) return "";

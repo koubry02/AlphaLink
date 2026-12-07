@@ -2,6 +2,13 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.47
+
+- **The camera's clock over USB:** with the camera on the cable, AlphaLink checks its clock like it does over Wi-Fi. If it's more than two minutes off, it offers to set it to the phone's time (where the camera allows it over the cable; otherwise it says where to set it on the camera). The Camera on USB page shows the clock too.
+- **Camera battery over USB:** read when plugged in and every minute after, shown in the camera pill, and used like on Wi-Fi: one file at a time under 20%, nothing new under 10% until you say go on.
+- **Tapping the camera pill while on the cable** opens the Camera on USB page instead of the Wi-Fi camera sheet.
+- **Speed shown:** Get's sheet always shows the speed and whether it's over USB or Wi-Fi, and the "saved" message at the end gives the average, e.g. "12 shots saved · 14.2 MB/s over USB".
+
 ## 5.46
 
 - **Get works over the USB cable:** with the camera plugged in (USB Connection: MTP), the library treats the cable like a connection. Get, picking shots and tapping Get, sharing, previews, full-size checks, RAW editing and deleting from the camera all go over the cable. Progress shows in the usual sheet. "Get new shots when you connect" catches up over the cable too.

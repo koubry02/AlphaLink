@@ -104,6 +104,7 @@ final class UsbCamera {
     /** Lists the card, matches it to a camera AlphaLink knows (or adds one), saves the list. */
     void readCard(Context c, Store store, Progress progress) throws IOException {
         battery = battery();
+        readClock();
         lens = SonyUsb.isExtCmd(info) ? SonyUsb.lens(ptp) : null;
         Map<Integer, String> folders = new HashMap<Integer, String>();
         List<UsbPtp.ObjectInfo> files = new ArrayList<UsbPtp.ObjectInfo>();
@@ -386,6 +387,50 @@ final class UsbCamera {
             try { if (ptp.delete(h)) n++; } catch (IOException e) { break; }
         }
         return n;
+    }
+
+    /** Reads the battery again (the camera runs on it while on the cable). */
+    void refreshBattery() { battery = battery(); }
+
+    // the camera's clock, through PTP's standard date-and-time property
+    private static final int PROP_DATETIME = 0x5011, OC_GetDevicePropDesc = 0x1014, OC_SetDevicePropValue = 0x1016;
+    /** Phone wall clock minus the camera's, ms; Long.MIN_VALUE when the camera doesn't say. */
+    volatile long clockOff = Long.MIN_VALUE;
+    /** The camera takes a new time over the cable. */
+    volatile boolean clockSettable;
+    volatile String clockText;
+
+    /** Reads the camera's date and time (and whether it can be set this way). */
+    void readClock() {
+        clockOff = Long.MIN_VALUE;
+        if (!info.props.contains(PROP_DATETIME)) return;
+        try {
+            UsbPtp.Result r = ptp.read(0x1015, new int[] { PROP_DATETIME }, null, null);
+            if (!r.ok()) return;
+            String v = UsbPtp.readString(r.data);
+            if (v.length() < 15) return;
+            java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyyMMdd'T'HHmmss", Locale.US);
+            long cam = f.parse(v.substring(0, 15)).getTime(); // its wall clock, read as the phone's zone
+            clockOff = System.currentTimeMillis() - cam;
+            clockText = new java.text.SimpleDateFormat("EEE d MMM yyyy, HH:mm", Locale.getDefault()).format(new java.util.Date(cam));
+            UsbPtp.Result d = ptp.read(OC_GetDevicePropDesc, new int[] { PROP_DATETIME }, null, null);
+            clockSettable = d.ok() && d.data != null && d.data.length > 4 && d.data[4] == 1; // GetSet: 1 = can be set
+        } catch (Throwable ignored) {}
+    }
+
+    /** More than two minutes from the phone's clock (e.g. reset after the battery came out). */
+    boolean clockWrong() { return clockOff != Long.MIN_VALUE && Math.abs(clockOff) > 120000; }
+
+    /** Sets the camera's clock to the phone's wall time. True when the camera then shows it. */
+    boolean setClock() {
+        try {
+            String now = new java.text.SimpleDateFormat("yyyyMMdd'T'HHmmss", Locale.US).format(new java.util.Date());
+            UsbPtp.Result r = ptp.send(OC_SetDevicePropValue, new int[] { PROP_DATETIME }, UsbPtp.ptpString(now));
+            readClock();
+            return r.ok() && !clockWrong();
+        } catch (Throwable e) {
+            return false;
+        }
     }
 
     /** Battery percent from the standard PTP property, or -1. */
