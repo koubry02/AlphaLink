@@ -24,9 +24,10 @@ final class MaskPainter {
             if (m.type.equals("Linear")) linear(m, ch, mw, mh);
             else if (m.type.equals("Radial")) radial(m, ch, mw, mh);
             else if (m.type.equals("Sky")) skyInto(sky, sw, sh, ch, mw, mh);
-            else if (m.type.equals("Subject")) skyInto(m.subject, 512, 512, ch, mw, mh);
+            else if (m.type.equals("Subject")) skyInto(m.subject, m.subjectW, m.subjectH, ch, mw, mh);
             else brush(m, ch, mw, mh);
             if (m.invert) for (int k = 0; k < ch.length; k++) ch[k] = 1 - ch[k];
+            if (!m.type.equals("Brush") && m.dabs.length > 0) brush(m, ch, mw, mh); // touched up with the brush, on what's shown
             for (int k = 0; k < ch.length; k++) out[k * 4 + i] = (byte) Math.round(Math.max(0, Math.min(1, ch[k])) * 255);
         }
         return out;
@@ -73,6 +74,86 @@ final class MaskPainter {
                     ch[i] = s >= 0 ? ch[i] + (1 - ch[i]) * a : ch[i] * (1 - a);
                 }
         }
+    }
+
+    /** A map of sw x sh stretched to w x h, bilinear. */
+    static float[] resample(float[] src, int sw, int sh, int w, int h) {
+        float[] out = new float[w * h];
+        skyInto(src, sw, sh, out, w, h);
+        return out;
+    }
+
+    /** Brightness 0..1 of each pixel. */
+    static float[] gray(int[] px) {
+        float[] g = new float[px.length];
+        for (int i = 0; i < px.length; i++) {
+            int q = px[i];
+            g[i] = (0.299f * (q >> 16 & 0xFF) + 0.587f * (q >> 8 & 0xFF) + 0.114f * (q & 0xFF)) / 255f;
+        }
+        return g;
+    }
+
+    /**
+     * Snaps a mask's edges to the photo's own edges (a guided filter, He et al.): where the mask
+     * is unsure near an outline, it follows the outline in the picture. g: the photo's brightness,
+     * same size as the mask.
+     */
+    static float[] snap(float[] p, float[] g, int w, int h, int r, float eps) {
+        float[] mI = box(g, w, h, r), mP = box(p, w, h, r);
+        float[] ip = new float[p.length], ii = new float[p.length];
+        for (int i = 0; i < p.length; i++) { ip[i] = g[i] * p[i]; ii[i] = g[i] * g[i]; }
+        float[] cIP = box(ip, w, h, r), cII = box(ii, w, h, r);
+        float[] av = new float[p.length], bv = new float[p.length];
+        for (int i = 0; i < p.length; i++) {
+            float va = cII[i] - mI[i] * mI[i], co = cIP[i] - mI[i] * mP[i];
+            av[i] = co / (va + eps);
+            bv[i] = mP[i] - av[i] * mI[i];
+        }
+        float[] ma = box(av, w, h, r), mb = box(bv, w, h, r);
+        float[] out = new float[p.length];
+        for (int i = 0; i < p.length; i++) out[i] = Math.max(0, Math.min(1, ma[i] * g[i] + mb[i]));
+        return out;
+    }
+
+    /** Mean over a (2r+1)^2 square, clipped at the borders, through a summed-area table. */
+    private static float[] box(float[] a, int w, int h, int r) {
+        double[] s = new double[(w + 1) * (h + 1)];
+        for (int y = 0; y < h; y++) {
+            double row = 0;
+            for (int x = 0; x < w; x++) {
+                row += a[y * w + x];
+                s[(y + 1) * (w + 1) + x + 1] = s[y * (w + 1) + x + 1] + row;
+            }
+        }
+        float[] out = new float[w * h];
+        for (int y = 0; y < h; y++) {
+            int y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+            for (int x = 0; x < w; x++) {
+                int x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
+                double sum = s[y1 * (w + 1) + x1] - s[y0 * (w + 1) + x1] - s[y1 * (w + 1) + x0] + s[y0 * (w + 1) + x0];
+                out[y * w + x] = (float) (sum / ((y1 - y0) * (x1 - x0)));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The sky over a w x h copy of the photo: the colour-based guess (hw x hh, from findSky), with
+     * the sky model's map (512 x 512, squeezed; null without the model) added, which also takes in
+     * clouds, then snapped to the photo's edges.
+     */
+    static float[] combineSky(float[] guess, int hw, int hh, float[] model, int[] px, int w, int h) {
+        float[] p = guess != null ? resample(guess, hw, hh, w, h) : new float[w * h];
+        if (model != null) {
+            float[] m = resample(model, 512, 512, w, h);
+            for (int i = 0; i < p.length; i++) p[i] = Math.max(p[i], m[i]);
+        }
+        return snap(p, gray(px), w, h, Math.max(2, Math.max(w, h) / 160), 1e-3f);
+    }
+
+    /** A subject map (512 x 512, squeezed) over a w x h copy of the photo, snapped to its edges. */
+    static float[] snapSubject(float[] map, int[] px, int w, int h) {
+        return snap(resample(map, 512, 512, w, h), gray(px), w, h, Math.max(2, Math.max(w, h) / 160), 1e-3f);
     }
 
     private static void skyInto(float[] sky, int sw, int sh, float[] ch, int w, int h) {

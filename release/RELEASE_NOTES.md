@@ -1,6 +1,7 @@
-# AlphaLink 5.51
+# AlphaLink 5.52
 
-- Light theme: Settings > Gallery > Theme (match the phone, dark or light). The photo viewer and editor stay dark.
-- Settings pages keep the phone's status bar (time, battery).
+- Sky mask takes in clouds: a 4 MB sky model downloads the first time you add a Sky mask, combined with the old colour guess (sunsets still count).
+- Subject and Sky mask edges snap to the photo's edges.
+- Any mask can be touched up: Brush: add and Brush: remove, with Undo brush.
 
 Install both APKs: the phone app first, then the camera app over USB from the phone (Settings > Camera on USB), or with a computer.

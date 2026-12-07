@@ -21,7 +21,7 @@ It is two small apps that work as a pair: one runs on the camera, one on the pho
 - **Where each shot was taken.** The a5100 has no GPS, so the phone adds its own location to each shot at import, and removes it from copies you share.
 - **A photo editor built in.** Light, tone curve, colour, colour mix (HSL), colour grading, detail (sharpening and noise reduction), effects, masks, crop and straighten, with a live preview on the phone's GPU. RAW files are edited from their full range, so highlights the JPG clipped come back. Edits never touch the original: Save copy writes a new JPG to `Pictures/AlphaLink/Edited`.
 - **Tips and one-tap fixes.** The editor reads each photo and suggests the few changes that would help most. Auto edit learns from how you edit, Auto straighten levels horizons, Auto look picks a look that suits the photo.
-- **Masks.** Brush (with S Pen pressure), linear and radial gradients, and sky, each with its own exposure, contrast, colour and clarity.
+- **Masks.** Subject (tap it), brush (with S Pen pressure), linear and radial gradients, and sky (clouds included), each with its own exposure, contrast, colour and clarity. Any mask can be touched up with the brush: paint parts in or out. Subject and sky come from small on-device models, downloaded once, with their edges snapped to the photo's.
 - **Looks.** 35 of AlphaLink's own and over 1,100 more in downloadable packs, each described in plain words and searchable. Make a look from any picture, or import `.cube` and HaldCLUT files.
 - **Many photos at once.** Auto edit a selection or a whole shoot, paste an edit or a preset onto them, and save all the copies in one go.
 - **A gallery that works like the big ones.** Pinch to change the thumbnail size, long-press and drag to select a range, a fast scroller with the month, swipe down to close a photo.
@@ -159,6 +159,7 @@ AlphaLink stands on the work of others:
 - [OpenMemories App Store](https://github.com/ma1co/OpenMemories-AppStore) by ma1co, which showed how to hand an app to the camera's own installer. Camera updates over Wi-Fi use its app package format.
 - Installing on the camera over USB from the phone is Sony-PMCA-RE's method (MIT licence), ported to Android, with its local test certificate.
 - [PMCA-RE RELOADED](https://github.com/masterflai/pmca-re-reloaded), the installer that works today.
+- Google's MediaPipe models (subject, faces) and the TensorFlow Models DeepLab EdgeTPU model trained on ADE20K (sky), Apache 2.0, run with LiteRT. The sky model is downloaded from NXP's mirror on Hugging Face.
 - Dave Coffin's dcraw, for how Sony's compressed RAW and encrypted white balance are laid out. [LibRaw](https://www.libraw.org) was used to check AlphaLink's RAW decoding bit for bit.
 
 ## License

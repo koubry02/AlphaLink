@@ -15,6 +15,7 @@ final class DownloadsPage extends Page {
     private static final String[][] MODELS = {
             { Ai.FACES, "Faces and eyes", "Finds closed eyes when checking shots", "4 MB" },
             { Ai.SUBJECT, "Subject", "Selects what you tap in the editor, cuts out stickers", "6 MB" },
+            { Ai.SKY, "Sky", "Finds the sky and its clouds for the Sky mask", "4 MB" },
     };
 
     private volatile String busy;

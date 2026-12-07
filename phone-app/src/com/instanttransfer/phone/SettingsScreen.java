@@ -270,6 +270,7 @@ public class SettingsScreen extends Page {
             add(g, info("dcraw and LibRaw", "How Sony RAW files are read, and the white-balance data inside them"));
             add(g, info("Adobe DNG specification", "The DNG files AlphaLink saves"));
             add(g, info("LiteRT (TensorFlow Lite) and Google MediaPipe models (Apache 2.0)", "Finding a tapped subject, faces and closed eyes, on the phone. The models download once"));
+            add(g, info("DeepLab EdgeTPU, TensorFlow Models (Apache 2.0)", "Finding the sky and its clouds, trained on ADE20K. Downloaded once from NXP's mirror"));
             add(g, info("darktable and ART", "How Sony's lens correction tables inside RAW files are read"));
             add(g, info("WhatsApp sticker sample", "How sticker packs are handed to WhatsApp"));
 

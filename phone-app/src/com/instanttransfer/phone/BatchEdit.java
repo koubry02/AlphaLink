@@ -144,6 +144,13 @@ final class BatchEdit {
                         s.getPixels(px, 0, s.getWidth(), 0, 0, s.getWidth(), s.getHeight());
                         int[] side = { 0, 3, 2, 1 };
                         float[] sky = MaskPainter.findSky(px, s.getWidth(), s.getHeight(), side[((e.quarter % 4) + 4) % 4]);
+                        boolean wantsSky = false;
+                        for (EditParams.Mask m : e.masks) wantsSky |= m.type.equals("Sky");
+                        if (wantsSky) { // with the sky model on the phone: clouds too, edges snapped (no download from here)
+                            float[] model = null;
+                            if (Ai.have(a, Ai.SKY)) try { model = Ai.sky(a, s); } catch (Throwable t) { android.util.Log.w("AlphaLink", "sky model", t); }
+                            sky = MaskPainter.combineSky(sky, s.getWidth(), s.getHeight(), model, px, s.getWidth(), s.getHeight());
+                        }
                         int[] ms = MaskPainter.size(fw, fh);
                         eng.setMask(MaskPainter.paint(e, ms[0], ms[1], sky, s.getWidth(), s.getHeight()), ms[0], ms[1], -1);
                     } else {

@@ -2066,20 +2066,76 @@ final class Editor {
 
     private int mw, mh, activeMask = -1;
     private boolean showMaskOverlay = true, erase;
+    private int touchUp; // on a Subject, Sky or gradient mask: 1 the brush adds to it, -1 takes away, 0 off
     private float brushSize = 0.05f;
     private float[] sky;
+    private int skyW, skyH;
+    private boolean skyFinding, skyRefined;
 
     private void repaintMasks() {
         if (params.masks.isEmpty()) { engine.setMask(null, 1, 1, -1); return; }
         for (EditParams.Mask m : params.masks) if (m.type.equals("Sky") && sky == null && small != null) {
             int[] sideOfTop = { 0, 3, 2, 1 };
             sky = MaskPainter.findSky(small, smallW, smallH, sideOfTop[((params.quarter % 4) + 4) % 4]);
+            skyW = smallW;
+            skyH = smallH;
         }
+        for (EditParams.Mask m : params.masks) if (m.type.equals("Sky") && sky != null && !skyRefined && segSource != null) { findSky(); break; }
         for (final EditParams.Mask m : params.masks)
             if (m.type.equals("Subject") && m.x0 >= 0 && (m.subject == null || m.subjectX != m.x0 || m.subjectY != m.y0) && segSource != null)
                 findSubject(m);
-        byte[] img = MaskPainter.paint(params, mw, mh, sky, smallW, smallH);
+        byte[] img = MaskPainter.paint(params, mw, mh, sky, skyW, skyH);
         engine.setMask(img, mw, mh, tab.equals("Masks") && showMaskOverlay ? activeMask : -1);
+    }
+
+    /** The photo's ~640 px copy as display pixels, for the models and for snapping masks to edges. */
+    private int[] segPixels(Bitmap pic) {
+        int[] px = new int[pic.getWidth() * pic.getHeight()];
+        pic.getPixels(px, 0, pic.getWidth(), 0, 0, pic.getWidth(), pic.getHeight());
+        return px;
+    }
+
+    /**
+     * The sky, better: the sky model (downloaded the first time; it also takes in clouds) added to
+     * the colour-based guess shown meanwhile, then snapped to the photo's edges. Without the model
+     * (no internet yet) the guess is snapped on its own.
+     */
+    private void findSky() {
+        if (skyFinding) return;
+        skyFinding = true;
+        final float[] guess = sky;
+        final int gw = skyW, gh = skyH;
+        final Bitmap src = segSource;
+        final boolean lin = linear;
+        new Thread(new Runnable() {
+            public void run() {
+                float[] got = null;
+                int w = src.getWidth(), h = src.getHeight();
+                try {
+                    Bitmap pic = lin ? display(src) : src;
+                    float[] model = null;
+                    if (Ai.fetch(a, Ai.SKY) == null) try { model = Ai.sky(a, pic); } catch (Throwable t) { android.util.Log.w("AlphaLink", "sky model", t); }
+                    got = MaskPainter.combineSky(guess, gw, gh, model, segPixels(pic), w, h);
+                    if (pic != src) pic.recycle();
+                } catch (Throwable t) {
+                    android.util.Log.w("AlphaLink", "sky", t);
+                }
+                final float[] result = got;
+                final int rw = w, rh = h;
+                ui.post(new Runnable() {
+                    public void run() {
+                        skyFinding = false;
+                        skyRefined = true; // once: no retrying in a loop if it failed
+                        if (result == null || d == null || !d.isShowing()) return;
+                        sky = result;
+                        skyW = rw;
+                        skyH = rh;
+                        repaintMasks();
+                        push();
+                    }
+                });
+            }
+        }, "sky").start();
     }
 
     private boolean finding;
@@ -2098,16 +2154,19 @@ final class Editor {
                 if (err == null) try {
                     Bitmap pic = src;
                     if (lin) pic = display(src);
-                    map = Ai.subject(a, pic, x, y);
+                    map = MaskPainter.snapSubject(Ai.subject(a, pic, x, y), segPixels(pic), pic.getWidth(), pic.getHeight()); // edges follow the photo's
                     if (pic != src) pic.recycle();
                 } catch (Throwable t) { err = "Couldn't find it: " + t.getMessage(); }
                 final float[] got = map;
+                final int gw = src.getWidth(), gh = src.getHeight();
                 final String e = err;
                 ui.post(new Runnable() {
                     public void run() {
                         finding = false;
                         if (e != null) { a.toast(e); return; }
                         m.subject = got;
+                        m.subjectW = gw;
+                        m.subjectH = gh;
                         m.subjectX = x;
                         m.subjectY = y;
                         repaintMasks();
@@ -2136,7 +2195,7 @@ final class Editor {
         LinearLayout row = chipRow(col);
         for (int i = 0; i < params.masks.size(); i++) {
             final int k = i;
-            chipIn(row, (i + 1) + ". " + label(params.masks.get(i).type), activeMask == i, new Runnable() { public void run() { activeMask = k; repaintMasks(); push(); refresh(); } });
+            chipIn(row, (i + 1) + ". " + label(params.masks.get(i).type), activeMask == i, new Runnable() { public void run() { activeMask = k; touchUp = 0; repaintMasks(); push(); refresh(); } });
         }
         if (params.masks.isEmpty()) {
             final String[] types = { "Subject", "Brush", "Linear", "Radial", "Sky" };
@@ -2155,6 +2214,7 @@ final class Editor {
                                     if (m.type.equals("Subject")) { m.x0 = -1; m.y0 = -1; }
                                     params.masks.add(m);
                                     activeMask = params.masks.size() - 1;
+                                    touchUp = 0;
                                     showMaskOverlay = true;
                                     repaintMasks(); push(); remember(); refresh();
                                 }
@@ -2172,12 +2232,18 @@ final class Editor {
         if (m.type.equals("Brush")) {
             chipIn(opts, "Erase", erase, new Runnable() { public void run() { erase = !erase; refresh(); } });
             chipIn(opts, "Clear", false, new Runnable() { public void run() { m.dabs = new float[0]; repaintMasks(); push(); remember(); } });
+        } else { // touch up what was found or drawn: paint parts in or out
+            chipIn(opts, "Brush: add", touchUp == 1, new Runnable() { public void run() { touchUp = touchUp == 1 ? 0 : 1; showMaskOverlay = true; repaintMasks(); push(); refresh(); } });
+            chipIn(opts, "Brush: remove", touchUp == -1, new Runnable() { public void run() { touchUp = touchUp == -1 ? 0 : -1; showMaskOverlay = true; repaintMasks(); push(); refresh(); } });
+            if (m.dabs.length > 0)
+                chipIn(opts, "Undo brush", false, new Runnable() { public void run() { m.dabs = new float[0]; repaintMasks(); push(); remember(); refresh(); } });
         }
         chipIn(opts, "Delete", false, new Runnable() {
             public void run() { params.masks.remove(m); activeMask = -1; repaintMasks(); push(); remember(); refresh(); }
         });
-        note(col, m.type.equals("Subject") ? (m.x0 < 0 ? "Tap the person, animal or thing to change." : "Tap something else to choose it instead. Invert changes everything but it.") : m.type.equals("Brush") ? "Paint on the photo." : m.type.equals("Linear") ? "Drag on the photo from where it's full to where it ends." : m.type.equals("Radial") ? "Drag from the centre of the oval outwards." : "The sky is found from the photo.");
-        if (m.type.equals("Brush"))
+        note(col, touchUp == 1 ? "Paint over parts the mask missed." : touchUp == -1 ? "Paint over parts that shouldn't be in the mask."
+                : m.type.equals("Subject") ? (m.x0 < 0 ? "Tap the person, animal or thing to change." : "Tap something else to choose it instead. Invert changes everything but it. Brush: add or remove fixes the edges.") : m.type.equals("Brush") ? "Paint on the photo." : m.type.equals("Linear") ? "Drag on the photo from where it's full to where it ends." : m.type.equals("Radial") ? "Drag from the centre of the oval outwards." : skyFinding ? "Finding the sky and its clouds" : "The sky and its clouds, found from the photo. Brush: add or remove fixes what it missed.");
+        if (m.type.equals("Brush") || touchUp != 0)
             slider(col, "Brush size", 0.01f, 0.2f, 0.05f, "%", new Get() { public float get() { return brushSize; } public void set(float v) { brushSize = v; } });
         if (m.type.equals("Radial") || m.type.equals("Linear"))
             slider(col, "Feather", 0.05f, 1, 0.5f, "%", new Get() { public float get() { return m.feather; } public void set(float v) { m.feather = v; repaintMasks(); } });
@@ -2198,6 +2264,7 @@ final class Editor {
         if (m.type.equals("Subject")) { m.x0 = -1; m.y0 = -1; }
         params.masks.add(m);
         activeMask = params.masks.size() - 1;
+        touchUp = 0;
         showMaskOverlay = true;
         repaintMasks(); push(); remember(); refresh();
     }
@@ -2233,14 +2300,16 @@ final class Editor {
     private boolean maskTouch(MotionEvent e) {
         if (!tab.equals("Masks") || activeMask < 0 || activeMask >= params.masks.size()) return false;
         EditParams.Mask m = params.masks.get(activeMask);
-        if (m.type.equals("Sky")) return false;
+        boolean painting = m.type.equals("Brush") || touchUp != 0;
+        if (m.type.equals("Sky") && !painting) return false;
         float[] s = toSource(e.getX(), e.getY());
         int act = e.getActionMasked();
-        if (m.type.equals("Subject")) {
+        if (m.type.equals("Subject") && !painting) {
             if (act == MotionEvent.ACTION_UP && s[0] >= 0 && s[0] <= 1 && s[1] >= 0 && s[1] <= 1) {
                 m.x0 = s[0];
                 m.y0 = s[1];
                 m.subject = null;
+                m.dabs = new float[0]; // touch-ups were for the last thing chosen
                 a.toast("Finding it");
                 repaintMasks();
                 remember();
@@ -2248,7 +2317,8 @@ final class Editor {
             }
             return true;
         }
-        if (m.type.equals("Brush")) {
+        if (painting) {
+            boolean out = m.type.equals("Brush") ? erase : touchUp < 0;
             // once the S Pen has painted, only the pen paints: a finger or palm doesn't
             if (e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) penPaints = true;
             else if (penPaints) return false;
@@ -2261,7 +2331,7 @@ final class Editor {
                     float[] q = i < n ? toSource(e.getHistoricalX(i), e.getHistoricalY(i)) : s;
                     add[i * 4] = q[0]; add[i * 4 + 1] = q[1];
                     add[i * 4 + 2] = brushSize * (pen ? 0.5f + 0.5f * pressure : 1f);
-                    add[i * 4 + 3] = (erase ? -1 : 1) * (0.35f + 0.65f * pressure);
+                    add[i * 4 + 3] = (out ? -1 : 1) * (0.35f + 0.65f * pressure);
                 }
                 float[] d = java.util.Arrays.copyOf(m.dabs, m.dabs.length + add.length);
                 System.arraycopy(add, 0, d, m.dabs.length, add.length);

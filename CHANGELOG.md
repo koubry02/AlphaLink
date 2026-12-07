@@ -2,6 +2,13 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.52
+
+- **Sky mask takes in clouds:** a small sky model (4 MB, downloaded the first time you add a Sky mask) finds the sky and its clouds, storm clouds included. It's combined with the old colour-based guess, so sunsets still count. Without internet the guess is used alone, as before.
+- **Mask edges follow the photo:** Subject and Sky masks are snapped to the edges in the picture, so they hug hair, rocks and horizons instead of spilling over.
+- **Touch up any mask with the brush:** on a Subject, Sky, gradient or oval mask, Brush: add paints in what it missed and Brush: remove paints out what it took by mistake (S Pen pressure works). Undo brush clears the touch-ups. Picking a new subject starts them afresh.
+- Downloads lists the sky model, to update or delete it.
+
 ## 5.51
 
 - **Light theme:** Settings > Gallery > Theme: match the phone (the default), dark or light. The library, sheets and settings follow it. The photo viewer and the editor stay dark in both, so photos look the same.

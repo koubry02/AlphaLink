@@ -30,6 +30,9 @@ import java.util.zip.ZipInputStream;
  * - Subject: tap on a thing, get its mask (MediaPipe interactive segmenter, "magic touch").
  * - Faces and eyes: face detector plus face landmarks; eyes count as closed from how open the
  *   lids are (upper to lower lid against the eye's width).
+ * - Sky: DeepLabV3+ (MobileNetEdgeTPUV2-XS) trained on ADE20K, from TensorFlow Models' EdgeTPU
+ *   vision project (Apache 2.0), int8, as mirrored by NXP. Labels every pixel; class 3 is sky,
+ *   clouds included.
  */
 final class Ai {
     private Ai() {}
@@ -37,6 +40,9 @@ final class Ai {
     private static final String BASE = "https://storage.googleapis.com/mediapipe-models/";
     static final String SUBJECT = "magic_touch.tflite";
     static final String FACES = "face_landmarker.task";
+    static final String SKY = "sky_ade20k.tflite";
+    private static final String SKY_URL = "https://huggingface.co/nxp/deeplabv3-ade20k-imx/resolve/d3f9d37a424a7f9da97d4bc14a07165fe82271b3/"
+            + "assets/quantized_tflite_model/deeplabv3plus_mobilenet_edgetpuv2_xs_fused_quant.tflite";
 
     interface Progress { void done(String error); }
 
@@ -56,6 +62,7 @@ final class Ai {
 
     static String url(String model) {
         return model.equals(SUBJECT) ? BASE + "interactive_segmenter/magic_touch/float32/latest/magic_touch.tflite"
+                : model.equals(SKY) ? SKY_URL
                 : BASE + "face_landmarker/face_landmarker/float16/latest/face_landmarker.task";
     }
 
@@ -81,8 +88,8 @@ final class Ai {
 
     /** Lets go of the loaded models (they reload on next use). */
     static synchronized void release() {
-        for (Interpreter i : new Interpreter[] { subject, detector, landmarks }) if (i != null) try { i.close(); } catch (Throwable ignored) {}
-        subject = detector = landmarks = null;
+        for (Interpreter i : new Interpreter[] { subject, detector, landmarks, skyNet }) if (i != null) try { i.close(); } catch (Throwable ignored) {}
+        subject = detector = landmarks = skyNet = null;
     }
 
     /** What the download server says the model is now (size and date), or null if it can't be asked. */
@@ -213,7 +220,7 @@ final class Ai {
         }
     }
 
-    private static Interpreter subject, detector, landmarks;
+    private static Interpreter subject, detector, landmarks, skyNet;
 
     private static Interpreter open(Context c, String file) {
         Interpreter.Options o = new Interpreter.Options();
@@ -246,6 +253,36 @@ final class Ai {
         subject.run(in, out);
         float[] m = new float[n * n];
         for (int yy = 0; yy < n; yy++) for (int xx = 0; xx < n; xx++) m[yy * n + xx] = out[0][yy][xx][0];
+        return m;
+    }
+
+    // ---------------------------------------------------------------- sky
+
+    /**
+     * Where the sky is: a 512 x 512 map over the picture (squeezed to a square, as the model was
+     * trained), 1 for sky and clouds, else 0.
+     */
+    static synchronized float[] sky(Context c, Bitmap pic) {
+        if (skyNet == null) skyNet = open(c, SKY);
+        int n = 512;
+        Bitmap s = Bitmap.createScaledBitmap(pic, n, n, true);
+        int[] px = new int[n * n];
+        s.getPixels(px, 0, n, 0, 0, n, n);
+        if (s != pic) s.recycle();
+        ByteBuffer in = ByteBuffer.allocateDirect(n * n * 3).order(ByteOrder.nativeOrder());
+        // int8 input: (value / 127.5 - 1) / scale + zero point, scale 1/127.5 and zero point -1
+        byte[] q = new byte[256];
+        for (int v = 0; v < 256; v++) q[v] = (byte) Math.max(-128, Math.min(127, (int) Math.rint((v / 127.5 - 1) / 0.007843137718737125) - 1));
+        for (int p : px) {
+            in.put(q[(p >> 16) & 255]);
+            in.put(q[(p >> 8) & 255]);
+            in.put(q[p & 255]);
+        }
+        in.rewind();
+        float[][][] out = new float[1][n][n];
+        skyNet.run(in, out);
+        float[] m = new float[n * n];
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) m[y * n + x] = Math.round(out[0][y][x]) == 3 ? 1f : 0f;
         return m;
     }
 

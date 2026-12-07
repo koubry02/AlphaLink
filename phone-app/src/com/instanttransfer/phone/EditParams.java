@@ -52,6 +52,7 @@ final class EditParams {
         float[] dabs = new float[0];
         // Subject: the found thing's map (512 x 512 over the source, squeezed) for the tap at (x0, y0); not saved
         float[] subject;
+        int subjectW = 512, subjectH = 512;
         float subjectX = -1, subjectY = -1;
 
         JSONObject json() throws Exception {
