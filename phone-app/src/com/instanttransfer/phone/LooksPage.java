@@ -198,7 +198,7 @@ final class LooksPage extends Page {
         final ImageView iv = new ImageView(a);
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         boolean on = l.name.equals(current);
-        iv.setBackground(Ui.round(on ? Ui.MARKER : Ui.SURFACE, dp(14)));
+        iv.setBackground(Ui.round(on ? Ui.MARKER_FILL : Ui.SURFACE, dp(14)));
         iv.setPadding(dp(3), dp(3), dp(3), dp(3));
         iv.setClipToOutline(true);
         frame.addView(iv, new FrameLayout.LayoutParams(s, s));

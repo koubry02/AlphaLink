@@ -105,6 +105,7 @@ If NFC doesn't work, tap **Enter Wi-Fi details** on the phone and type what the 
 | Delete from the camera after saving | Removes only files the phone has checked and saved |
 | Group bursts | Stacks shots fired in a row |
 | Back up with Google Photos | Opens Photos' backup folder settings for `Pictures/AlphaLink` |
+| Theme (Gallery) | Match the phone, dark (black and yellow) or light. The photo viewer and editor stay dark |
 
 ## Good to know
 

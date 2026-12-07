@@ -124,12 +124,15 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         super.onCreate(saved);
         Hub.init(this);
         store = Hub.store;
+        Ui.init(Ui.wantsLight(this, store.str("theme")));
+        setTheme(Ui.light ? android.R.style.Theme_DeviceDefault_Light_NoActionBar : android.R.style.Theme_DeviceDefault_NoActionBar);
         link = Hub.link;
         thumbs = Hub.thumbs;
         importer = Hub.importer;
         Hub.listen(this);
         BackgroundService.apply(this);
         buildUi();
+        Ui.bars(getWindow(), Ui.light);
         listenUsb();
         Hub.usbCardChanged = new Runnable() { public void run() { ui.removeCallbacks(usbRereadSoon); ui.postDelayed(usbRereadSoon, 1500); } };
         store.cameraId(); // registers a camera set up before 4.0
@@ -149,11 +152,25 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         endIfStale();
         if (!handleNfc(getIntent())) {
             showGallery(); // the library is home; connecting is a state of it
-            if (link.isLan()) onLinkUp(); // background mode already found the camera
+            if (link.isLan() || link.isUp()) onLinkUp(); // background mode already found the camera, or a new theme rebuilt the screen
             else if (offline()) setConn(Ui.SECONDARY, "Working offline");
             else if (store.ssid() != null && store.opt("autoConnect") && !store.opt("background")) { quiet = true; connect(); }
             refreshGrid();
         }
+        if (reopenSettings) { // the theme changed in Settings: back where you were
+            reopenSettings = false;
+            SettingsScreen st = new SettingsScreen(this);
+            st.show();
+            new SettingsScreen.Topic(this, "Gallery", st).show();
+        }
+    }
+
+    private static boolean reopenSettings;
+
+    /** A new theme: the screen is built again in the new colours, the camera link stays up. */
+    void themeChanged() {
+        reopenSettings = true;
+        recreate();
     }
 
     @Override
@@ -217,7 +234,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         Hub.unlisten(this);
         try { unregisterReceiver(usbReceiver); } catch (Throwable ignored) {}
         // the importer and a background-mode link live on for the background service
-        if (!link.isLan()) link.disconnect();
+        if (!link.isLan() && !isChangingConfigurations()) link.disconnect();
     }
 
     @Override
@@ -1272,11 +1289,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         root.addView(sheet.view(), new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM));
 
         snack = Ui.row(this);
-        snack.setBackground(Ui.round(0xFFE9EAEC, dp(14)));
+        snack.setBackground(Ui.round(Ui.INVERSE, dp(14)));
         snack.setPadding(dp(18), dp(4), dp(8), dp(4));
-        snackText = Ui.text(this, 14, 0xFF1A1B1D, false);
+        snackText = Ui.text(this, 14, Ui.ON_INVERSE, false);
         snack.addView(snackText, Ui.weight(1));
-        snackAction = Ui.link(this, "Open", 0xFF8A5A00);
+        snackAction = Ui.link(this, "Open", Ui.INVERSE_ACCENT);
         snackAction.setPadding(dp(12), 0, dp(12), 0);
         snackAction.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -1311,7 +1328,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     /** Before any camera: how to connect, as a card at the top of the library. */
     private View buildFirstRun() {
         LinearLayout card = Ui.column(this);
-        card.setBackground(Ui.round(Sheet.BG, dp(24)));
+        card.setBackground(Ui.round(Ui.FLOAT, dp(24)));
         card.setPadding(dp(20), dp(18), dp(20), dp(18));
         TextView h = Ui.text(this, 20, Ui.TEXT, true);
         h.setText("Tap your phone on the camera");
@@ -1491,7 +1508,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         pill = Ui.row(this);
         pill.setPadding(dp(12), 0, dp(12), 0);
         pill.setMinimumHeight(dp(40));
-        pill.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF),
+        pill.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Ui.RIPPLE),
                 Ui.round(Ui.SURFACE, dp(20)), null));
         connDot = new Ui.Dot(this, Ui.SECONDARY);
         pill.addView(connDot, Ui.lp(dp(8), dp(8)));
@@ -1558,7 +1575,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         searchBox = new android.widget.EditText(this);
         searchBox.setSingleLine(true);
         searchBox.setHint("File name, day or place");
-        searchBox.setHintTextColor(0xFF6B7075);
+        searchBox.setHintTextColor(Ui.HINT);
         searchBox.setTextColor(Ui.TEXT);
         searchBox.setTextSize(15);
         searchBox.setBackground(Ui.round(Ui.SURFACE, dp(22)));
@@ -1649,12 +1666,12 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         dock = Ui.row(this);
         dock.setPadding(dp(12), dp(18), dp(12), dp(10));
         dock.setBackground(new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[] { 0x00000000, 0xFF000000, 0xFF000000 }));
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[] { Ui.BLACK & 0x00FFFFFF, Ui.BLACK, Ui.BLACK }));
         formatChip = Ui.text(this, 14, Ui.TEXT, true);
         formatChip.setGravity(Gravity.CENTER);
         formatChip.setMinHeight(dp(48));
         formatChip.setPadding(dp(16), 0, dp(14), 0);
-        formatChip.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF),
+        formatChip.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Ui.RIPPLE),
                 Ui.round(Ui.SURFACE, dp(28)), null));
         Icon fdown = new Icon(Icon.DOWN, Ui.SECONDARY, 2);
         fdown.setBounds(0, 0, dp(14), dp(14));
@@ -1679,7 +1696,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         // selection bar: replaces the dock while selecting
         selBar = Ui.row(this);
         selBar.setPadding(dp(8), dp(8), dp(8), dp(12));
-        selBar.setBackground(Ui.round(Sheet.BG, dp(28)));
+        selBar.setBackground(Ui.round(Ui.FLOAT, dp(28)));
         selGet = selAction(Icon.GET, "Get", Ui.MARKER, new Runnable() { public void run() { primaryClicked(); } });
         selAction(Icon.STAR, "Pick", Ui.TEXT, new Runnable() {
             public void run() {
@@ -2992,7 +3009,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             float cx = getBounds().exactCenterX(), cy = getBounds().exactCenterY(), r = dp(10);
             if (on) {
                 p.setStyle(Paint.Style.FILL);
-                p.setColor(Ui.MARKER);
+                p.setColor(Ui.MARKER_FILL);
                 c.drawCircle(cx, cy, r, p);
                 Icon t = new Icon(Icon.CHECK, Ui.ON_MARKER, 3);
                 t.setBounds((int) (cx - r * 0.7f), (int) (cy - r * 0.7f), (int) (cx + r * 0.7f), (int) (cy + r * 0.7f));
@@ -3000,7 +3017,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             } else {
                 p.setStyle(Paint.Style.STROKE);
                 p.setStrokeWidth(dp(1.5f));
-                p.setColor(0xFF6B7076);
+                p.setColor(Ui.dl(0xFF6B7076, 0xFF9AA0A6));
                 c.drawCircle(cx, cy, r, p);
             }
         }
@@ -3172,7 +3189,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             how.setBackground(Ui.round(Ui.SURFACE, dp(20)));
             how.setPadding(dp(16), dp(16), dp(16), dp(16));
             how.addView(new TapIllustration(this), Ui.lp(dp(60), dp(60)));
-            TextView t = Ui.text(this, 14, 0xFFC9CDD2, false);
+            TextView t = Ui.text(this, 14, Ui.dl(0xFFC9CDD2, 0xFF3C4043), false);
             t.setText("With AlphaLink closed on the camera, hold this phone's back on its N mark. Already open there? Its N mark is off: tap Connect instead.");
             t.setLineSpacing(0, 1.3f);
             t.setPadding(dp(14), 0, 0, 0);
@@ -3260,7 +3277,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     private LinearLayout tile(String icon, String label, final Runnable r) {
         LinearLayout t = Ui.barAction(this, icon, label, Ui.TEXT);
         t.setMinimumHeight(dp(76));
-        t.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF),
+        t.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Ui.RIPPLE),
                 Ui.round(Ui.SURFACE, dp(18)), null));
         t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return t;

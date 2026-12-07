@@ -19,8 +19,6 @@ import android.widget.TextView;
  * full pages, and apply as you make them.
  */
 class Sheet {
-    static final int BG = 0xFF141517;
-
     final Context c;
     final Dialog d;
     final LinearLayout body;
@@ -98,12 +96,12 @@ class Sheet {
         };
         card = Ui.column(c);
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(BG);
+        bg.setColor(Ui.SHEET);
         float r = dp(28);
         bg.setCornerRadii(new float[] { r, r, r, r, 0, 0, 0, 0 });
         card.setBackground(bg);
         View handle = new View(c);
-        handle.setBackground(Ui.round(0xFF4A4C50, dp(2)));
+        handle.setBackground(Ui.round(Ui.HANDLE, dp(2)));
         LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(dp(36), dp(4));
         hl.gravity = Gravity.CENTER_HORIZONTAL;
         hl.topMargin = dp(10);
@@ -151,7 +149,7 @@ class Sheet {
 
     int dp(float v) { return Ui.dp(c, v); }
 
-    void show() { card.setTranslationY(0); d.show(); }
+    void show() { card.setTranslationY(0); d.show(); Ui.bars(d.getWindow(), Ui.light); }
 
     /** Shows it and returns its window, for the screen capture. */
     Dialog showing() { show(); return d; }
@@ -238,7 +236,7 @@ class Sheet {
             public void onClick(View v) { sw.setOn(!sw.isOn()); f.set(sw.isOn()); }
         });
         row.setBackground(new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, Ui.round(0xFFFFFFFF, dp(14))));
+                android.content.res.ColorStateList.valueOf(Ui.RIPPLE), null, Ui.round(0xFFFFFFFF, dp(14))));
         Ui.switchRow(row, sw);
         Ui.haptic(row);
         add(row);
@@ -251,7 +249,7 @@ class Sheet {
         row.setMinimumHeight(dp(56));
         row.setPadding(dp(4), dp(8), dp(4), dp(8));
         row.setBackground(new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, Ui.round(0xFFFFFFFF, dp(14))));
+                android.content.res.ColorStateList.valueOf(Ui.RIPPLE), null, Ui.round(0xFFFFFFFF, dp(14))));
         if (icon != null) {
             View i = new View(c);
             i.setBackground(new Icon(icon, color));

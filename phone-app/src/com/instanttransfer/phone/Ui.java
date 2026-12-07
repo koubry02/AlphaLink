@@ -19,17 +19,98 @@ import android.widget.TextView;
 public final class Ui {
     private Ui() {}
 
-    // Colour
-    public static final int BLACK = 0xFF000000;
-    public static final int SURFACE = 0xFF1B1C1E;
-    public static final int SURFACE_2 = 0xFF2B2C2F;
-    public static final int LINE = 0xFF3A3B3E;
-    public static final int TEXT = 0xFFF1F1F1;
-    public static final int SECONDARY = 0xFF9AA0A6;
-    public static final int MARKER = 0xFFF0AD1C;
+    // Colour. The library, sheets and settings follow the theme (dark or light, set by init); the
+    // photo viewer and the editor stay dark in both, and use Ui.D.
+    public static boolean light;
+    public static int BLACK = 0xFF000000;      // the page background: black, or white in light
+    public static int SURFACE = 0xFF1B1C1E;
+    public static int SURFACE_2 = 0xFF2B2C2F;
+    public static int LINE = 0xFF3A3B3E;
+    public static int TEXT = 0xFFF1F1F1;
+    public static int SECONDARY = 0xFF9AA0A6;
+    public static int MARKER = 0xFFF0AD1C;     // yellow for text, icons and marks: darker amber in light
+    public static int ALERT = 0xFFFF6A5C;
+    public static int ON_ALERT = 0xFF1A0503;
+    public static int OK = 0xFF4FD16A;
+    public static int SHEET = 0xFF141517;      // bottom sheets
+    public static int FLOAT = 0xFF141517;      // floating bars and cards over the library
+    public static int HANDLE = 0xFF4A4C50;
+    public static int HINT = 0xFF6B7075;
+    public static int DIVIDER = 0xFF2A2B2E;
+    public static int RIPPLE = 0x22FFFFFF;
+    public static int INVERSE = 0xFFE9EAEC, ON_INVERSE = 0xFF1A1B1D, INVERSE_ACCENT = 0xFF8A5A00; // the snack
+    /** The yellow of filled buttons, switches and marks on photos: the same in both themes. */
+    public static final int MARKER_FILL = 0xFFF0AD1C;
     public static final int ON_MARKER = 0xFF1A1300;
-    public static final int ALERT = 0xFFFF6A5C;
-    public static final int OK = 0xFF4FD16A;
+
+    /** Store value for the theme: null follows the phone, else "dark" or "light". */
+    public static boolean wantsLight(Context c, String setting) {
+        if ("light".equals(setting)) return true;
+        if ("dark".equals(setting)) return false;
+        return (c.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_NO;
+    }
+
+    public static void init(boolean useLight) {
+        light = useLight;
+        if (useLight) {
+            BLACK = 0xFFFFFFFF; SURFACE = 0xFFF0F2F4; SURFACE_2 = 0xFFE2E5E9; LINE = 0xFFC6CACF;
+            TEXT = 0xFF1B1C1E; SECONDARY = 0xFF5F6368; MARKER = 0xFF8A5A00;
+            ALERT = 0xFFC5221F; ON_ALERT = 0xFFFFFFFF; OK = 0xFF188038;
+            SHEET = 0xFFFFFFFF; FLOAT = 0xFFE9ECEF; HANDLE = 0xFFC6CACF; HINT = 0xFF80868B; DIVIDER = 0xFFE2E5E9;
+            RIPPLE = 0x1F000000; INVERSE = 0xFF2F3033; ON_INVERSE = 0xFFF1F1F1; INVERSE_ACCENT = MARKER_FILL;
+        } else {
+            BLACK = D.BLACK; SURFACE = D.SURFACE; SURFACE_2 = D.SURFACE_2; LINE = D.LINE;
+            TEXT = D.TEXT; SECONDARY = D.SECONDARY; MARKER = D.MARKER;
+            ALERT = D.ALERT; ON_ALERT = 0xFF1A0503; OK = D.OK;
+            SHEET = 0xFF141517; FLOAT = 0xFF141517; HANDLE = 0xFF4A4C50; HINT = 0xFF6B7075; DIVIDER = 0xFF2A2B2E;
+            RIPPLE = 0x22FFFFFF; INVERSE = 0xFFE9EAEC; ON_INVERSE = 0xFF1A1B1D; INVERSE_ACCENT = 0xFF8A5A00;
+        }
+    }
+
+    /** One colour for the dark theme, another for light. */
+    public static int dl(int dark, int light) {
+        return Ui.light ? light : dark;
+    }
+
+    /** Status and navigation bar icons: dark on the light theme, light on the dark. */
+    public static void bars(android.view.Window w, boolean lightBars) {
+        try {
+            android.view.WindowInsetsController ic = w.getInsetsController();
+            int both = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (ic != null) ic.setSystemBarsAppearance(lightBars ? both : 0, both);
+        } catch (Throwable ignored) {}
+    }
+
+    /** The photo viewer and editor: dark in both themes. */
+    public static final class D {
+        private D() {}
+        public static final int BLACK = 0xFF000000;
+        public static final int SURFACE = 0xFF1B1C1E;
+        public static final int SURFACE_2 = 0xFF2B2C2F;
+        public static final int LINE = 0xFF3A3B3E;
+        public static final int TEXT = 0xFFF1F1F1;
+        public static final int SECONDARY = 0xFF9AA0A6;
+        public static final int MARKER = 0xFFF0AD1C;
+        public static final int ON_MARKER = 0xFF1A1300;
+        public static final int ALERT = 0xFFFF6A5C;
+        public static final int OK = 0xFF4FD16A;
+
+        public static TextView ghost(Context c, String label) {
+            TextView b = Ui.ghost(c, label);
+            b.setTextColor(TEXT);
+            press(b, round(SURFACE, dp(c, 26)), RIPPLE);
+            return b;
+        }
+
+        public static TextView chip(Context c, String label) {
+            TextView b = Ui.chip(c, label);
+            b.setTextColor(TEXT);
+            press(b, outline(SURFACE, LINE, dp(c, 1), dp(c, 26)), RIPPLE);
+            return b;
+        }
+    }
 
     public static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     public static final Typeface REGULAR = Typeface.create("sans-serif", Typeface.NORMAL);
@@ -93,7 +174,7 @@ public final class Ui {
         b.setGravity(Gravity.CENTER);
         b.setMinHeight(dp(c, 52));
         b.setPadding(dp(c, 22), 0, dp(c, 22), 0);
-        press(b, round(MARKER, dp(c, 26)), 0x33000000);
+        press(b, round(MARKER_FILL, dp(c, 26)), 0x33000000);
         b.setClickable(true);
         return b;
     }
@@ -102,7 +183,7 @@ public final class Ui {
         Context c = b.getContext();
         b.setEnabled(on);
         b.setTextColor(on ? ON_MARKER : SECONDARY);
-        press(b, round(on ? MARKER : SURFACE, dp(c, 26)), on ? 0x33000000 : 0x22FFFFFF);
+        press(b, round(on ? MARKER_FILL : SURFACE, dp(c, 26)), on ? 0x33000000 : RIPPLE);
     }
 
     /** Secondary full-width button on a dark surface. */
@@ -112,7 +193,7 @@ public final class Ui {
         b.setGravity(Gravity.CENTER);
         b.setMinHeight(dp(c, 52));
         b.setPadding(dp(c, 22), 0, dp(c, 22), 0);
-        press(b, round(SURFACE, dp(c, 26)), 0x22FFFFFF);
+        press(b, round(SURFACE, dp(c, 26)), RIPPLE);
         b.setClickable(true);
         return b;
     }
@@ -124,7 +205,7 @@ public final class Ui {
         b.setGravity(Gravity.CENTER);
         b.setMinHeight(dp(c, 52));
         b.setPadding(dp(c, 18), 0, dp(c, 18), 0);
-        press(b, outline(SURFACE, LINE, dp(c, 1), dp(c, 26)), 0x22FFFFFF);
+        press(b, outline(SURFACE, LINE, dp(c, 1), dp(c, 26)), RIPPLE);
         b.setClickable(true);
         return b;
     }
@@ -135,7 +216,7 @@ public final class Ui {
         b.setText(label);
         b.setGravity(Gravity.CENTER_VERTICAL);
         b.setMinHeight(dp(c, 48));
-        press(b, round(0x00000000, dp(c, 8)), 0x22FFFFFF);
+        press(b, round(0x00000000, dp(c, 8)), alpha(color, 0.14f));
         b.setClickable(true);
         return b;
     }
@@ -195,7 +276,7 @@ public final class Ui {
         public Bar(Context c) {
             super(c);
             track.setColor(SURFACE_2);
-            fill.setColor(MARKER);
+            fill.setColor(MARKER_FILL);
         }
 
         public void setProgress(float p) {
@@ -246,7 +327,7 @@ public final class Ui {
         @Override
         protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight(), r = h / 2f;
-            p.setColor(on ? MARKER : LINE);
+            p.setColor(on ? MARKER_FILL : LINE);
             c.drawRoundRect(0, 0, w, h, r, r, p);
             p.setColor(on ? ON_MARKER : SECONDARY);
             float knob = r - dp(getContext(), 4);
@@ -262,7 +343,7 @@ public final class Ui {
         Icon ic = new Icon(icon, color);
         int pad = dp(c, 13);
         android.graphics.drawable.InsetDrawable in = new android.graphics.drawable.InsetDrawable(ic, pad);
-        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), in, round(0xFFFFFFFF, dp(c, 24))));
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(alpha(color, 0.14f)), in, round(0xFFFFFFFF, dp(c, 24))));
         v.setContentDescription(desc);
         v.setTooltipText(desc);
         haptic(v);
@@ -304,7 +385,7 @@ public final class Ui {
         b.setTextColor(on ? BLACK : TEXT);
         b.setTypeface(on ? MEDIUM : REGULAR);
         b.setSelected(on); // read out as selected
-        press(b, on ? round(TEXT, dp(c, 18)) : outline(0x00000000, LINE, dp(c, 1), dp(c, 18)), on ? 0x33000000 : 0x22FFFFFF);
+        press(b, on ? round(TEXT, dp(c, 18)) : outline(0x00000000, LINE, dp(c, 1), dp(c, 18)), on ? alpha(BLACK, 0.2f) : RIPPLE);
     }
 
     /** An icon over a short label, for bottom bars (48 dp wide at least). */
@@ -323,7 +404,7 @@ public final class Ui {
         t.setGravity(Gravity.CENTER_HORIZONTAL); // the label spans the width: centre it under the icon
         t.setPadding(0, dp(c, 5), 0, 0);
         l.addView(t);
-        press(l, round(0x00000000, dp(c, 16)), 0x22FFFFFF);
+        press(l, round(0x00000000, dp(c, 16)), alpha(color, 0.14f));
         l.setClickable(true);
         l.setContentDescription(label);
         return l;

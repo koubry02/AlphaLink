@@ -9,7 +9,7 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - Battery: the camera is always battery-aware (closes when idle, dims while sending, low-battery mode). The phone has a **Battery saver** setting (off by default) that keeps heavy work for when it's charging.
 - Offline and on the phone: nothing is uploaded anywhere. Location is removed from shared copies by default.
 - Originals are never changed.
-- Few taps, plain words, the same black-and-yellow look.
+- Few taps, plain words, the same black-and-yellow look (or the light theme, Settings > Gallery > Theme).
 - Public-ready: no personal details in the repo; open-source credits shown in the app.
 - Quick wins first: small changes with a big effect ship before big projects.
 

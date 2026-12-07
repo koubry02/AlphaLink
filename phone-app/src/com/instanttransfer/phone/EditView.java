@@ -69,7 +69,7 @@ final class EditView implements ZoomImageView.Listener {
         d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         if (android.os.Build.VERSION.SDK_INT >= 34) try { d.getWindow().setColorMode(2); } catch (Throwable ignored) {} // HDR edits light up
         FrameLayout root = new FrameLayout(a);
-        root.setBackgroundColor(Ui.BLACK);
+        root.setBackgroundColor(Ui.D.BLACK);
         img = new ZoomImageView(a);
         img.setListener(this);
         root.addView(img, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
@@ -77,13 +77,13 @@ final class EditView implements ZoomImageView.Listener {
         LinearLayout t = Ui.row(a);
         t.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[] { 0xCC000000, 0x66000000, 0x00000000 }));
-        View back = Ui.iconButton(a, Icon.BACK, Ui.TEXT, "Back");
+        View back = Ui.iconButton(a, Icon.BACK, Ui.D.TEXT, "Back");
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { d.dismiss(); } });
         t.addView(back, Ui.lp(dp(48), dp(48)));
         LinearLayout nt = Ui.column(a);
         nt.setPadding(dp(4), 0, 0, 0);
-        name = Ui.text(a, 16, Ui.TEXT, true);
-        when = Ui.text(a, 12.5f, Ui.SECONDARY, false);
+        name = Ui.text(a, 16, Ui.D.TEXT, true);
+        when = Ui.text(a, 12.5f, Ui.D.SECONDARY, false);
         when.setPadding(0, dp(3), 0, 0);
         nt.addView(name);
         nt.addView(when);
@@ -121,7 +121,7 @@ final class EditView implements ZoomImageView.Listener {
     }
 
     private void action(LinearLayout bar, String icon, String label, final Runnable r) {
-        LinearLayout v = Ui.barAction(a, icon, label, Ui.TEXT);
+        LinearLayout v = Ui.barAction(a, icon, label, Ui.D.TEXT);
         v.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { r.run(); } });
         bar.addView(v, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
     }

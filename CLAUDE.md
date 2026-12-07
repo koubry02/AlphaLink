@@ -17,7 +17,7 @@ The phone app uses Sony's package name `com.sony.playmemories.mobile` so the cam
 - APIs newer than the compile jar are reached through reflection.
 
 ## Design rules
-See TODO.md. In short: everything inside AlphaLink, extras are Settings switches (`Store.OPTIONS`), camera always battery-aware, phone Battery saver setting, offline, originals never changed, plain-language labels, black-and-yellow look.
+See TODO.md. In short: everything inside AlphaLink, extras are Settings switches (`Store.OPTIONS`), camera always battery-aware, phone Battery saver setting, offline, originals never changed, plain-language labels, black-and-yellow look (a light theme is a Settings choice; the viewer and editor stay dark, colours live in `Ui`, dark-only ones in `Ui.D`).
 
 ## Releases
 - Build both apps locally (signed with the maintainer's keys), copy the APKs, `SHA256SUMS.txt` and `RELEASE_NOTES.md` into `release/`, set `release/VERSION`, push to `main`.

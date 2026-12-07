@@ -82,7 +82,7 @@ public class FrameCell extends FrameLayout {
         setWillNotDraw(false);
         image = new ImageView(c);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        image.setBackgroundColor(0xFF1E1F21);
+        image.setBackgroundColor(Ui.dl(0xFF1E1F21, 0xFFE8EAED));
         addView(image, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         label = Ui.text(c, 9.5f, 0xFFFFFFFF, true);
         label.setLetterSpacing(0.04f);
@@ -93,7 +93,7 @@ public class FrameCell extends FrameLayout {
         addView(label, lp);
 
         loopPaint.setStyle(Paint.Style.STROKE);
-        loopPaint.setColor(Ui.MARKER);
+        loopPaint.setColor(Ui.MARKER_FILL);
         loopPaint.setStrokeCap(Paint.Cap.ROUND);
         loopPaint.setStrokeWidth(Ui.dp(c, 3.2f));
         tickBg.setColor(0x8C000000);
@@ -102,8 +102,8 @@ public class FrameCell extends FrameLayout {
         tickInk.setStrokeCap(Paint.Cap.ROUND);
         tickInk.setStrokeJoin(Paint.Join.ROUND);
         tickInk.setColor(0xFFFFFFFF);
-        queuedInk.setColor(Ui.MARKER);
-        flagInk.setColor(Ui.MARKER);
+        queuedInk.setColor(Ui.MARKER_FILL);
+        flagInk.setColor(Ui.MARKER_FILL);
         ringInk.setStyle(Paint.Style.STROKE);
         ringInk.setStrokeWidth(Ui.dp(c, 1.8f));
         ringInk.setColor(0xFFFFFFFF);
@@ -244,7 +244,7 @@ public class FrameCell extends FrameLayout {
         if (edited) {
             float r = 9 * d, cx = getWidth() - 5 * d - r, cy = getHeight() - 5 * d - r;
             c.drawCircle(cx, cy, r, tickBg);
-            if (pencil == null) pencil = new Icon(Icon.EDIT, Ui.MARKER);
+            if (pencil == null) pencil = new Icon(Icon.EDIT, Ui.MARKER_FILL);
             int h = Math.round(5.5f * d);
             pencil.setBounds(Math.round(cx) - h, Math.round(cy) - h, Math.round(cx) + h, Math.round(cy) + h);
             pencil.draw(c);
@@ -257,7 +257,7 @@ public class FrameCell extends FrameLayout {
                 }
                 float tw = hdrInk.measureText("HDR"), right = cx - r - 3 * d, left = right - tw - 8 * d;
                 Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
-                bg.setColor(Ui.MARKER);
+                bg.setColor(Ui.MARKER_FILL);
                 c.drawRoundRect(new android.graphics.RectF(left, cy - 7 * d, right, cy + 7 * d), 7 * d, 7 * d, bg);
                 c.drawText("HDR", left + 4 * d, cy + 3.2f * d, hdrInk);
             }
@@ -276,7 +276,7 @@ public class FrameCell extends FrameLayout {
         if (gone) {
             float r = 9 * d, cx = 5 * d + r, cy = getHeight() - 5 * d - r;
             c.drawCircle(cx, cy, r, tickBg);
-            if (phone == null) phone = new Icon(Icon.PHONE, Ui.TEXT);
+            if (phone == null) phone = new Icon(Icon.PHONE, Ui.D.TEXT);
             int h = Math.round(5.5f * d);
             phone.setBounds(Math.round(cx) - h, Math.round(cy) - h, Math.round(cx) + h, Math.round(cy) + h);
             phone.draw(c);

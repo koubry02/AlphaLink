@@ -14,7 +14,7 @@ public class SettingsScreen extends Page {
         LinearLayout g = group(null);
         add(g, action("Getting shots", a.store.format() + ", " + a.store.folders().toLowerCase(java.util.Locale.ROOT) + " folders", open("Getting shots")));
         add(g, action("Editing", "Default file: " + Editor.sourceSetting(a).toLowerCase(java.util.Locale.ROOT), open("Editing")));
-        add(g, action("Gallery", a.store.columns() + " columns, " + a.store.sort().toLowerCase(java.util.Locale.ROOT), open("Gallery")));
+        add(g, action("Gallery", a.store.columns() + " columns, " + a.store.sort().toLowerCase(java.util.Locale.ROOT) + ", " + themeLabel(a.store.str("theme")).toLowerCase(java.util.Locale.ROOT) + " theme", open("Gallery")));
         int n = Cameras.all(a.store).size();
         add(g, action("Connection", n + (n == 1 ? " camera" : " cameras") + (a.store.ssid() == null ? "" : ", Wi-Fi set"), open("Connection")));
         add(g, action("Location", a.store.opt("location") ? (a.store.opt("stripLocation") ? "On, removed when sharing" : "On") : "Off", open("Location")));
@@ -27,6 +27,10 @@ public class SettingsScreen extends Page {
         g = group("More");
         add(g, action("Feedback", "Vibration, screen, speed", open("Feedback")));
         add(g, action("About", "Version, credits", new Runnable() { public void run() { new About(a, SettingsScreen.this).show(); } }));
+    }
+
+    static String themeLabel(String v) {
+        return "light".equals(v) ? "Light" : "dark".equals(v) ? "Dark" : "Match the phone";
     }
 
     private Runnable open(final String topic) {
@@ -82,7 +86,7 @@ public class SettingsScreen extends Page {
             android.widget.EditText e = new android.widget.EditText(a);
             e.setSingleLine(true);
             e.setHint(hint);
-            e.setHintTextColor(0xFF6B7075);
+            e.setHintTextColor(Ui.HINT);
             if (value != null) e.setText(value);
             if (secret) e.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
             e.setTextColor(Ui.TEXT);
@@ -157,6 +161,22 @@ public class SettingsScreen extends Page {
                 g = group(null);
                 add(g, value("Columns", String.valueOf(a.store.columns()), new Runnable() { public void run() { Pages.columns(a, Topic.this); } }));
                 add(g, value("Sort", a.store.sort(), new Runnable() { public void run() { Pages.sort(a, Topic.this); } }));
+                add(g, value("Theme", themeLabel(a.store.str("theme")), new Runnable() {
+                    public void run() {
+                        Page.choose(a, "Theme", new String[] { "Match the phone", "Dark", "Light" },
+                                new String[] { "Dark or light, as the phone is set", "Black and yellow", "White, easier to read in daylight" },
+                                new Page.Pick() {
+                                    public void picked(int w) {
+                                        String v = w == 0 ? null : w == 1 ? "dark" : "light";
+                                        String was = a.store.str("theme");
+                                        if (v == null ? was == null : v.equals(was)) return;
+                                        a.store.setStr("theme", v);
+                                        a.themeChanged();
+                                    }
+                                });
+                    }
+                }));
+                note("The photo viewer and the editor stay dark in both themes, so photos look the same.");
                 switches(group("Options"), "Gallery");
             } else if (topic.equals("Connection")) {
                 g = group(null);

@@ -119,7 +119,7 @@ public class Viewer implements ZoomImageView.Listener {
                 return super.dispatchTouchEvent(e);
             }
         };
-        root.setBackgroundColor(Ui.BLACK);
+        root.setBackgroundColor(Ui.D.BLACK);
         img = new ZoomImageView(a);
         img.setListener(this);
         root.addView(img, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
@@ -129,20 +129,20 @@ public class Viewer implements ZoomImageView.Listener {
         top.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[] { 0xCC000000, 0x66000000, 0x00000000 }));
         top.setPadding(dp(4), dp(4), dp(4), dp(16));
-        back = Ui.iconButton(a, Icon.BACK, Ui.TEXT, "Back to the library");
+        back = Ui.iconButton(a, Icon.BACK, Ui.D.TEXT, "Back to the library");
         back.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { d.dismiss(); }
         });
         top.addView(back, Ui.lp(dp(48), dp(48)));
         LinearLayout nt = Ui.column(a);
         nt.setPadding(dp(4), 0, 0, 0);
-        name = Ui.text(a, 16, Ui.TEXT, true);
-        when = Ui.text(a, 12.5f, Ui.SECONDARY, false);
+        name = Ui.text(a, 16, Ui.D.TEXT, true);
+        when = Ui.text(a, 12.5f, Ui.D.SECONDARY, false);
         when.setPadding(0, dp(3), 0, 0);
         nt.addView(name);
         nt.addView(when);
         top.addView(nt, Ui.weight(1));
-        editedChip = Ui.chip(a, "Edited");
+        editedChip = Ui.D.chip(a, "Edited");
         editedChip.setTextSize(13);
         editedChip.setMinHeight(dp(36));
         editedChip.setMinimumHeight(dp(36));
@@ -150,16 +150,16 @@ public class Viewer implements ZoomImageView.Listener {
         editedChip.setTooltipText("See the edited copy");
         editedChip.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { EditView.open(a, photo(), -1); } });
         top.addView(editedChip, Ui.lp(Ui.WRAP, Ui.WRAP));
-        View info = Ui.iconButton(a, Icon.INFO, Ui.TEXT, "Details");
+        View info = Ui.iconButton(a, Icon.INFO, Ui.D.TEXT, "Details");
         info.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { details(); } });
         top.addView(info, Ui.lp(dp(48), dp(48)));
-        View more = Ui.iconButton(a, Icon.MORE, Ui.TEXT, "More actions");
+        View more = Ui.iconButton(a, Icon.MORE, Ui.D.TEXT, "More actions");
         more.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { moreActions(); } });
         top.addView(more, Ui.lp(dp(48), dp(48)));
         root.addView(top, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.TOP));
 
         // Shown while zoomed: current zoom as % of the original's pixels; tap to fit the whole photo
-        fitBtn = Ui.text(a, 14, Ui.TEXT, true);
+        fitBtn = Ui.text(a, 14, Ui.D.TEXT, true);
         fitBtn.setGravity(Gravity.CENTER);
         fitBtn.setMinHeight(dp(48));
         fitBtn.setPadding(dp(16), 0, dp(16), 0);
@@ -172,7 +172,7 @@ public class Viewer implements ZoomImageView.Listener {
         fitLp.setMargins(0, 0, dp(16), dp(200));
         root.addView(fitBtn, fitLp);
 
-        zoomNote = Ui.text(a, 12.5f, Ui.TEXT, true);
+        zoomNote = Ui.text(a, 12.5f, Ui.D.TEXT, true);
         zoomNote.setBackground(Ui.round(0xB3000000, dp(14)));
         zoomNote.setPadding(dp(12), dp(6), dp(12), dp(6));
         zoomNote.setVisibility(View.GONE);
@@ -185,7 +185,7 @@ public class Viewer implements ZoomImageView.Listener {
         bottom.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
                 new int[] { 0xE6000000, 0x99000000, 0x00000000 }));
         bottom.setPadding(0, dp(24), 0, dp(8));
-        getPill = Ui.text(a, 14, Ui.ON_MARKER, true);
+        getPill = Ui.text(a, 14, Ui.D.ON_MARKER, true);
         getPill.setGravity(Gravity.CENTER);
         getPill.setMinHeight(dp(44));
         getPill.setPadding(dp(18), 0, dp(18), 0);
@@ -202,16 +202,16 @@ public class Viewer implements ZoomImageView.Listener {
         bottom.addView(stripScroll);
         LinearLayout bar = Ui.row(a);
         bar.setPadding(dp(8), dp(10), dp(8), 0);
-        barAction(bar, Icon.EDIT, "Edit", Ui.TEXT, new Runnable() {
+        barAction(bar, Icon.EDIT, "Edit", Ui.D.TEXT, new Runnable() {
             public void run() { // with edits already: their own gallery, to pick one or start a new one
                 if (Edits.count(a.store, photo().id) > 0) new EditsPage(a, photo()).show();
                 else Editor.open(a, photo());
             }
         });
-        pickAct = barAction(bar, Icon.STAR, "Pick", Ui.TEXT, new Runnable() { public void run() { setFlag(a.store.flag(photo().id) == 1 ? 0 : 1); } });
-        rejectAct = barAction(bar, Icon.REJECT, "Reject", Ui.TEXT, new Runnable() { public void run() { setFlag(a.store.flag(photo().id) == -1 ? 0 : -1); } });
-        barAction(bar, Icon.SHARE, "Share", Ui.TEXT, new Runnable() { public void run() { a.shareShot(photo()); } });
-        barAction(bar, Icon.DELETE, "Delete", Ui.TEXT, new Runnable() { public void run() { delete(); } });
+        pickAct = barAction(bar, Icon.STAR, "Pick", Ui.D.TEXT, new Runnable() { public void run() { setFlag(a.store.flag(photo().id) == 1 ? 0 : 1); } });
+        rejectAct = barAction(bar, Icon.REJECT, "Reject", Ui.D.TEXT, new Runnable() { public void run() { setFlag(a.store.flag(photo().id) == -1 ? 0 : -1); } });
+        barAction(bar, Icon.SHARE, "Share", Ui.D.TEXT, new Runnable() { public void run() { a.shareShot(photo()); } });
+        barAction(bar, Icon.DELETE, "Delete", Ui.D.TEXT, new Runnable() { public void run() { delete(); } });
         bottom.addView(bar);
         root.addView(bottom, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM));
 
@@ -290,7 +290,7 @@ public class Viewer implements ZoomImageView.Listener {
         if (hasEdit) {
             boolean h = Edits.latestHdr(a.store, p.id);
             editedChip.setText(h ? "HDR edit" : "Edited");
-            editedChip.setTextColor(h ? Ui.MARKER : Ui.TEXT);
+            editedChip.setTextColor(h ? Ui.D.MARKER : Ui.D.TEXT);
         }
         img.setFullWidth(0);
         Bitmap placeholder = a.thumbs.cachedThumb(p); // never a black screen: the grid's thumbnail until the preview lands
@@ -343,7 +343,7 @@ public class Viewer implements ZoomImageView.Listener {
             ImageView t = new ImageView(a);
             t.setScaleType(ImageView.ScaleType.CENTER_CROP);
             t.setAlpha(i == index ? 1f : 0.6f);
-            if (i == index) t.setBackground(Ui.outline(0, Ui.MARKER, dp(2), dp(4)));
+            if (i == index) t.setBackground(Ui.outline(0, Ui.D.MARKER, dp(2), dp(4)));
             t.setPadding(i == index ? dp(3) : 0, i == index ? dp(3) : 0, i == index ? dp(3) : 0, i == index ? dp(3) : 0);
             a.thumbs.thumb(list.get(i), t, false);
             t.setOnClickListener(new View.OnClickListener() {
@@ -375,8 +375,8 @@ public class Viewer implements ZoomImageView.Listener {
     public void refresh() {
         Photo p = photo();
         int flag = a.store.flag(p.id);
-        setAction(pickAct, flag == 1 ? Icon.STAR_FILLED : Icon.STAR, flag == 1 ? "Picked" : "Pick", flag == 1 ? Ui.MARKER : Ui.TEXT);
-        setAction(rejectAct, Icon.REJECT, flag == -1 ? "Rejected" : "Reject", flag == -1 ? Ui.ALERT : Ui.TEXT);
+        setAction(pickAct, flag == 1 ? Icon.STAR_FILLED : Icon.STAR, flag == 1 ? "Picked" : "Pick", flag == 1 ? Ui.D.MARKER : Ui.D.TEXT);
+        setAction(rejectAct, Icon.REJECT, flag == -1 ? "Rejected" : "Reject", flag == -1 ? Ui.D.ALERT : Ui.D.TEXT);
         boolean haveJ = a.store.isImported(p.id + ".JPG"), haveR = a.store.isImported(p.id + ".ARW");
         String files = p.hasJpg() && p.hasRaw() ? "RAW + JPG" : p.hasRaw() ? "RAW" : "JPG";
         String here = haveJ && haveR ? "both on phone" : haveJ ? "JPG on phone" : haveR ? "RAW on phone" : a.thumbs.live(p) ? "on the camera" : "on a camera that isn't connected";
@@ -389,15 +389,15 @@ public class Viewer implements ZoomImageView.Listener {
         boolean queued = a.importer.isPending(p.id + ".JPG") || a.importer.isPending(p.id + ".ARW");
         if (queued) {
             getPill.setText("Getting…");
-            getPill.setTextColor(Ui.TEXT);
+            getPill.setTextColor(Ui.D.TEXT);
             getPill.setBackground(Ui.round(0xCC1B1C1E, dp(22)));
             getPill.setEnabled(false);
             getPill.setVisibility(View.VISIBLE);
         } else if ((needJ || needR) && a.thumbs.live(p)) {
             long size = (needJ ? p.jpg : 0) + (needR ? p.raw : 0);
             getPill.setText((needJ && needR ? "Get both" : needJ ? "Get JPG" : "Get RAW") + " · " + MainActivity.mb(size));
-            getPill.setTextColor(Ui.ON_MARKER);
-            getPill.setBackground(Ui.round(Ui.MARKER, dp(22)));
+            getPill.setTextColor(Ui.D.ON_MARKER);
+            getPill.setBackground(Ui.round(Ui.D.MARKER, dp(22)));
             getPill.setEnabled(true);
             getPill.setVisibility(View.VISIBLE);
         } else {

@@ -2,6 +2,12 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.51
+
+- **Light theme:** Settings > Gallery > Theme: match the phone (the default), dark or light. The library, sheets and settings follow it. The photo viewer and the editor stay dark in both, so photos look the same.
+- **Settings pages keep the phone's status bar** (time, battery) instead of going full screen.
+- Switching the theme keeps the camera connected and brings you back to the same settings page.
+
 ## 5.50
 
 Fixes from a review of the phone app's screens:

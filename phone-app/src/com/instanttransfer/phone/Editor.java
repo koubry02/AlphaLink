@@ -300,7 +300,7 @@ final class Editor {
 
     private void build() {
         LinearLayout root = Ui.column(a);
-        root.setBackgroundColor(Ui.BLACK);
+        root.setBackgroundColor(Ui.D.BLACK);
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
                 v.setPadding(0, in.getSystemWindowInsetTop(), 0, in.getSystemWindowInsetBottom());
@@ -312,12 +312,12 @@ final class Editor {
         LinearLayout top = Ui.row(a);
         top.setPadding(dp(4), 0, dp(12), 0);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        View x = Ui.iconButton(a, Icon.CLOSE, Ui.TEXT, "Close");
+        View x = Ui.iconButton(a, Icon.CLOSE, Ui.D.TEXT, "Close");
         x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { leave(); } });
         top.addView(x, Ui.lp(dp(48), dp(48)));
-        badge = Ui.text(a, 12, Ui.TEXT, true);
+        badge = Ui.text(a, 12, Ui.D.TEXT, true);
         badge.setPadding(dp(10), dp(5), dp(10), dp(5));
-        badge.setBackground(Ui.outline(0, Ui.LINE, dp(1), dp(8)));
+        badge.setBackground(Ui.outline(0, Ui.D.LINE, dp(1), dp(8)));
         badge.setText(wantRaw() ? "RAW" : "JPG");
         if (p.hasRaw() && p.hasJpg()) {
             badge.setTooltipText("Switch between the RAW and the JPG");
@@ -327,17 +327,17 @@ final class Editor {
         bl.leftMargin = dp(4);
         top.addView(badge, bl);
         top.addView(new View(a), Ui.weight(1));
-        View edits = Ui.iconButton(a, Icon.COPY, Ui.TEXT, "Edits of this photo");
+        View edits = Ui.iconButton(a, Icon.COPY, Ui.D.TEXT, "Edits of this photo");
         edits.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showEdits(); } });
         top.addView(edits, Ui.lp(dp(48), dp(48)));
-        undoBtn = Ui.iconButton(a, Icon.UNDO, Ui.TEXT, "Undo");
+        undoBtn = Ui.iconButton(a, Icon.UNDO, Ui.D.TEXT, "Undo");
         undoBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { undo(); } });
         top.addView(undoBtn, Ui.lp(dp(48), dp(48)));
-        redoBtn = Ui.iconButton(a, Icon.REDO, Ui.TEXT, "Redo");
+        redoBtn = Ui.iconButton(a, Icon.REDO, Ui.D.TEXT, "Redo");
         redoBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { redo(); } });
         top.addView(redoBtn, Ui.lp(dp(48), dp(48)));
         if (UltraHdr.supported()) { // HDR photo for this save: bright parts glow on HDR screens
-            hdrChip = Ui.chip(a, "HDR");
+            hdrChip = Ui.D.chip(a, "HDR");
             hdrChip.setTextSize(13);
             hdrChip.setMinHeight(dp(40));
             hdrChip.setMinimumHeight(dp(40));
@@ -392,7 +392,7 @@ final class Editor {
         int gk = 0, gt = 0;
         try { gk = Integer.parseInt(a.store.str("editGrid")); gt = Integer.parseInt(a.store.str("editGridTurn")); } catch (Exception ignored) {}
         grid.set(Math.max(0, Math.min(GridOverlay.KINDS.length - 1, gk)), gt);
-        compare = Ui.text(a, 13, Ui.TEXT, true);
+        compare = Ui.text(a, 13, Ui.D.TEXT, true);
         compare.setText("Original");
         compare.setPadding(dp(14), dp(6), dp(14), dp(6));
         compare.setBackground(Ui.round(0xCC1B1C1E, dp(16)));
@@ -400,7 +400,7 @@ final class Editor {
         FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         cl.topMargin = dp(12);
         stage.addView(compare, cl);
-        hud = Ui.text(a, 15, Ui.TEXT, true);
+        hud = Ui.text(a, 15, Ui.D.TEXT, true);
         hud.setPadding(dp(16), dp(8), dp(16), dp(8));
         hud.setBackground(Ui.round(0xE01B1C1E, dp(18)));
         hud.setVisibility(View.GONE);
@@ -412,8 +412,8 @@ final class Editor {
         picker.setPadding(dp(6), dp(6), dp(6), dp(6));
         picker.setVisibility(View.GONE);
         stage.addView(picker, new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER));
-        tipsChip = Ui.text(a, 13, Ui.TEXT, true);
-        Icon ti = new Icon(Icon.TIPS, Ui.MARKER);
+        tipsChip = Ui.text(a, 13, Ui.D.TEXT, true);
+        Icon ti = new Icon(Icon.TIPS, Ui.D.MARKER);
         ti.setBounds(0, 0, dp(18), dp(18));
         tipsChip.setCompoundDrawablesRelative(ti, null, null, null);
         tipsChip.setCompoundDrawablePadding(dp(6));
@@ -427,7 +427,7 @@ final class Editor {
         stage.addView(tipsChip, tl);
         FrameLayout cmpWrap = new FrameLayout(a);
         cmpWrap.setBackground(Ui.round(0xCC1B1C1E, dp(24)));
-        View cmp = Ui.iconButton(a, Icon.COMPARE, Ui.TEXT, "Hold to see the original");
+        View cmp = Ui.iconButton(a, Icon.COMPARE, Ui.D.TEXT, "Hold to see the original");
         cmp.setOnTouchListener(new View.OnTouchListener() {
             public boolean onTouch(View v, MotionEvent e) {
                 int act = e.getActionMasked();
@@ -442,20 +442,20 @@ final class Editor {
         stage.addView(cmpWrap, ml);
         FrameLayout gridWrap = new FrameLayout(a); // beside compare: the top bar is full
         gridWrap.setBackground(Ui.round(0xCC1B1C1E, dp(24)));
-        View gridBtn = Ui.iconButton(a, Icon.GRID, Ui.TEXT, "Grid to line things up");
+        View gridBtn = Ui.iconButton(a, Icon.GRID, Ui.D.TEXT, "Grid to line things up");
         gridBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { chooseGrid(); } });
         gridWrap.addView(gridBtn, new FrameLayout.LayoutParams(dp(48), dp(48)));
         FrameLayout.LayoutParams gwl = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.END);
         gwl.setMargins(0, 0, dp(68), dp(12));
         stage.addView(gridWrap, gwl);
-        status = Ui.text(a, 14, Ui.SECONDARY, false);
+        status = Ui.text(a, 14, Ui.D.SECONDARY, false);
         status.setGravity(Gravity.CENTER);
         stage.addView(status, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         root.addView(stage, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
 
         // the open tool's settings
         panel = new FrameLayout(a);
-        panel.setBackgroundColor(Ui.BLACK);
+        panel.setBackgroundColor(Ui.D.BLACK);
         panel.setVisibility(View.GONE);
         root.addView(panel, Ui.lp(Ui.MATCH, Ui.WRAP));
 
@@ -466,14 +466,14 @@ final class Editor {
         for (int i = 0; i < TOOLS.length; i++) {
             final String t = TOOLS[i];
             FrameLayout cell = new FrameLayout(a);
-            LinearLayout b = Ui.barAction(a, TOOL_ICONS[i], t, Ui.TEXT);
+            LinearLayout b = Ui.barAction(a, TOOL_ICONS[i], t, Ui.D.TEXT);
             b.setMinimumWidth(0);
             b.setPadding(0, dp(6), 0, dp(6));
             b.setTooltipText(t);
             b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openTool(t); } });
             cell.addView(b, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
             View dot = new View(a);
-            dot.setBackground(Ui.round(Ui.MARKER, dp(3)));
+            dot.setBackground(Ui.round(Ui.D.MARKER, dp(3)));
             dot.setVisibility(View.GONE);
             FrameLayout.LayoutParams dl = new FrameLayout.LayoutParams(dp(6), dp(6), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
             dl.topMargin = dp(7);
@@ -487,13 +487,13 @@ final class Editor {
         toolHead.setGravity(Gravity.CENTER_VERTICAL);
         toolHead.setPadding(dp(8), 0, dp(8), 0);
         toolHead.setVisibility(View.GONE);
-        View cancel = Ui.iconButton(a, Icon.CLOSE, Ui.TEXT, "Cancel: back to before this tool");
+        View cancel = Ui.iconButton(a, Icon.CLOSE, Ui.D.TEXT, "Cancel: back to before this tool");
         cancel.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { cancelTool(); } });
         toolHead.addView(cancel, Ui.lp(dp(48), dp(48)));
-        toolTitle = Ui.text(a, 15, Ui.TEXT, true);
+        toolTitle = Ui.text(a, 15, Ui.D.TEXT, true);
         toolTitle.setGravity(Gravity.CENTER);
         toolHead.addView(toolTitle, Ui.weight(1));
-        View apply = Ui.iconButton(a, Icon.CHECK, Ui.MARKER, "Apply");
+        View apply = Ui.iconButton(a, Icon.CHECK, Ui.D.MARKER, "Apply");
         apply.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { applyTool(); } });
         toolHead.addView(apply, Ui.lp(dp(48), dp(48)));
         bottom.addView(toolHead, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
@@ -545,11 +545,11 @@ final class Editor {
             LinearLayout r = Ui.row(a);
             r.setMinimumWidth(dp(220));
             r.setPadding(dp(14), dp(7), dp(14), dp(7));
-            if (on) r.setBackground(Ui.round(Ui.MARKER, dp(12)));
-            TextView n = Ui.text(a, 15, on ? Ui.ON_MARKER : Ui.TEXT, on);
+            if (on) r.setBackground(Ui.round(Ui.D.MARKER, dp(12)));
+            TextView n = Ui.text(a, 15, on ? Ui.D.ON_MARKER : Ui.D.TEXT, on);
             n.setText(k.name);
             r.addView(n, Ui.weight(1));
-            TextView v = Ui.text(a, 14, on ? Ui.ON_MARKER : Ui.SECONDARY, true);
+            TextView v = Ui.text(a, 14, on ? Ui.D.ON_MARKER : Ui.D.SECONDARY, true);
             v.setText(Slider.format(k.g.get(), k.min, k.unit));
             v.setPadding(dp(16), 0, 0, 0);
             r.addView(v);
@@ -998,7 +998,7 @@ final class Editor {
         if (hdrChip == null) return;
         boolean on = a.store.opt("ultraHdr");
         hdrChip.setText("HDR"); // yellow when on: the top bar has no room for more
-        hdrChip.setTextColor(on ? Ui.MARKER : Ui.SECONDARY);
+        hdrChip.setTextColor(on ? Ui.D.MARKER : Ui.D.SECONDARY);
     }
 
     private void save() {
@@ -1299,11 +1299,11 @@ final class Editor {
         c.setGravity(Gravity.CENTER);
         c.setPadding(dp(14), dp(5), dp(14), dp(6));
         c.setMinimumHeight(dp(48));
-        c.setBackground(Ui.round(on ? Ui.MARKER : Ui.SURFACE, dp(14)));
-        TextView v = Ui.text(a, 14, Ui.TEXT, true);
+        c.setBackground(Ui.round(on ? Ui.D.MARKER : Ui.D.SURFACE, dp(14)));
+        TextView v = Ui.text(a, 14, Ui.D.TEXT, true);
         v.setTag(on);
         c.addView(v);
-        TextView n = Ui.text(a, 11.5f, on ? Ui.ON_MARKER : Ui.SECONDARY, false);
+        TextView n = Ui.text(a, 11.5f, on ? Ui.D.ON_MARKER : Ui.D.SECONDARY, false);
         n.setText(k.name);
         n.setSingleLine(true);
         c.addView(n);
@@ -1324,11 +1324,11 @@ final class Editor {
         c.setGravity(Gravity.CENTER);
         c.setPadding(dp(14), dp(5), dp(14), dp(6));
         c.setMinimumHeight(dp(48));
-        c.setBackground(Ui.round(on ? Ui.MARKER : Ui.SURFACE, dp(14)));
-        TextView v = Ui.text(a, 14, on ? Ui.ON_MARKER : Ui.TEXT, true);
+        c.setBackground(Ui.round(on ? Ui.D.MARKER : Ui.D.SURFACE, dp(14)));
+        TextView v = Ui.text(a, 14, on ? Ui.D.ON_MARKER : Ui.D.TEXT, true);
         v.setText(part);
         c.addView(v);
-        TextView n = Ui.text(a, 11.5f, on ? Ui.ON_MARKER : Ui.SECONDARY, false);
+        TextView n = Ui.text(a, 11.5f, on ? Ui.D.ON_MARKER : Ui.D.SECONDARY, false);
         n.setText(part.equals("Curve") ? "Tone curve" : part.equals("Mix") ? "8 colours" : "Shadows to highlights");
         c.addView(n);
         c.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { mode = part; sub = ""; refresh(); } });
@@ -1345,7 +1345,7 @@ final class Editor {
         v.setText(Slider.format(val, k.min, k.unit));
         ((View) v.getParent()).setTooltipText(k.name + " " + v.getText());
         boolean on = Boolean.TRUE.equals(v.getTag());
-        v.setTextColor(on ? Ui.ON_MARKER : Math.abs(val - k.def) > 1e-3 ? Ui.MARKER : Ui.TEXT);
+        v.setTextColor(on ? Ui.D.ON_MARKER : Math.abs(val - k.def) > 1e-3 ? Ui.D.MARKER : Ui.D.TEXT);
     }
 
     private void refreshChips() {
@@ -1381,7 +1381,7 @@ final class Editor {
     }
 
     private TextView button(LinearLayout row, String label, boolean main, final Runnable r) {
-        TextView b = main ? Ui.primary(a, label) : Ui.ghost(a, label);
+        TextView b = main ? Ui.primary(a, label) : Ui.D.ghost(a, label);
         b.setMinHeight(dp(46));
         b.setTextSize(14);
         b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
@@ -1497,7 +1497,7 @@ final class Editor {
     // ---------------------------------------------------------------- auto, crop
 
     private void autoPanel(LinearLayout col) {
-        TextView h = Ui.text(a, 13, Ui.SECONDARY, false);
+        TextView h = Ui.text(a, 13, Ui.D.SECONDARY, false);
         h.setText("Sets light and colour from this photo's own histogram, then the way you usually change photos like it. Everything stays adjustable.");
         h.setLineSpacing(0, 1.25f);
         col.addView(h);
@@ -1535,10 +1535,10 @@ final class Editor {
         LinearLayout row = Ui.row(a);
         hs.addView(row);
         for (final String asp : EditParams.ASPECTS) {
-            TextView c = Ui.chip(a, asp);
+            TextView c = Ui.D.chip(a, asp);
             c.setMinHeight(dp(40));
             boolean on = asp.equals(params.aspect);
-            if (on) { c.setBackground(Ui.round(Ui.MARKER, dp(26))); c.setTextColor(Ui.ON_MARKER); }
+            if (on) { c.setBackground(Ui.round(Ui.D.MARKER, dp(26))); c.setTextColor(Ui.D.ON_MARKER); }
             c.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { params.aspect = asp; params.panX = params.panY = 0; push(); remember(); refresh(); }
             });
@@ -1559,7 +1559,7 @@ final class Editor {
                 params.angle = t; push(); remember(); refresh();
             }
         });
-        TextView hint = Ui.text(a, 12, Ui.SECONDARY, false);
+        TextView hint = Ui.text(a, 12, Ui.D.SECONDARY, false);
         hint.setText("Drag the photo to move the crop.");
         hint.setPadding(dp(2), dp(8), 0, 0);
         col.addView(hint);
@@ -1597,7 +1597,7 @@ final class Editor {
         items.addAll(inGroup.subList(0, Math.min(60, inGroup.size())));
         Looks.Look cur = Looks.get(a, params.look);
         if (cur != null && !items.contains(cur)) items.add(1, cur); // the one you have stays at hand
-        final TextView name = Ui.text(a, 13.5f, Ui.TEXT, true);
+        final TextView name = Ui.text(a, 13.5f, Ui.D.TEXT, true);
         name.setGravity(Gravity.CENTER);
         name.setText(cur == null ? "None" : cur.name);
         name.setPadding(0, dp(4), 0, dp(6));
@@ -1676,19 +1676,19 @@ final class Editor {
         final ImageView iv = new ImageView(a);
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         boolean on = l == null ? params.look == null : l.name.equals(params.look);
-        iv.setBackground(Ui.round(on ? Ui.MARKER : Ui.SURFACE, dp(12)));
+        iv.setBackground(Ui.round(on ? Ui.D.MARKER : Ui.D.SURFACE, dp(12)));
         iv.setPadding(dp(3), dp(3), dp(3), dp(3));
         iv.setClipToOutline(true);
         frame.addView(iv, new FrameLayout.LayoutParams(dp(76), dp(76)));
         final View heart = new View(a);
-        heart.setBackground(new Icon(Icon.HEART_FILLED, Ui.MARKER));
+        heart.setBackground(new Icon(Icon.HEART_FILLED, Ui.D.MARKER));
         heart.setVisibility(l != null && Looks.isFavourite(a.store, l.name) ? View.VISIBLE : View.GONE);
         FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.TOP | Gravity.END);
         hl.setMargins(0, dp(6), dp(6), 0);
         frame.addView(heart, hl);
         if (on && l != null) { // the one on the photo: tap it to set its strength
             View adj = new View(a);
-            adj.setBackground(new Icon(Icon.ADJUST, Ui.TEXT));
+            adj.setBackground(new Icon(Icon.ADJUST, Ui.D.TEXT));
             FrameLayout.LayoutParams al = new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER);
             View dim = new View(a);
             dim.setBackground(Ui.round(0x66000000, dp(12)));
@@ -1696,7 +1696,7 @@ final class Editor {
             frame.addView(adj, al);
         }
         c.addView(frame, Ui.lp(dp(76), dp(76)));
-        TextView t = Ui.text(a, 11.5f, on ? Ui.MARKER : Ui.TEXT, on);
+        TextView t = Ui.text(a, 11.5f, on ? Ui.D.MARKER : Ui.D.TEXT, on);
         t.setText(l == null ? "None" : l.name);
         t.setSingleLine(true);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -1797,7 +1797,7 @@ final class Editor {
     };
 
     private void presetsPanel(LinearLayout col) {
-        TextView h = Ui.text(a, 13, Ui.SECONDARY, false);
+        TextView h = Ui.text(a, 13, Ui.D.SECONDARY, false);
         h.setText("Presets set light, colour, effects and the look. Crop stays as it is.");
         h.setLineSpacing(0, 1.25f);
         col.addView(h);
@@ -1828,7 +1828,7 @@ final class Editor {
     }
 
     private void presetChip(LinearLayout row, final String name, final String json, final boolean mine) {
-        TextView c = Ui.chip(a, name);
+        TextView c = Ui.D.chip(a, name);
         c.setMinHeight(dp(42));
         c.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -1881,7 +1881,7 @@ final class Editor {
     }
 
     private void note(LinearLayout col, String text) {
-        TextView h = Ui.text(a, 12, Ui.SECONDARY, false);
+        TextView h = Ui.text(a, 12, Ui.D.SECONDARY, false);
         h.setText(text);
         h.setLineSpacing(0, 1.25f);
         h.setPadding(dp(2), dp(8), 0, 0);
@@ -1889,10 +1889,10 @@ final class Editor {
     }
 
     private TextView chipIn(LinearLayout row, String label, boolean on, final Runnable r) {
-        TextView c = Ui.chip(a, label);
+        TextView c = Ui.D.chip(a, label);
         c.setMinHeight(dp(40));
         c.setTextSize(13);
-        if (on) { c.setBackground(Ui.round(Ui.MARKER, dp(26))); c.setTextColor(Ui.ON_MARKER); }
+        if (on) { c.setBackground(Ui.round(Ui.D.MARKER, dp(26))); c.setTextColor(Ui.D.ON_MARKER); }
         c.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         Ui.haptic(c);
         LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
@@ -1941,13 +1941,13 @@ final class Editor {
 
         CurveView() {
             super(a);
-            grid.setColor(Ui.LINE);
+            grid.setColor(Ui.D.LINE);
             grid.setStrokeWidth(1);
-            int[] colors = { Ui.TEXT, 0xFFFF6A5C, Ui.OK, 0xFF5C9DFF };
+            int[] colors = { Ui.D.TEXT, 0xFFFF6A5C, Ui.D.OK, 0xFF5C9DFF };
             line.setColor(colors[curveChannel]);
             line.setStrokeWidth(dp(2));
             line.setStyle(Paint.Style.STROKE);
-            dot.setColor(Ui.MARKER);
+            dot.setColor(Ui.D.MARKER);
             hist.setColor(0xFF26272A);
             if (small != null) {
                 for (int q : small) {
@@ -2354,10 +2354,10 @@ final class Editor {
             super(c);
             this.label = label; this.min = min; this.max = max; this.def = def; this.unit = unit; this.value = value; this.cb = cb;
             float d = c.getResources().getDisplayMetrics().density;
-            text.setColor(Ui.TEXT); text.setTextSize(14 * d);
+            text.setColor(Ui.D.TEXT); text.setTextSize(14 * d);
             val.setTextSize(13 * d); val.setTextAlign(Paint.Align.RIGHT); val.setFakeBoldText(true);
-            track.setColor(Ui.LINE); track.setStrokeWidth(3 * d); track.setStrokeCap(Paint.Cap.ROUND);
-            fill.setColor(Ui.MARKER); fill.setStrokeWidth(3 * d); fill.setStrokeCap(Paint.Cap.ROUND);
+            track.setColor(Ui.D.LINE); track.setStrokeWidth(3 * d); track.setStrokeCap(Paint.Cap.ROUND);
+            fill.setColor(Ui.D.MARKER); fill.setStrokeWidth(3 * d); fill.setStrokeCap(Paint.Cap.ROUND);
             taps = new android.view.GestureDetector(c, new android.view.GestureDetector.SimpleOnGestureListener() {
                 @Override public boolean onDoubleTap(MotionEvent e) { set(Slider.this.def, true); return true; }
             });
@@ -2395,7 +2395,7 @@ final class Editor {
         protected void onDraw(Canvas c) {
             float d = getResources().getDisplayMetrics().density, w = getWidth(), p = pad();
             c.drawText(label, p, 20 * d, text);
-            val.setColor(Math.abs(value - def) > 1e-3 ? Ui.MARKER : Ui.SECONDARY);
+            val.setColor(Math.abs(value - def) > 1e-3 ? Ui.D.MARKER : Ui.D.SECONDARY);
             c.drawText(shown(), w - p, 20 * d, val);
             float y = 42 * d, x0 = p, x1 = w - p;
             if (unit.equals("hue")) {

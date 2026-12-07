@@ -43,7 +43,7 @@ public class TransferSheet {
         root.setVisibility(View.GONE);
 
         View grab = new View(a);
-        grab.setBackground(Ui.round(0xFF4A4C50, dp(2)));
+        grab.setBackground(Ui.round(Ui.HANDLE, dp(2)));
         LinearLayout.LayoutParams glp = Ui.lp(dp(36), dp(4));
         glp.gravity = Gravity.CENTER_HORIZONTAL;
         glp.bottomMargin = dp(16);
@@ -138,7 +138,7 @@ public class TransferSheet {
 
     private android.graphics.drawable.GradientDrawable roundedTop() {
         android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
-        d.setColor(Ui.SURFACE);
+        d.setColor(Ui.light ? Ui.FLOAT : Ui.SURFACE);
         float r = dp(28);
         d.setCornerRadii(new float[] { r, r, r, r, 0, 0, 0, 0 });
         return d;
@@ -147,7 +147,7 @@ public class TransferSheet {
     private ImageView mini() {
         ImageView i = new ImageView(a);
         i.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        i.setBackground(Ui.round(0xFF2A2B2E, dp(6)));
+        i.setBackground(Ui.round(Ui.SURFACE_2, dp(6)));
         i.setClipToOutline(true);
         return i;
     }

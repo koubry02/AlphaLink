@@ -35,7 +35,14 @@ class Page {
     Page(MainActivity activity, String title) {
         a = activity;
         this.title = title;
-        d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        // the phone's status bar stays (time, battery); the page draws under it and pads itself
+        d = new Dialog(a, Ui.light ? android.R.style.Theme_DeviceDefault_Light_NoActionBar : android.R.style.Theme_DeviceDefault_NoActionBar);
+        android.view.Window w = d.getWindow();
+        w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        w.setDecorFitsSystemWindows(false);
+        w.setStatusBarColor(0);
+        w.setNavigationBarColor(0);
+        w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT);
         root = Ui.column(a);
         root.setBackgroundColor(Ui.BLACK);
         ScrollView scroll = new ScrollView(a);
@@ -87,6 +94,7 @@ class Page {
     void show() {
         refresh();
         d.show();
+        Ui.bars(d.getWindow(), Ui.light);
     }
 
     void close() {
@@ -155,7 +163,7 @@ class Page {
     protected void add(LinearLayout card, View row) {
         if (card.getChildCount() > 0) {
             View line = new View(a);
-            line.setBackgroundColor(0xFF2A2B2E);
+            line.setBackgroundColor(Ui.DIVIDER);
             LinearLayout.LayoutParams lp = Ui.lp(Ui.MATCH, 1);
             lp.setMargins(dp(18), 0, dp(18), 0);
             card.addView(line, lp);
@@ -168,7 +176,7 @@ class Page {
         row.setMinimumHeight(dp(56));
         row.setPadding(dp(18), dp(12), dp(18), dp(12));
         row.setBackground(new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, Ui.round(0xFFFFFFFF, dp(22))));
+                android.content.res.ColorStateList.valueOf(Ui.RIPPLE), null, Ui.round(0xFFFFFFFF, dp(22))));
         LinearLayout texts = Ui.column(a);
         TextView l = Ui.text(a, 15, color, false);
         l.setText(label);
@@ -279,7 +287,7 @@ class Page {
         final EditText e = new EditText(a);
         e.setSingleLine(true);
         e.setHint(hint);
-        e.setHintTextColor(0xFF6B7075);
+        e.setHintTextColor(Ui.HINT);
         e.setTextColor(Ui.TEXT);
         e.setTextSize(16);
         e.setBackground(null);
@@ -343,7 +351,7 @@ class Page {
             buttons.addView(n, Ui.weight(1));
         }
         TextView y = Ui.primary(a, yes);
-        if (danger) { y.setBackground(Ui.round(Ui.ALERT, Ui.dp(a, 26))); y.setTextColor(0xFF1A0503); }
+        if (danger) { y.setBackground(Ui.round(Ui.ALERT, Ui.dp(a, 26))); y.setTextColor(Ui.ON_ALERT); }
         y.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { dlg.dismiss(); if (onYes != null) onYes.run(); }
         });
@@ -434,7 +442,7 @@ class Page {
             setClickable(true);
             setContentDescription("Back");
             setBackground(new android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, Ui.round(0xFFFFFFFF, Ui.dp(c, 24))));
+                    android.content.res.ColorStateList.valueOf(Ui.RIPPLE), null, Ui.round(0xFFFFFFFF, Ui.dp(c, 24))));
         }
 
         @Override
@@ -466,7 +474,7 @@ class Page {
             float r = Math.min(w, h) / 2f - d;
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(2 * d);
-            p.setColor(on ? Ui.MARKER : Ui.LINE);
+            p.setColor(on ? Ui.MARKER_FILL : Ui.LINE);
             if (radio) {
                 c.drawCircle(w / 2, h / 2, r, p);
                 if (on) { p.setStyle(Paint.Style.FILL); c.drawCircle(w / 2, h / 2, r * 0.5f, p); }
