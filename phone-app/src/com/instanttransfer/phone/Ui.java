@@ -99,6 +99,7 @@ public final class Ui {
         public static int SECONDARY = 0xFF9AA0A6;
         public static int MARKER = 0xFFF0AD1C;    // text and icons; fills use MARKER_FILL
         public static final int ON_MARKER = 0xFF1A1300;
+        public static final int ERASE_STROKE = 0x66FF4A3A; // what Erase is painted over, until it's filled in
         public static int ALERT = 0xFFFF6A5C;
         public static int OK = 0xFF4FD16A;
         public static int GLASS = 0xD91C1D20;     // floating controls over the photo

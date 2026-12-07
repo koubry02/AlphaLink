@@ -287,6 +287,27 @@ final class Finder {
         return depth;
     }
 
+    /** Keeps a folder of kept results (depth maps, erased patches) under max bytes: the oldest go first. */
+    static void trim(File dir, long max) {
+        File[] fs = dir.listFiles();
+        if (fs == null) return;
+        java.util.Arrays.sort(fs, new java.util.Comparator<File>() {
+            public int compare(File x, File y) { return Long.compare(y.lastModified(), x.lastModified()); }
+        });
+        long total = 0;
+        for (File f : fs) { total += f.length(); if (total > max) f.delete(); }
+    }
+
+    /** The kept depth maps and erased patches, trimmed (off the main thread). */
+    static void trimCaches(final Context c) {
+        new Thread(new Runnable() {
+            public void run() {
+                trim(new File(c.getCacheDir(), "depth"), 64L << 20);
+                trim(new File(c.getCacheDir(), "erase"), 128L << 20);
+            }
+        }, "trim").start();
+    }
+
     /** The depth over a dw x dh copy, its edges snapped to the photo's (gray: the photo's brightness there). */
     static float[] depthOver(float[] d518, float[] gray, int dw, int dh) {
         float[] d = MaskPainter.resample(d518, 518, 518, dw, dh);

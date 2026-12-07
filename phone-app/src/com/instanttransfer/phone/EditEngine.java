@@ -259,6 +259,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
     private volatile int depthW, depthH;
     private volatile float[] fogColour = { 0.75f, 0.78f, 0.82f };
     private volatile Bitmap newPreview;
+    private boolean exporting; // export() is drawing from the full-size texture (GL thread only)
     private int viewW, viewH;
     private Ready ready;
     private boolean uploaded;
@@ -362,7 +363,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
 
     private void uploadExtras() {
         Bitmap np = newPreview;
-        if (np != null && uploaded) {
+        if (np != null && uploaded && !exporting) { // not while saving: srcTex is the full-size picture then
             newPreview = null;
             preview = np;
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, srcTex);
@@ -596,6 +597,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
         GLES30.glGenTextures(2, tex, 0);
         int keep = srcTex;
         Bitmap out = null;
+        exporting = true;
         try {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[1]);
             int fw, fh;
@@ -640,6 +642,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
                 lastGain.copyPixelsFromBuffer(gb);
             }
         } finally {
+            exporting = false;
             srcTex = keep;
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
             GLES30.glDeleteFramebuffers(1, fbo, 0);

@@ -143,7 +143,6 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         Hub.listen(this);
         BackgroundService.apply(this);
         UpscaleService.library = new java.lang.ref.WeakReference<MainActivity>(this);
-        UpscaleService.resume(this);
         buildUi();
         Ui.bars(getWindow(), Ui.light);
         listenUsb();
@@ -200,6 +199,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     protected void onResume() {
         super.onResume();
         visible = true;
+        UpscaleService.resume(this); // copies still to be made larger
         if (store.opt("location")) Geo.start(this, store.opt("batterySaver"));
         NfcAdapter nfc = NfcAdapter.getDefaultAdapter(this);
         if (nfc != null) {

@@ -2,6 +2,19 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.57
+
+Fixes from a code review of the AI work:
+- **No crash switching RAW and JPG while a mask is being found:** results for the copy no longer shown are dropped, and a map of the wrong size is never used.
+- **The download question for a big model can be closed:** Not now (or Back) stops it from coming back while you stay in that photo; Effects, Depth has a chip to ask again. A question already showing never counts as a yes for another download.
+- **Erase no longer paints when you pinch:** a touch that became a pinch adds nothing, even after one finger lifts.
+- **Larger in the background is steadier:** a copy queued while the last one stops is not left behind; it starts again when AlphaLink opens or comes back; Android 15's daily limit for this kind of work stops it cleanly instead of crashing; Battery saver no longer keeps it running while it waits for the charger. An HDR copy stays HDR when it's made larger. Saving many at once with Larger makes them larger in the background too.
+- **The graphics chip lock-out** after a crash is checked once per start, per model, so a theme change or the background job can't lock out the wrong model.
+- **Models take turns:** the editor's models and making copies larger don't run side by side.
+- **Match my style** takes the colour grading hue from the strongest of your similar edits.
+- **Less memory and storage:** erased patches kept in memory are limited; kept depth maps and patches are trimmed.
+- An erase started while saving can't blur part of the saved copy.
+
 ## 5.56
 
 - **AI no longer takes the phone over:** the models run on the processor with two threads at background priority, one job at a time, and let go of their memory when you leave the editor or the phone runs short. The graphics chip is a Settings switch (Editing, AI on the graphics chip), off by default; a model that was running on it when AlphaLink or the phone went down stays off it from then on.

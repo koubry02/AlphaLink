@@ -93,7 +93,10 @@ final class Eraser {
 
     // ---------------------------------------------------------------- making a patch
 
-    private static final java.util.Map<String, Patch> made = new java.util.HashMap<String, Patch>();
+    /** The patches made lately, in memory (each about 1 MB); older ones are read back from the phone. */
+    private static final java.util.Map<String, Patch> made = new java.util.LinkedHashMap<String, Patch>(32, 0.75f, true) {
+        protected boolean removeEldestEntry(java.util.Map.Entry<String, Patch> e) { return size() > 24; }
+    };
 
     static String key(String photo, boolean raw, float[] stroke) {
         return Integer.toHexString((photo + (raw ? "/raw/" : "/jpg/") + java.util.Arrays.toString(stroke)).hashCode())

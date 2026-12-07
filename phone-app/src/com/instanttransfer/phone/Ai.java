@@ -315,26 +315,42 @@ final class Ai {
      * and that model stays on the CPU from then on.
      */
     private static void trying(Context c, String model) {
-        c.getSharedPreferences("alphalink", 0).edit().putString("aiTrying", model).commit();
+        c.getSharedPreferences("alphalink", 0).edit().putBoolean("aiTrying:" + model, true).commit();
     }
 
-    private static void tried(Context c) {
-        c.getSharedPreferences("alphalink", 0).edit().remove("aiTrying").commit();
+    private static void tried(Context c, String model) {
+        c.getSharedPreferences("alphalink", 0).edit().remove("aiTrying:" + model).commit();
     }
 
-    /** At start: a model that was running on the graphics chip when AlphaLink stopped stays off it. */
-    static void afterCrash(Context c) {
+    private static boolean checkedCrash;
+
+    /**
+     * Once when AlphaLink starts (not when a screen is made again): a model that was running on
+     * the graphics chip when it last stopped stays off it.
+     */
+    static synchronized void afterCrash(Context c) {
+        if (checkedCrash) return;
+        checkedCrash = true;
         android.content.SharedPreferences sp = c.getSharedPreferences("alphalink", 0);
-        String m = sp.getString("aiTrying", null);
-        if (m != null) sp.edit().remove("aiTrying").putBoolean("gpuBad:" + m, true).commit();
+        android.content.SharedPreferences.Editor e = sp.edit();
+        boolean any = false;
+        for (String k : sp.getAll().keySet())
+            if (k.startsWith("aiTrying:")) { e.remove(k).putBoolean("gpuBad:" + k.substring(9), true); any = true; }
+        if (any) e.commit();
     }
 
     /** Runs a model, noting a first run on the graphics chip (see trying()). */
     static void run(Context c, Net net, Object in, Object out) {
         boolean first = net.onGpu() && !net.ran;
         if (first) trying(c, net.model);
-        try { net.i.run(in, out); } finally { if (first) { net.ran = true; tried(c); } }
+        try { net.i.run(in, out); } finally { if (first) { net.ran = true; tried(c, net.model); } }
     }
+
+    /**
+     * Taken for each run of a big model (depth, erase, a tile of larger): the editor's work and
+     * making copies larger in the background take turns instead of running side by side.
+     */
+    static final Object TURN = new Object();
 
     // ---------------------------------------------------------------- subject
 
@@ -506,7 +522,7 @@ final class Ai {
                         Interpreter.Options o = new Interpreter.Options();
                         o.addDelegate(g);
                         return new Net(new Interpreter(f, o), g, model);
-                    } finally { tried(c); }
+                    } finally { tried(c, model); }
                 }
             } catch (Throwable t) {
                 android.util.Log.w("AlphaLink", "GPU for " + model, t);
@@ -553,7 +569,7 @@ final class Ai {
             try {
                 float[][][][] out = new float[1][n][n][1];
                 in.rewind();
-                run(c, net, in, out);
+                synchronized (TURN) { run(c, net, in, out); }
                 float[] v = new float[n * n];
                 for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) v[y * n + x] = out[0][y][x][0];
                 if (sane(v)) d = v;
@@ -605,7 +621,7 @@ final class Ai {
                 outs.put(0, out);
                 boolean first = net.onGpu();
                 if (first) trying(c, ERASE);
-                try { net.i.runForMultipleInputsOutputs(new Object[] { img, m }, outs); } finally { if (first) tried(c); }
+                try { synchronized (TURN) { net.i.runForMultipleInputsOutputs(new Object[] { img, m }, outs); } } finally { if (first) tried(c, ERASE); }
                 float[] probe = new float[n * 3];
                 for (int x = 0; x < n; x++) for (int k = 0; k < 3; k++) probe[x * 3 + k] = out[0][n / 2][x][k];
                 if (!sane(probe)) { if (net.onGpu()) { gpuFailed(c, ERASE); continue; } throw new RuntimeException("the erase model gave nothing usable"); }
@@ -667,7 +683,7 @@ final class Ai {
                         }
                     in.rewind();
                     long t0 = System.nanoTime();
-                    run(c, net, in, res);
+                    synchronized (TURN) { run(c, net, in, res); }
                     long took = (System.nanoTime() - t0) / 1000000;
                     if (!checked) {
                         float[] probe = new float[T * 4 * 3];

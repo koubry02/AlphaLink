@@ -374,7 +374,7 @@ final class AutoEdit {
             java.util.Arrays.sort(idx, new java.util.Comparator<Integer>() { public int compare(Integer x, Integer y) { return Float.compare(dist[x], dist[y]); } });
             java.util.Map<String, Integer> looks = new java.util.HashMap<String, Integer>();
             java.util.Map<String, Float> mixes = new java.util.HashMap<String, Float>();
-            float[] v = new float[3], grade = new float[6], hsl = new float[24];
+            float[] v = new float[3], grade = new float[6], hsl = new float[24], strongest = new float[3];
             float ws = 0;
             for (int k = 0; k < K; k++) {
                 org.json.JSONObject o = all.getJSONObject(idx[k]);
@@ -389,7 +389,10 @@ final class AutoEdit {
                 for (int i = 0; i < 3; i++) v[i] += a[i] * w;
                 for (int i = 0; i < 24; i++) hsl[i] += h[i] * w;
                 // grading hues don't average like numbers: the strongest one's hue, the mean amount
-                for (int z = 0; z < 3; z++) { grade[z * 2 + 1] += gr[z * 2 + 1] * w; if (gr[z * 2 + 1] * w > grade[z * 2] * 0 + 1e-6f && gr[z * 2 + 1] > 0) grade[z * 2] = gr[z * 2]; }
+                for (int z = 0; z < 3; z++) {
+                    grade[z * 2 + 1] += gr[z * 2 + 1] * w;
+                    if (gr[z * 2 + 1] > 0 && gr[z * 2 + 1] * w > strongest[z]) { strongest[z] = gr[z * 2 + 1] * w; grade[z * 2] = gr[z * 2]; }
+                }
             }
             String best = null;
             int bestN = 0;

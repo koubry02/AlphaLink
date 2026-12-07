@@ -323,7 +323,7 @@ class Page {
      * A question in AlphaLink's look: a card from the bottom with a title, a line or two, and
      * up to two buttons. danger makes the main button red (for deletes).
      */
-    static void ask(MainActivity a, String title, String message, String yes, boolean danger, final Runnable onYes, String no, final Runnable onNo) {
+    static Dialog ask(MainActivity a, String title, String message, String yes, boolean danger, final Runnable onYes, String no, final Runnable onNo) {
         final Dialog dlg = sheet(a);
         LinearLayout card = (LinearLayout) dlg.findViewById(android.R.id.content).getTag();
         TextView t = Ui.text(a, 20, Ui.TEXT, true);
@@ -360,6 +360,7 @@ class Page {
         buttons.addView(y, ylp);
         card.addView(buttons);
         dlg.show();
+        return dlg;
     }
 
     /** Just tells something, with OK. */

@@ -186,8 +186,17 @@ final class BatchEdit {
                         eng.setMask(null, 1, 1, -1);
                     }
                     full = Eraser.applyForExport(a, p, full, e, linear);
-                    Bitmap out = Editor.larger(a, e, eng.export(full, e), fw, fh, null);
-                    Editor.saveCopy(a, p, out, eng.takeGain());
+                    Bitmap out = eng.export(full, e), gain = eng.takeGain();
+                    if (e.larger != 0 && out != null && UpscaleService.factor(e.larger, out.getWidth(), out.getHeight(), fw, fh) >= 1.05f) {
+                        // made larger afterwards, in the background, one at a time (minutes each with Real-ESRGAN)
+                        java.io.File[] kept = UpscaleService.keep(a, out, gain);
+                        String name;
+                        try { name = Editor.saveCopy(a, p, out, gain); }
+                        catch (Throwable t) { for (java.io.File f : kept) if (f != null) f.delete(); throw t; }
+                        String u = a.store.str("edited:" + p.id);
+                        if (u != null && !u.equals("1")) UpscaleService.queue(a, a.store, u, name, kept, e.larger, fw, fh);
+                        else for (java.io.File f : kept) if (f != null) f.delete();
+                    } else Editor.saveCopy(a, p, out, gain);
                     saved++;
                 } catch (Throwable t) {
                     pr.at(i, shots.size(), p.base + ": " + t.getMessage());

@@ -34,12 +34,16 @@ import java.util.Map;
  */
 public class UpscaleService extends Service {
     static final String STOP = "com.instanttransfer.phone.STOP_LARGER";
-    private static final int NOTE_ID = 11, DONE_ID = 12;
+    private static final int NOTE_ID = 11, DONE_ID = 12, WAIT_ID = 13;
     private static final String JOBS = "upscaleJobs";
 
     /** How far each copy waiting to be made larger is, by its gallery address: 0..100, or -1 waiting. */
-    static final Map<String, Integer> progress = new HashMap<String, Integer>();
-    private static volatile boolean running, stop, dropAll; // dropAll: Stop was tapped, else stopped for now
+    static final Map<String, Integer> progress = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
+    private static final Object LOCK = UpscaleService.class; // the queue in the store, running, worker
+    private static boolean running;
+    private static Thread worker;
+    private static int lastStart;
+    private static volatile boolean stop, dropAll; // dropAll: Stop was tapped, else stopped for now (time's up)
 
     // ---------------------------------------------------------------- the queue
 
@@ -72,7 +76,7 @@ public class UpscaleService extends Service {
             j.put("mode", mode);
             j.put("srcW", srcW);
             j.put("srcH", srcH);
-            synchronized (UpscaleService.class) {
+            synchronized (LOCK) {
                 JSONArray a = jobs(s);
                 a.put(j);
                 s.setStr(JOBS, a.toString());
@@ -82,29 +86,46 @@ public class UpscaleService extends Service {
         } catch (Exception e) {
             return;
         }
-        start(c);
+        if (mayRun(c, s)) start(c);
+        else waiting(c);
     }
 
     static JSONArray jobs(Store s) {
         try { String v = s.str(JOBS); return v == null ? new JSONArray() : new JSONArray(v); } catch (Exception e) { return new JSONArray(); }
     }
 
-    /** At start: carries on with copies still waiting from last time (AlphaLink was closed or stopped). */
+    /**
+     * When AlphaLink starts or comes back: carries on with copies still waiting (it was closed,
+     * Android stopped it, or Battery saver waited for the charger).
+     */
     static void resume(Context c) {
-        if (!running && jobs(Hub.store).length() > 0) {
-            JSONArray a = jobs(Hub.store);
-            for (int i = 0; i < a.length(); i++) progress.put(a.optJSONObject(i).optString("uri"), -1);
-            start(c);
+        JSONArray a;
+        synchronized (LOCK) {
+            if (running) return;
+            a = jobs(Hub.store);
         }
+        if (a.length() == 0) return;
+        for (int i = 0; i < a.length(); i++) {
+            String u = a.optJSONObject(i).optString("uri");
+            if (!progress.containsKey(u)) progress.put(u, -1);
+        }
+        if (mayRun(c, Hub.store)) start(c);
     }
 
     private static void start(Context c) {
         Intent i = new Intent(c, UpscaleService.class);
         try {
             Context.class.getMethod("startForegroundService", Intent.class).invoke(c, i);
-        } catch (Throwable t) {
-            try { c.startService(i); } catch (Throwable ignored) {}
+        } catch (Throwable t) { // not allowed now (AlphaLink in the background): resume() tries again
+            android.util.Log.w("AlphaLink", "larger: can't start now", t);
         }
+    }
+
+    /** Battery saver on and not charging: heavy work waits. */
+    static boolean mayRun(Context c, Store s) {
+        if (s == null || !s.opt("batterySaver")) return true;
+        Intent b = c.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        return b == null || b.getIntExtra("plugged", 0) != 0;
     }
 
     // ---------------------------------------------------------------- the service
@@ -116,41 +137,56 @@ public class UpscaleService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         Hub.init(this);
         if (intent != null && STOP.equals(intent.getAction())) {
-            stop = dropAll = true;
-            synchronized (UpscaleService.class) {
+            Thread w;
+            boolean idle;
+            synchronized (LOCK) {
+                stop = dropAll = true;
                 JSONArray a = jobs(Hub.store);
                 for (int i = 0; i < a.length(); i++) forget(a.optJSONObject(i));
                 Hub.store.setStr(JOBS, null);
+                w = worker;
+                idle = !running;
             }
+            if (w != null) w.interrupt();
+            changed();
+            refreshLibrary();
+            if (idle) stopSelf(startId);
             return START_NOT_STICKY;
         }
-        goForeground(note("Making a copy larger", "Starting", -1));
-        if (!running) {
-            running = true;
+        // Android can refuse (Android 15's daily limit for this kind of work): the queue waits for next time
+        if (!goForeground(note("Making a copy larger", "Starting", -1))) { stopSelf(startId); return START_NOT_STICKY; }
+        synchronized (LOCK) {
+            lastStart = startId;
             stop = dropAll = false;
-            new Thread(new Runnable() { public void run() { work(); } }, "upscale").start();
+            if (!running) {
+                running = true;
+                worker = new Thread(new Runnable() { public void run() { work(); } }, "upscale");
+                worker.start();
+            }
         }
         return START_NOT_STICKY;
     }
 
     private void work() {
         int pr = Ai.lower();
+        int last = -1;
         try {
-            while (!stop) {
+            while (true) {
                 JSONObject j;
-                synchronized (UpscaleService.class) {
+                synchronized (LOCK) { // the end is decided here, so a copy queued meanwhile starts a new worker
                     JSONArray a = jobs(Hub.store);
-                    if (a.length() == 0) break;
+                    if (stop || a.length() == 0 || !mayRun(this, Hub.store)) {
+                        if (!stop && a.length() > 0) waiting(this);
+                        running = false;
+                        worker = null;
+                        last = lastStart;
+                        break;
+                    }
                     j = a.optJSONObject(0);
                 }
-                while (!stop && !mayRun()) { // Battery saver: heavy work waits for the charger
-                    update(note("Making a copy larger", "Waits for the charger (Battery saver)", -1));
-                    try { Thread.sleep(30000); } catch (InterruptedException e) { break; }
-                }
-                if (stop) break;
                 String err = one(j);
-                if (stop && !dropAll) break; // stopped for now (time's up): this one starts again next time
-                synchronized (UpscaleService.class) { // done (or failed): off the queue
+                if (stop && !dropAll) continue; // stopped for now: this one starts again next time
+                synchronized (LOCK) { // done (or failed): off the queue
                     JSONArray a = jobs(Hub.store), rest = new JSONArray();
                     for (int i = 0; i < a.length(); i++) if (!a.optJSONObject(i).optString("uri").equals(j.optString("uri"))) rest.put(a.optJSONObject(i));
                     Hub.store.setStr(JOBS, rest.length() == 0 ? null : rest.toString());
@@ -163,19 +199,13 @@ public class UpscaleService extends Service {
             }
         } finally {
             Ai.restore(pr);
-            running = false;
+            synchronized (LOCK) { // left by an error: not running any more either
+                if (worker == Thread.currentThread()) { running = false; worker = null; last = lastStart; }
+            }
             changed();
-            try { Service.class.getMethod("stopForeground", int.class).invoke(this, 1 /* STOP_FOREGROUND_REMOVE */); } catch (Throwable t) { stopForeground(true); }
-            stopSelf();
+            stopSelf(last); // only if no copy was queued after: then a new worker carries on
         }
     }
-
-    private boolean mayRun() {
-        if (!Hub.store.opt("batterySaver")) return true;
-        Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        return b == null || b.getIntExtra("plugged", 0) != 0;
-    }
-
     /** Makes one copy larger and puts it in place of the saved one. Null when done, else why not. */
     private String one(JSONObject j) {
         final String uri = j.optString("uri"), name = j.optString("name");
@@ -213,7 +243,7 @@ public class UpscaleService extends Service {
             in.recycle();
             in = null;
             update(note("Making " + name + " larger", "Saving", -1));
-            replace(Uri.parse(uri), name, big, j.optString("gain", null));
+            replace(Uri.parse(uri), name, big, j.optString("gain", null), Edits.hdr(Hub.store, uri));
             big = null; // recycled by replace
             Hub.store.setStr("larger:" + uri, label(k));
             return null;
@@ -233,7 +263,7 @@ public class UpscaleService extends Service {
     }
 
     /** The larger picture written over the saved copy at u, in the same format, keeping its details. */
-    private void replace(Uri u, String name, Bitmap big, String gainPath) throws Exception {
+    private void replace(Uri u, String name, Bitmap big, String gainPath, boolean hdr) throws Exception {
         boolean heic = name.toUpperCase(java.util.Locale.US).endsWith(".HEIC");
         File f = new File(ShareProvider.dir(this), "larger_" + System.currentTimeMillis() + (heic ? ".HEIC" : ".JPG"));
         try {
@@ -261,9 +291,9 @@ public class UpscaleService extends Service {
                     e.setAttribute("Software", "AlphaLink");
                     e.saveAttributes();
                 } catch (Throwable ignored) {}
-                if (gainPath != null) {
-                    Bitmap g = BitmapFactory.decodeFile(gainPath);
-                    if (g != null) UltraHdr.write(big, g, f);
+                if (hdr) { // it was saved as an HDR photo: so is the larger one (its own highlights without a map from the RAW)
+                    Bitmap g = gainPath == null ? null : BitmapFactory.decodeFile(gainPath);
+                    if (!UltraHdr.write(big, g, f)) Hub.store.setStr("hdr:" + u, null);
                 }
             }
             big.recycle();
@@ -358,30 +388,55 @@ public class UpscaleService extends Service {
         try { ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(NOTE_ID, n); } catch (Exception ignored) {}
     }
 
-    private void goForeground(Notification n) {
+    /** False when Android won't let it run in the foreground now. */
+    private boolean goForeground(Notification n) {
         try {
             // startForeground(id, notification, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             Service.class.getMethod("startForeground", int.class, Notification.class, int.class).invoke(this, NOTE_ID, n, 0x01);
+            return true;
         } catch (Throwable e) {
-            try { startForeground(NOTE_ID, n); } catch (Throwable ignored) {}
+            android.util.Log.w("AlphaLink", "larger: not in the foreground", e);
+            return false;
         }
     }
 
-    /** Android 15 and later stop a data-sync service after six hours a day: the queue waits for next time. */
+    /**
+     * Android 15 and later stop a data-sync service after six hours a day, and it must stop at
+     * once: the copy being made starts again next time AlphaLink opens.
+     */
     public void onTimeout(int startId, int fgsType) {
         stop = true;
+        Thread w;
+        synchronized (LOCK) { w = worker; }
+        if (w != null) w.interrupt();
+        stopSelf();
+    }
+
+    /** Battery saver: a quiet note that the copies wait for the charger. */
+    private static void waiting(Context c) {
+        try {
+            Notification.Builder b = builder(c, "larger", "Making copies larger");
+            b.setSmallIcon(android.R.drawable.stat_sys_download)
+                    .setContentTitle("Copies wait to be made larger")
+                    .setContentText("Battery saver: they're made larger when the phone charges and AlphaLink is open")
+                    .setAutoCancel(true)
+                    .setContentIntent(PendingIntent.getActivity(c, 23, new Intent(c, MainActivity.class), 0x04000000));
+            ((NotificationManager) c.getSystemService(NOTIFICATION_SERVICE)).notify(WAIT_ID, b.build());
+        } catch (Exception ignored) {}
     }
 
     /** A quiet channel, shown in the shade. */
-    private Notification.Builder builder(String id, String name) {
-        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+    private Notification.Builder builder(String id, String name) { return builder(this, id, name); }
+
+    private static Notification.Builder builder(Context c, String id, String name) {
+        NotificationManager nm = (NotificationManager) c.getSystemService(NOTIFICATION_SERVICE);
         try {
             Class<?> ch = Class.forName("android.app.NotificationChannel");
             Object channel = ch.getConstructor(String.class, CharSequence.class, int.class).newInstance(id, name, 2 /* IMPORTANCE_LOW: no sound */);
             NotificationManager.class.getMethod("createNotificationChannel", ch).invoke(nm, channel);
-            return Notification.Builder.class.getConstructor(Context.class, String.class).newInstance(this, id);
+            return Notification.Builder.class.getConstructor(Context.class, String.class).newInstance(c, id);
         } catch (Exception e) {
-            return new Notification.Builder(this);
+            return new Notification.Builder(c);
         }
     }
 }

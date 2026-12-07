@@ -257,8 +257,13 @@ final class Editor {
         aiBig = analysis;
         basePreview = prev;
         synchronized (this) { finder = null; } // a new copy (RAW or JPG): the models look again
-        foundMaps.clear();
-        for (EditParams.Mask m : params.masks) if (Finder.found(m.type)) m.subject = null;
+        gen++; // what the models are still finding for the old copy is dropped when it arrives
+        ui.post(new Runnable() {
+            public void run() {
+                foundMaps.clear();
+                for (EditParams.Mask m : params.masks) if (Finder.found(m.type)) m.subject = null;
+            }
+        });
         depthMap = null;
         depth518 = null;
         engine.setDepth(null, 0, 0, null);
@@ -420,7 +425,7 @@ final class Editor {
             final Paint sp = new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(Canvas c) {
                 if (stroke.size() < 3) return;
-                sp.setColor(0x66FF4A3A);
+                sp.setColor(Ui.D.ERASE_STROKE);
                 for (int i = 0; i + 2 < stroke.size(); i += 3) c.drawCircle(stroke.get(i), stroke.get(i + 1), stroke.get(i + 2), sp);
             }
         };
@@ -1061,6 +1066,7 @@ final class Editor {
         d.dismiss();
         a.refreshGrid();
         Ai.releaseLater(); // the models' memory back to the phone
+        Finder.trimCaches(a);
     }
 
     // ---------------------------------------------------------------- saving
@@ -1129,7 +1135,9 @@ final class Editor {
                     && UpscaleService.factor(savedAs.larger, out.getWidth(), out.getHeight(), engine.sourceWidth(), engine.sourceHeight()) >= 1.05f;
             if (later) {
                 File[] kept = UpscaleService.keep(a, out, gain);
-                String name = saveCopy(a, p, out, gain);
+                String name;
+                try { name = saveCopy(a, p, out, gain); }
+                catch (Throwable t) { for (File f : kept) if (f != null) f.delete(); throw t; }
                 String u = a.store.str("edited:" + p.id);
                 if (u != null && !u.equals("1")) {
                     UpscaleService.queue(a, a.store, u, name, kept, savedAs.larger, engine.sourceWidth(), engine.sourceHeight());
@@ -2317,8 +2325,11 @@ final class Editor {
     /** Painting in Erase: the stroke shows as it's drawn, and is filled in when the finger lifts. */
     private boolean eraseTouch(MotionEvent e) {
         if (!tab.equals("Erase") || basePreview == null) return false;
-        if (e.getPointerCount() > 1) { stroke.clear(); strokeSrc.clear(); strokeView.invalidate(); return false; }
         int act = e.getActionMasked();
+        if (act == MotionEvent.ACTION_DOWN) erasePinched = false;
+        // a second finger makes it a pinch: nothing of this touch paints, even after one finger lifts
+        if (e.getPointerCount() > 1 || act == MotionEvent.ACTION_POINTER_DOWN) erasePinched = true;
+        if (erasePinched) { stroke.clear(); strokeSrc.clear(); strokeView.invalidate(); return false; }
         if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
             int n = e.getHistorySize();
             for (int i = 0; i <= n; i++) {
@@ -2351,6 +2362,8 @@ final class Editor {
         }
         return true;
     }
+
+    private boolean erasePinched;
 
     private String eraseKey(float[] st) { return Eraser.key(p.id, linear, st); }
 
@@ -2401,7 +2414,18 @@ final class Editor {
         erasing++;
         if (need) {
             final Runnable w = work;
-            withModels(new String[] { Ai.ERASE }, "Filling in what you painted over", w);
+            withModels(new String[] { Ai.ERASE }, "Filling in what you painted over", w, new Runnable() {
+                public void run() { // not now: the strokes that weren't filled in go
+                    erasing = Math.max(0, erasing - 1);
+                    List<float[]> keep = new ArrayList<float[]>();
+                    for (float[] st : params.erase) if (Eraser.known(a, eraseKey(st)) != null) keep.add(st);
+                    params.erase = keep;
+                    eraseShown = null;
+                    stroke.clear();
+                    strokeView.invalidate();
+                    push();
+                }
+            });
         } else AI_WORK.execute(work);
     }
 
@@ -2417,6 +2441,11 @@ final class Editor {
 
     private void depthPanel(LinearLayout col) {
         needDepth();
+        if (depthMap == null && !depthFinding && declined(new String[] { Ai.DEPTH })) {
+            chipIn(chipRow(col), "Find what's near and far", false, new Runnable() {
+                public void run() { declined.remove(Ai.DEPTH); needDepth(); refresh(); }
+            });
+        }
         note(col, depthFinding ? "Working out what's near and far in the photo" : depthMap == null ? "Lens blur and fog need to know what's near and far: the depth model works it out."
                 : "Tap the photo to choose what stays sharp.");
         knobs(col, depthKnobs(), sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } });
@@ -2490,15 +2519,16 @@ final class Editor {
                 findSubject(m);
         boolean depthMask = false;
         for (EditParams.Mask m : params.masks) {
-            if (Finder.found(m.type) && m.subject == null) {
+            if (Finder.found(m.type) && m.subject == null && segSource != null) {
                 float[] got = foundMaps.get(m.type);
-                if (got != null) { m.subject = got; m.subjectW = segSource.getWidth(); m.subjectH = segSource.getHeight(); }
+                if (got != null && got.length == segSource.getWidth() * segSource.getHeight()) { m.subject = got; m.subjectW = segSource.getWidth(); m.subjectH = segSource.getHeight(); }
                 else findMap(m.type);
             }
             depthMask |= m.type.equals("Depth");
         }
         if (depthMask) needDepth();
-        byte[] img = MaskPainter.paint(params, mw, mh, sky, skyW, skyH, depthMap, mw, mh);
+        float[] dm = depthMap != null && depthMap.length == mw * mh ? depthMap : null;
+        byte[] img = MaskPainter.paint(params, mw, mh, sky, skyW, skyH, dm, mw, mh);
         engine.setMask(img, mw, mh, tab.equals("Masks") && showMaskOverlay ? activeMask : -1);
     }
 
@@ -2510,6 +2540,7 @@ final class Editor {
     private float[] depthMap; // over mw x mh, 1 nearest, edges snapped; null until found
     private float[] depth518;
     private boolean depthFinding;
+    private volatile int gen; // which copy of the photo (RAW or JPG) the models are looking at
 
     /** The models' view of this photo, made once (off the main thread). */
     private synchronized Finder finder() {
@@ -2548,7 +2579,17 @@ final class Editor {
      * Makes sure the models are on the phone, then runs then on a background thread. Small ones
      * download straight away; a big one (tens of MB) asks first. Download progress shows in the status.
      */
-    private void withModels(final String[] models, final String what, final Runnable then) {
+    private void withModels(String[] models, String what, Runnable then) { withModels(models, what, then, null); }
+
+    /** Big models said no to this time (Not now, or Back): not asked for again until you ask for that thing again. */
+    private final java.util.Set<String> declined = new java.util.HashSet<String>();
+
+    private boolean declined(String[] models) {
+        for (String m : models) if (declined.contains(m) && !Ai.have(a, m)) return true;
+        return false;
+    }
+
+    private void withModels(final String[] models, final String what, final Runnable then, final Runnable onNo) {
         long big = 0;
         final List<String> missing = new ArrayList<String>();
         for (String m : models) if (!Ai.have(a, m)) {
@@ -2573,7 +2614,7 @@ final class Editor {
                             });
                             if (err != null) {
                                 final String e = err;
-                                ui.post(new Runnable() { public void run() { status.setVisibility(View.GONE); a.toast(e); finding2.clear(); depthFinding = false; erasing = 0; refresh(); } });
+                                ui.post(new Runnable() { public void run() { status.setVisibility(View.GONE); a.toast(e); if (onNo != null) onNo.run(); refresh(); } });
                                 return;
                             }
                         }
@@ -2592,13 +2633,24 @@ final class Editor {
                 }, "ai-download").start();
             }
         };
-        if (big == 0 || asking) { go.run(); return; }
+        if (big == 0) { go.run(); return; }
+        if (asking) { if (onNo != null) onNo.run(); return; } // one question at a time; this waits for its own
         StringBuilder names = new StringBuilder();
         for (String m : missing) names.append(names.length() > 0 ? " and " : "").append("the ").append(modelName(m)).append(" model (about ").append(DownloadsPage.sizeOf(m)).append(")");
         asking = true;
-        Page.ask(a, "Download " + (missing.size() == 1 ? "a model" : "models") + "?", "This needs " + names + ", downloaded once and then used offline. A Wi-Fi with internet is best. Settings, Downloads removes it again.",
+        final Runnable no = new Runnable() {
+            public void run() {
+                if (!asking) return;
+                asking = false;
+                declined.addAll(missing);
+                if (onNo != null) onNo.run();
+                refresh();
+            }
+        };
+        Dialog q = Page.ask(a, "Download " + (missing.size() == 1 ? "a model" : "models") + "?", "This needs " + names + ", downloaded once and then used offline. A Wi-Fi with internet is best. Settings, Downloads removes it again.",
                 "Download", false, new Runnable() { public void run() { asking = false; go.run(); } },
-                "Not now", new Runnable() { public void run() { asking = false; finding2.clear(); depthFinding = false; erasing = 0; stroke.clear(); strokeView.invalidate(); refresh(); } });
+                "Not now", no);
+        q.setOnCancelListener(new android.content.DialogInterface.OnCancelListener() { public void onCancel(android.content.DialogInterface x) { no.run(); } });
     }
 
     private boolean busyAi() { return !finding2.isEmpty() || depthFinding || erasing > 0; }
@@ -2610,8 +2662,9 @@ final class Editor {
 
     /** A found mask's map: the models look once, then every mask of that kind uses it. */
     private void findMap(final String type) {
-        if (segSource == null || finding2.contains(type)) return;
+        if (segSource == null || finding2.contains(type) || declined(Finder.needs(type))) return;
         finding2.add(type);
+        final int g = gen;
         withModels(Finder.needs(type), findingText(type), new Runnable() {
             public void run() {
                 float[] got = null;
@@ -2621,6 +2674,7 @@ final class Editor {
                 ui.post(new Runnable() {
                     public void run() {
                         finding2.remove(type);
+                        if (g != gen) { repaintMasks(); return; } // found on a copy no longer shown: look again on this one
                         foundMaps.put(type, r);
                         if (none) a.toast("No " + label(type).toLowerCase(Locale.US) + " found in this photo. Brush: add paints it in");
                         if (d == null || !d.isShowing()) return;
@@ -2628,13 +2682,14 @@ final class Editor {
                     }
                 });
             }
-        });
+        }, new Runnable() { public void run() { finding2.remove(type); } });
     }
 
     /** The depth map, found once (downloads the model the first time, asking), for masks and lens blur. */
     private void needDepth() {
-        if (depthMap != null || depthFinding || segSource == null) return;
+        if (depthMap != null || depthFinding || segSource == null || declined(new String[] { Ai.DEPTH })) return;
         depthFinding = true;
+        final int g = gen;
         withModels(new String[] { Ai.DEPTH }, "Working out what's near and far", new Runnable() {
             public void run() {
                 float[] d518 = null, dm = null;
@@ -2655,6 +2710,7 @@ final class Editor {
                 ui.post(new Runnable() {
                     public void run() {
                         depthFinding = false;
+                        if (g != gen) { if (d != null && d.isShowing()) refresh(); return; } // for a copy no longer shown
                         if (rm == null) { a.toast("Couldn't work out the depth of this photo"); return; }
                         depth518 = r518;
                         depthMap = rm;
@@ -2664,7 +2720,7 @@ final class Editor {
                     }
                 });
             }
-        });
+        }, new Runnable() { public void run() { depthFinding = false; } });
     }
 
     /** The photo's ~640 px copy as display pixels, for the models and for snapping masks to edges. */
@@ -2851,6 +2907,7 @@ final class Editor {
     }
 
     private void addMask(String type) {
+        declined.removeAll(java.util.Arrays.asList(Finder.needs(type))); // asked for again: ask about its model again
         EditParams.Mask m = new EditParams.Mask();
         m.type = type;
         if (m.type.equals("Radial")) { m.x0 = 0.5f; m.y0 = 0.5f; m.x1 = 0.25f; m.y1 = 0.25f * mw / Math.max(1f, mh); }
