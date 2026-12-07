@@ -130,13 +130,43 @@ final class BatchEdit {
                         full = b; fw = b.getWidth(); fh = b.getHeight(); linear = false;
                         float kb = 96f / Math.max(fw, fh);
                         blur = Bitmap.createScaledBitmap(b, Math.max(1, Math.round(fw * kb)), Math.max(1, Math.round(fh * kb)), true);
-                        float ka = 256f / Math.max(fw, fh);
+                        float ka = 2400f / Math.max(fw, fh); // enough detail for the models too
                         analysis = Bitmap.createScaledBitmap(b, Math.max(1, Math.round(fw * ka)), Math.max(1, Math.round(fh * ka)), true);
                     }
                     eng.useOffscreen(blur, fw, fh, linear);
                     Looks.Look l = Looks.get(a, e.look);
                     eng.setLut(l == null ? null : l.rgba);
                     eng.setCurve(e.hasCurve() ? Curves.rgba(e.curves) : null);
+                    // what the models find, when they're on the phone (nothing is downloaded from here)
+                    Finder fd = null;
+                    boolean wantsDepth = e.lensBlur > 0 || e.fog > 0;
+                    for (EditParams.Mask m : e.masks) {
+                        wantsDepth |= m.type.equals("Depth");
+                        if (Finder.found(m.type) && Finder.ready(a, m.type)) {
+                            if (fd == null) fd = finder(a, p, analysis, linear);
+                            try {
+                                float[] got = fd.map(m.type);
+                                m.subject = got != null ? got : new float[fd.w * fd.h];
+                                m.subjectW = fd.w;
+                                m.subjectH = fd.h;
+                            } catch (Throwable t) { android.util.Log.w("AlphaLink", "batch " + m.type, t); }
+                        }
+                    }
+                    int[] ms = MaskPainter.size(fw, fh);
+                    float[] depth = null;
+                    eng.setDepth(null, 0, 0, null);
+                    if (wantsDepth && Ai.have(a, Ai.DEPTH)) try {
+                        if (fd == null) fd = finder(a, p, analysis, linear);
+                        float[] d518 = fd.depth();
+                        Bitmap g = Bitmap.createScaledBitmap(linear ? Editor.display(analysis) : analysis, ms[0], ms[1], true);
+                        int[] gp = new int[ms[0] * ms[1]];
+                        g.getPixels(gp, 0, ms[0], 0, 0, ms[0], ms[1]);
+                        g.recycle();
+                        depth = Finder.depthOver(d518, MaskPainter.gray(gp), ms[0], ms[1]);
+                        byte[] tex = new byte[depth.length];
+                        for (int k = 0; k < depth.length; k++) tex[k] = (byte) Math.round(Math.max(0, Math.min(1, depth[k])) * 255);
+                        eng.setDepth(tex, ms[0], ms[1], Finder.fogColour(gp, ms[0], ms[1], d518));
+                    } catch (Throwable t) { android.util.Log.w("AlphaLink", "batch depth", t); }
                     if (!e.masks.isEmpty()) {
                         Bitmap s = Bitmap.createScaledBitmap(analysis, Math.max(1, analysis.getWidth() * 256 / Math.max(analysis.getWidth(), analysis.getHeight())),
                                 Math.max(1, analysis.getHeight() * 256 / Math.max(analysis.getWidth(), analysis.getHeight())), true);
@@ -151,12 +181,12 @@ final class BatchEdit {
                             if (Ai.have(a, Ai.SKY)) try { model = Ai.sky(a, s); } catch (Throwable t) { android.util.Log.w("AlphaLink", "sky model", t); }
                             sky = MaskPainter.combineSky(sky, s.getWidth(), s.getHeight(), model, px, s.getWidth(), s.getHeight());
                         }
-                        int[] ms = MaskPainter.size(fw, fh);
-                        eng.setMask(MaskPainter.paint(e, ms[0], ms[1], sky, s.getWidth(), s.getHeight()), ms[0], ms[1], -1);
+                        eng.setMask(MaskPainter.paint(e, ms[0], ms[1], sky, s.getWidth(), s.getHeight(), depth, ms[0], ms[1]), ms[0], ms[1], -1);
                     } else {
                         eng.setMask(null, 1, 1, -1);
                     }
-                    Bitmap out = eng.export(full, e);
+                    full = Eraser.applyForExport(a, p, full, e, linear);
+                    Bitmap out = Editor.larger(a, e, eng.export(full, e), fw, fh, null);
                     Editor.saveCopy(a, p, out, eng.takeGain());
                     saved++;
                 } catch (Throwable t) {
@@ -170,6 +200,14 @@ final class BatchEdit {
             EGL14.eglTerminate(dpy);
         }
         return saved;
+    }
+
+    /** The models' view of a shot: a ~640 px copy and the large one, as the eye sees them. */
+    private static Finder finder(MainActivity a, Photo p, Bitmap analysis, boolean linear) {
+        Bitmap big = linear ? Editor.display(analysis) : analysis;
+        float k = Math.min(1f, 640f / Math.max(big.getWidth(), big.getHeight()));
+        Bitmap small = Bitmap.createScaledBitmap(big, Math.max(1, Math.round(big.getWidth() * k)), Math.max(1, Math.round(big.getHeight() * k)), true);
+        return new Finder(a, small, big, p.id.replaceAll("[^A-Za-z0-9_.-]", "_") + (linear ? "_raw" : "_jpg"));
     }
 
     private static Bitmap jpegNow(MainActivity a, Photo p) throws Exception {

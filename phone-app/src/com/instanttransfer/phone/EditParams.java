@@ -38,13 +38,24 @@ final class EditParams {
     boolean raw;
     // local adjustments
     List<Mask> masks = new ArrayList<Mask>();
+    // depth: lens blur 0..1 with the distance kept sharp (0 far .. 1 near), fog 0..1
+    float lensBlur, focus = 0.8f, fog;
+    // erase: strokes painted over what to remove, each dabs of x, y, radius (normalised source coordinates)
+    List<float[]> erase = new ArrayList<float[]>();
+    // saved larger by an AI model: 0 no, 2 twice the size, 1 back to the original's size after a crop
+    int larger;
 
     static final String[] BANDS = { "Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta" };
 
-    /** One local adjustment: where (brush, linear, radial or sky) and what it changes there. */
+    /**
+     * One local adjustment: where (brush, linear, radial, sky, a tapped subject, a kind of thing
+     * found by the scene model, people's hair, skin, face, clothes or eyes, near or far) and what
+     * it changes there. For "Depth" x0 is how far it reaches (0 near .. 1 far).
+     */
     static final class Mask {
         String type = "Brush";
         float exposure, contrast, highlights, shadows, temp, tint, saturation, clarity;
+        float smooth; // skin smoothing 0..1
         // linear: from (x0,y0) to (x1,y1); radial: centre (x0,y0), radii (x1,y1); normalised source coordinates
         float x0 = 0.5f, y0 = 0.3f, x1 = 0.5f, y1 = 0.7f, feather = 0.5f;
         boolean invert;
@@ -62,6 +73,7 @@ final class EditParams {
             o.put("g", arr(new float[] { x0, y0, x1, y1, feather }));
             o.put("invert", invert);
             o.put("dabs", arr(dabs));
+            if (smooth != 0) o.put("smooth", smooth);
             return o;
         }
 
@@ -75,6 +87,7 @@ final class EditParams {
             m.x0 = g[0]; m.y0 = g[1]; m.x1 = g[2]; m.y1 = g[3]; m.feather = g[4];
             m.invert = o.optBoolean("invert");
             m.dabs = floats(o.optJSONArray("dabs"), -1);
+            m.smooth = (float) o.optDouble("smooth", 0);
             return m;
         }
     }
@@ -103,7 +116,7 @@ final class EditParams {
                 && temp == 0 && tint == 0 && vibrance == 0 && saturation == 0 && clarity == 0 && sharpen == 0
                 && vignette == 0 && grain == 0 && angle == 0 && quarter == 0 && !flip && zoom == 1
                 && "Original".equals(aspect) && look == null && nrLum == 0 && nrColor == 0 && !hasCurve()
-                && allZero(hsl) && allZero(grade) && masks.isEmpty();
+                && allZero(hsl) && allZero(grade) && masks.isEmpty() && lensBlur == 0 && fog == 0 && erase.isEmpty() && larger == 0;
     }
 
     static boolean allZero(float[] v) {
@@ -148,6 +161,13 @@ final class EditParams {
         JSONArray ms = new JSONArray();
         for (Mask m : masks) ms.put(m.json());
         o.put("masks", ms);
+        if (lensBlur != 0 || fog != 0) { o.put("lensBlur", lensBlur); o.put("focus", focus); o.put("fog", fog); }
+        if (!erase.isEmpty()) {
+            JSONArray er = new JSONArray();
+            for (float[] st : erase) er.put(arr(st));
+            o.put("erase", er);
+        }
+        if (larger != 0) o.put("larger", larger);
         return o;
     }
 
@@ -170,6 +190,12 @@ final class EditParams {
         p.raw = o.optBoolean("raw");
         JSONArray ms = o.optJSONArray("masks");
         if (ms != null) for (int i = 0; i < ms.length() && i < 4; i++) p.masks.add(Mask.of(ms.optJSONObject(i)));
+        p.lensBlur = f(o, "lensBlur");
+        p.focus = (float) o.optDouble("focus", 0.8);
+        p.fog = f(o, "fog");
+        JSONArray er = o.optJSONArray("erase");
+        if (er != null) for (int i = 0; i < er.length(); i++) p.erase.add(floats(er.optJSONArray(i), -1));
+        p.larger = o.optInt("larger");
         return p;
     }
 

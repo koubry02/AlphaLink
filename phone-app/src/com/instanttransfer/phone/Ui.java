@@ -546,4 +546,67 @@ public final class Ui {
     public static int alpha(int color, float a) {
         return Color.argb(Math.round(255 * a), Color.red(color), Color.green(color), Color.blue(color));
     }
+
+    /**
+     * Chips that wrap onto as many lines as they need, never scrolling: each full line is
+     * stretched to the width, so the chips are even and easy to hit. A short last line keeps
+     * its chips' own widths unless they'd only grow a little.
+     */
+    static final class Chips extends android.view.ViewGroup {
+        private final int gap;
+        private int[] xs = new int[0], ys = new int[0], ws = new int[0], hs = new int[0];
+
+        Chips(android.content.Context c, int gap) { super(c); this.gap = gap; }
+
+        @Override
+        protected void onMeasure(int wSpec, int hSpec) {
+            int width = MeasureSpec.getSize(wSpec) - getPaddingLeft() - getPaddingRight();
+            int n = getChildCount();
+            xs = new int[n]; ys = new int[n]; ws = new int[n]; hs = new int[n];
+            int y = getPaddingTop(), i = 0;
+            while (i < n) {
+                // one line: as many as fit
+                int start = i, used = 0, lineH = 0;
+                while (i < n) {
+                    View v = getChildAt(i);
+                    if (v.getVisibility() == GONE) { i++; continue; }
+                    v.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                    int w = Math.min(width, v.getMeasuredWidth());
+                    if (i > start && used + gap + w > width) break;
+                    used += (i > start ? gap : 0) + w;
+                    lineH = Math.max(lineH, v.getMeasuredHeight());
+                    i++;
+                }
+                int count = 0;
+                for (int k = start; k < i; k++) if (getChildAt(k).getVisibility() != GONE) count++;
+                int extra = width - used;
+                boolean last = i >= n;
+                int add = count == 0 ? 0 : extra / count;
+                if (last && count > 0) { // a short last line only grows a little
+                    int natural = (used - gap * (count - 1)) / count;
+                    if (add > natural * 0.6f) add = 0;
+                }
+                int x = getPaddingLeft();
+                for (int k = start; k < i; k++) {
+                    View v = getChildAt(k);
+                    if (v.getVisibility() == GONE) continue;
+                    int w = Math.min(width, v.getMeasuredWidth()) + add;
+                    v.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(lineH, MeasureSpec.EXACTLY));
+                    xs[k] = x; ys[k] = y; ws[k] = w; hs[k] = lineH;
+                    x += w + gap;
+                }
+                y += lineH + (i < n ? gap : 0);
+            }
+            setMeasuredDimension(MeasureSpec.getSize(wSpec), y + getPaddingBottom());
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            for (int k = 0; k < getChildCount() && k < xs.length; k++) {
+                View v = getChildAt(k);
+                if (v.getVisibility() == GONE) continue;
+                v.layout(xs[k], ys[k], xs[k] + ws[k], ys[k] + hs[k]);
+            }
+        }
+    }
 }

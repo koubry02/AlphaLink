@@ -307,4 +307,101 @@ final class AutoEdit {
             return 0;
         }
     }
+
+    // ---------------------------------------------------------------- the finish you give photos
+
+    /** Your looks, vignettes, grain, grading and colour mixes, against the photos they went on. */
+    private static final String STYLE = "style.v1";
+
+    static boolean hasFinish(EditParams p) {
+        return p.look != null || p.vignette != 0 || p.grain != 0 || !EditParams.allZero(p.grade) || !EditParams.allZero(p.hsl);
+    }
+
+    /** Remembers the finish of an edit you made (last 200). */
+    static void learnFinish(Store s, int[] px, EditParams mine) {
+        if (!hasFinish(mine)) return;
+        try {
+            org.json.JSONArray all = new org.json.JSONArray(s.str(STYLE) == null ? "[]" : s.str(STYLE));
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("f", EditParams.arr(features(px)));
+            if (mine.look != null) { o.put("look", mine.look); o.put("mix", mine.lookMix); }
+            o.put("v", EditParams.arr(new float[] { mine.vignette, mine.grain, mine.balance }));
+            o.put("grade", EditParams.arr(mine.grade));
+            o.put("hsl", EditParams.arr(mine.hsl));
+            all.put(o);
+            org.json.JSONArray keep = new org.json.JSONArray();
+            for (int i = Math.max(0, all.length() - 200); i < all.length(); i++) keep.put(all.get(i));
+            s.setStr(STYLE, keep.toString());
+        } catch (Exception ignored) {}
+    }
+
+    /** How many of your edits Match my style can draw on. */
+    static int learned(Store s) {
+        try {
+            return new org.json.JSONArray(s.str(LEARN) == null ? "[]" : s.str(LEARN)).length()
+                    + new org.json.JSONArray(s.str(STYLE) == null ? "[]" : s.str(STYLE)).length();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** Forgets everything learned from your edits. */
+    static void forget(Store s) {
+        s.setStr(LEARN, null);
+        s.setStr(STYLE, null);
+    }
+
+    /**
+     * Match my style: Auto, your usual changes to it on photos like this, and the finish you give
+     * them: the look most of the most similar ones got (when most agree), and their vignette,
+     * grain, grading and colour mix, averaged. Returns how many edits it drew on.
+     */
+    static int applyStyle(Store s, EditParams p, int[] px, boolean linear) {
+        apply(p, px, linear);
+        int n = applyLearned(s, p, px);
+        try {
+            org.json.JSONArray all = new org.json.JSONArray(s.str(STYLE) == null ? "[]" : s.str(STYLE));
+            if (all.length() < 2) return n;
+            float[] f = features(px);
+            final int K = Math.min(5, all.length());
+            Integer[] idx = new Integer[all.length()];
+            final float[] dist = new float[all.length()];
+            for (int i = 0; i < all.length(); i++) {
+                idx[i] = i;
+                float[] g = EditParams.floats(all.getJSONObject(i).optJSONArray("f"), 6);
+                for (int k = 0; k < 6; k++) dist[i] += (f[k] - g[k]) * (f[k] - g[k]);
+            }
+            java.util.Arrays.sort(idx, new java.util.Comparator<Integer>() { public int compare(Integer x, Integer y) { return Float.compare(dist[x], dist[y]); } });
+            java.util.Map<String, Integer> looks = new java.util.HashMap<String, Integer>();
+            java.util.Map<String, Float> mixes = new java.util.HashMap<String, Float>();
+            float[] v = new float[3], grade = new float[6], hsl = new float[24];
+            float ws = 0;
+            for (int k = 0; k < K; k++) {
+                org.json.JSONObject o = all.getJSONObject(idx[k]);
+                float w = 1f / (0.01f + dist[idx[k]]);
+                ws += w;
+                String l = o.optString("look", null);
+                if (l != null && o.has("look")) {
+                    looks.put(l, (looks.containsKey(l) ? looks.get(l) : 0) + 1);
+                    mixes.put(l, (mixes.containsKey(l) ? mixes.get(l) : 0) + (float) o.optDouble("mix", 1));
+                }
+                float[] a = EditParams.floats(o.optJSONArray("v"), 3), gr = EditParams.floats(o.optJSONArray("grade"), 6), h = EditParams.floats(o.optJSONArray("hsl"), 24);
+                for (int i = 0; i < 3; i++) v[i] += a[i] * w;
+                for (int i = 0; i < 24; i++) hsl[i] += h[i] * w;
+                // grading hues don't average like numbers: the strongest one's hue, the mean amount
+                for (int z = 0; z < 3; z++) { grade[z * 2 + 1] += gr[z * 2 + 1] * w; if (gr[z * 2 + 1] * w > grade[z * 2] * 0 + 1e-6f && gr[z * 2 + 1] > 0) grade[z * 2] = gr[z * 2]; }
+            }
+            String best = null;
+            int bestN = 0;
+            for (java.util.Map.Entry<String, Integer> e : looks.entrySet()) if (e.getValue() > bestN) { bestN = e.getValue(); best = e.getKey(); }
+            if (best != null && bestN * 2 > K) { p.look = best; p.lookMix = mixes.get(best) / bestN; }
+            float t = 0.8f / ws;
+            p.vignette = v[0] * t; p.grain = v[1] * t; p.balance = v[2] * t;
+            for (int i = 0; i < 24; i++) p.hsl[i] = hsl[i] * t;
+            for (int z = 0; z < 3; z++) { p.grade[z * 2] = grade[z * 2]; p.grade[z * 2 + 1] = grade[z * 2 + 1] * t; }
+            return n + K;
+        } catch (Exception e) {
+            return n;
+        }
+    }
 }

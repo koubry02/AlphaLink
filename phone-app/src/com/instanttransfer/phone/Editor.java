@@ -52,6 +52,7 @@ final class Editor {
     private final List<EditParams> history = new ArrayList<EditParams>();
     private int[] small; // ~256 px copy for analysis, tips and look previews
     private Bitmap segSource; // ~640 px copy, as stored, for finding a tapped subject
+    private Bitmap aiBig;     // the ~2400 px copy, as stored, for the models that need detail
     private int smallW, smallH;
     private List<Tip> tips = new ArrayList<Tip>();
     private Bitmap thumbBase;
@@ -253,6 +254,17 @@ final class Editor {
         small = new int[smallW * smallH];
         s.getPixels(small, 0, smallW, 0, 0, smallW, smallH);
         float ks = 640f / Math.max(analysis.getWidth(), analysis.getHeight());
+        aiBig = analysis;
+        basePreview = prev;
+        synchronized (this) { finder = null; } // a new copy (RAW or JPG): the models look again
+        foundMaps.clear();
+        for (EditParams.Mask m : params.masks) if (Finder.found(m.type)) m.subject = null;
+        depthMap = null;
+        depth518 = null;
+        engine.setDepth(null, 0, 0, null);
+        suggestions.clear();
+        suggestion = 0;
+        eraseShown = null; // the strokes go over this copy again
         segSource = ks < 1 ? Bitmap.createScaledBitmap(analysis, Math.max(1, Math.round(analysis.getWidth() * ks)), Math.max(1, Math.round(analysis.getHeight() * ks)), true) : analysis;
         android.graphics.Matrix m = new android.graphics.Matrix();
         m.postRotate(baseQuarter * 90);
@@ -272,6 +284,7 @@ final class Editor {
                 applyLook();
                 applyCurve();
                 repaintMasks();
+                if (params.lensBlur > 0 || params.fog > 0) needDepth();
                 push();
                 if (history.isEmpty()) remember();
                 gl.queueEvent(new Runnable() { public void run() { engine.onSurfaceCreatedLate(); } });
@@ -282,8 +295,8 @@ final class Editor {
 
     // ---------------------------------------------------------------- layout
 
-    private static final String[] TOOLS = { "Auto", "Looks", "Light", "Colour", "Effects", "Crop", "Masks" };
-    private static final String[] TOOL_ICONS = { Icon.AUTO, Icon.LOOKS, Icon.LIGHT, Icon.COLOUR, Icon.EFFECTS, Icon.CROP, Icon.MASKS };
+    private static final String[] TOOLS = { "Auto", "Looks", "Light", "Colour", "Effects", "Crop", "Masks", "Erase" };
+    private static final String[] TOOL_ICONS = { Icon.AUTO, Icon.LOOKS, Icon.LIGHT, Icon.COLOUR, Icon.EFFECTS, Icon.CROP, Icon.MASKS, Icon.ERASE };
 
     private String tab = "";      // the open tool, "" for none
     private String mode = "";     // inside it: a setting's name, or a part such as Curve or Presets
@@ -403,6 +416,15 @@ final class Editor {
         stage.addView(gl, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         grid = new GridOverlay(a, engine);
         stage.addView(grid, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        strokeView = new View(a) { // the Erase stroke as it's painted
+            final Paint sp = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(Canvas c) {
+                if (stroke.size() < 3) return;
+                sp.setColor(0x66FF4A3A);
+                for (int i = 0; i + 2 < stroke.size(); i += 3) c.drawCircle(stroke.get(i), stroke.get(i + 1), stroke.get(i + 2), sp);
+            }
+        };
+        stage.addView(strokeView, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         engine.onShown = new Runnable() { public void run() { grid.postInvalidate(); } };
         int gk = 0, gt = 0;
         try { gk = Integer.parseInt(a.store.str("editGrid")); gt = Integer.parseInt(a.store.str("editGridTurn")); } catch (Exception ignored) {}
@@ -484,7 +506,7 @@ final class Editor {
 
         FrameLayout bottom = new FrameLayout(a);
         toolBar = Ui.row(a);
-        toolBar.setPadding(dp(6), 0, dp(6), 0);
+        toolBar.setPadding(dp(4), 0, dp(4), 0);
         for (int i = 0; i < TOOLS.length; i++) {
             final String t = TOOLS[i];
             LinearLayout b = Ui.column(a);
@@ -501,12 +523,13 @@ final class Editor {
             dl.setMargins(0, dp(3), dp(8), 0);
             iconWrap.addView(dot, dl);
             dots[i] = dot;
-            b.addView(iconWrap, Ui.lp(dp(52), dp(30)));
-            TextView lab = Ui.text(a, 11.5f, Ui.D.SECONDARY, true);
+            b.addView(iconWrap, Ui.lp(Ui.MATCH, dp(30)));
+            TextView lab = Ui.text(a, 11f, Ui.D.SECONDARY, true);
             lab.setText(t);
             lab.setSingleLine(true);
+            lab.setGravity(Gravity.CENTER);
             lab.setPadding(0, dp(4), 0, 0);
-            b.addView(lab);
+            b.addView(lab, Ui.lp(Ui.MATCH, Ui.WRAP)); // centred under its icon
             b.setContentDescription(t);
             b.setTooltipText(t);
             b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Ui.alpha(Ui.D.TEXT, 0.12f)), null,
@@ -649,6 +672,7 @@ final class Editor {
                 return true;
             }
             if (maskTouch(e)) return true;
+            if (eraseTouch(e)) return true;
             List<Knob> ks = dragKnobs();
             switch (act) {
                 case MotionEvent.ACTION_DOWN: {
@@ -726,6 +750,7 @@ final class Editor {
                         ui.postDelayed(hideHud, 500);
                     } else if (gesture == 3) remember();
                     else if (gesture == 0 && act == MotionEvent.ACTION_UP) {
+                        if (tab.equals("Effects") && mode.equals("Depth")) tapFocus(e.getX(), e.getY());
                         lastTap = android.os.SystemClock.uptimeMillis();
                         tapX = e.getX();
                         tapY = e.getY();
@@ -786,6 +811,7 @@ final class Editor {
 
     /** Sends the current numbers to the engine and redraws. */
     private void push() {
+        syncErase();
         engine.setParams(params.copy());
         if (gl != null) gl.requestRender();
     }
@@ -897,9 +923,10 @@ final class Editor {
         if (t.equals("Looks")) return q.look != null;
         if (t.equals("Light")) return q.exposure != 0 || q.contrast != 0 || q.highlights != 0 || q.shadows != 0 || q.whites != 0 || q.blacks != 0 || q.hasCurve();
         if (t.equals("Colour")) return q.temp != 0 || q.tint != 0 || q.vibrance != 0 || q.saturation != 0 || !EditParams.allZero(q.hsl) || !EditParams.allZero(q.grade) || q.balance != 0;
-        if (t.equals("Effects")) return q.clarity != 0 || q.vignette != 0 || q.grain != 0 || q.sharpen != 0 || q.nrLum != 0 || q.nrColor != 0;
+        if (t.equals("Effects")) return q.clarity != 0 || q.vignette != 0 || q.grain != 0 || q.sharpen != 0 || q.nrLum != 0 || q.nrColor != 0 || q.lensBlur != 0 || q.fog != 0 || q.larger != 0;
         if (t.equals("Crop")) return q.angle != 0 || q.zoom != 1 || !"Original".equals(q.aspect) || q.quarter != baseQuarter || q.flip;
         if (t.equals("Masks")) return !q.masks.isEmpty();
+        if (t.equals("Erase")) return !q.erase.isEmpty();
         return false;
     }
 
@@ -1030,6 +1057,7 @@ final class Editor {
         keep();
         // learn only from light and colour you set yourself, not from a crop or a look alone
         if (small != null && history.size() > 1 && AutoEdit.toneChanged(opened, params)) AutoEdit.learn(a.store, small, autoBase, params);
+        if (small != null && history.size() > 1 && AutoEdit.hasFinish(params) && !same(opened, params)) AutoEdit.learnFinish(a.store, small, params);
         d.dismiss();
         a.refreshGrid();
     }
@@ -1046,6 +1074,11 @@ final class Editor {
     }
 
     private void save() {
+        if (erasing > 0) { a.toast("Still filling in what you erased: a moment"); return; }
+        if (params.larger != 0 && !Ai.have(a, upscaler(a))) { // the model first, then save
+            withModels(new String[] { upscaler(a) }, "Saving a copy", new Runnable() { public void run() { ui.post(new Runnable() { public void run() { if (Ai.have(a, upscaler(a))) save(); } }); } });
+            return;
+        }
         keep();
         engine.hdr = a.store.opt("ultraHdr") && UltraHdr.supported();
         savedAs = params.copy();
@@ -1055,7 +1088,12 @@ final class Editor {
             public void run() {
                 final Bitmap out;
                 Bitmap o = null;
-                try { o = engine.export(full, params.copy()); } catch (Throwable ignored) {}
+                Eraser.Applied ap = null;
+                try {
+                    ap = Eraser.forExport(full, patches(params));
+                    o = engine.export(ap.full, params.copy());
+                } catch (Throwable t) { android.util.Log.w("AlphaLink", "export", t); }
+                finally { if (ap != null) ap.undo.run(); }
                 out = o;
                 final Bitmap gain = engine.takeGain();
                 new Thread(new Runnable() {
@@ -1065,9 +1103,36 @@ final class Editor {
         });
     }
 
+    /** The model Larger uses: Snapdragon (Qualcomm's QuickSRNet) unless Real-ESRGAN was chosen. */
+    static String upscaler(MainActivity a) { return "best".equals(a.store.str("upscaler")) ? Ai.SR_BEST : Ai.SR_FAST; }
+
+    /**
+     * The saved copy made larger by AI when the edit asks: twice the size, or a crop back to the
+     * whole photo's size; never past about 48 megapixels. The copy as it is otherwise.
+     */
+    static Bitmap larger(MainActivity a, EditParams e, Bitmap out, int srcW, int srcH, Ai.Steps steps) {
+        if (e.larger == 0 || out == null || !Ai.have(a, upscaler(a))) return out;
+        int w = out.getWidth(), h = out.getHeight();
+        float k = e.larger == 2 ? 2f : Math.max(srcW, srcH) / (float) Math.max(w, h);
+        k = (float) Math.min(Math.min(k, 4), Math.sqrt(48e6 / ((double) w * h)));
+        if (k < 1.05f) return out;
+        Bitmap big = Ai.upscale(a, out, upscaler(a), k, steps);
+        if (big == null) return out;
+        out.recycle();
+        return big;
+    }
+
     private void write(Bitmap out, Bitmap gain) {
         String msg;
         try {
+            if (params.larger != 0) {
+                out = larger(a, savedAs, out, engine.sourceWidth(), engine.sourceHeight(), new Ai.Steps() {
+                    public boolean at(final int done, final int total) {
+                        ui.post(new Runnable() { public void run() { status.setText("Making it larger with AI: " + (done * 100 / Math.max(1, total)) + "%"); } });
+                        return true;
+                    }
+                });
+            }
             msg = "Saved " + saveCopy(a, p, out, gain) + " to " + FOLDER.replaceAll("/$", "");
             if (a.store.opt("ultraHdr") && UltraHdr.supported())
                 msg += Edits.hdr(a.store, a.store.str("edited:" + p.id))
@@ -1194,6 +1259,7 @@ final class Editor {
     private static String[] parts(String t) {
         if (t.equals("Light")) return new String[] { "Curve" };
         if (t.equals("Colour")) return new String[] { "Mix", "Grading" };
+        if (t.equals("Effects")) return new String[] { "Depth", "Larger" };
         return new String[0];
     }
 
@@ -1221,12 +1287,16 @@ final class Editor {
     private List<Knob> dragKnobs() {
         if (mode.equals("Mix")) return mixKnobs();
         if (mode.equals("Grading")) return gradingKnobs();
+        if (mode.equals("Depth")) return depthKnobs();
+        if (mode.equals("Larger")) return new ArrayList<Knob>();
         if (tab.equals("Looks") && params.look != null) {
             List<Knob> k = new ArrayList<Knob>();
             k.add(new Knob("Strength", 0, 1, 1, "%", new Get() { public float get() { return params.lookMix; } public void set(float v) { params.lookMix = v; } }));
             return k;
         }
         if (mode.equals("Curve")) return new ArrayList<Knob>();
+        if (tab.equals("Masks") && activeMask >= 0 && activeMask < params.masks.size() && !maskGroup.equals("Shape"))
+            return maskKnobs(params.masks.get(activeMask), maskGroup);
         return knobs(tab);
     }
 
@@ -1319,6 +1389,7 @@ final class Editor {
         }
         panel.removeAllViews();
         chipValues.clear();
+        chipKnobs.clear();
         sliders.clear();
         hideHud.run();
         refreshTips();
@@ -1330,7 +1401,7 @@ final class Editor {
         List<Knob> ks = knobs(t);
         String[] parts = parts(t);
         if (ks.size() + parts.length > 1) {
-            LinearLayout row = chipRow(col);
+            android.view.ViewGroup row = chipRow(col);
             for (Knob k : ks) knobChip(row, k);
             for (final String part : parts) partChip(row, part);
         }
@@ -1346,23 +1417,41 @@ final class Editor {
         if (mode.equals("Curve")) curvePanel(col);
         else if (mode.equals("Mix")) mixPanel(col);
         else if (mode.equals("Grading")) gradingPanel(col);
+        else if (mode.equals("Depth")) depthPanel(col);
+        else if (mode.equals("Larger")) largerPanel(col);
         else if (t.equals("Looks")) looksPanel(col);
         else if (t.equals("Auto")) autoPanel(col);
         else if (t.equals("Crop")) cropPanel(col);
         else if (t.equals("Masks")) masksPanel(col);
-        final ScrollView sv = new ScrollView(a) {
-            @Override protected void onMeasure(int w, int h) { super.onMeasure(w, MeasureSpec.makeMeasureSpec(dp(236), MeasureSpec.AT_MOST)); }
-        };
-        sv.setVerticalScrollBarEnabled(false);
-        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        sv.addView(col);
-        panel.addView(sv, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
-        final Integer was = panelScroll.get(t);
-        if (was != null && was > 0) sv.post(new Runnable() { public void run() { sv.scrollTo(0, was); } });
+        else if (t.equals("Erase")) erasePanel(col);
+        panel.addView(col, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP)); // never scrolls: every panel fits
     }
 
     /** A setting as a chip: its value over its name, lit when it's the one the slider changes. */
-    private void knobChip(LinearLayout row, final Knob k) {
+    private interface PickKnob { void pick(Knob k); }
+    private PickKnob onPick; // inside a part: a chip picks the slider's setting there, not the tool's
+
+    /** Chips for settings and one slider for the chosen one: how every part shows several settings. */
+    private void knobs(LinearLayout col, List<Knob> ks, String chosen, PickKnob pick) {
+        Knob cur = null;
+        for (Knob k : ks) if (k.name.equals(chosen)) cur = k;
+        if (cur == null && !ks.isEmpty()) cur = ks.get(0);
+        if (ks.size() == 1) { slider(col, cur); return; } // one setting: just its slider
+        android.view.ViewGroup row = chipRow(col);
+        onPick = pick;
+        String keep = mode;
+        for (Knob k : ks) { mode = cur == k ? k.name : keep; knobChip(row, k); }
+        mode = keep;
+        onPick = null;
+        final PickKnob p0 = pick;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            final Knob k = ks.get(i);
+            row.getChildAt(i).setOnClickListener(new View.OnClickListener() { public void onClick(View x) { p0.pick(k); refresh(); } });
+        }
+        if (cur != null) slider(col, cur);
+    }
+
+    private void knobChip(android.view.ViewGroup row, final Knob k) {
         boolean on = k.name.equals(mode);
         LinearLayout c = Ui.column(a);
         c.setGravity(Gravity.CENTER);
@@ -1377,17 +1466,16 @@ final class Editor {
         n.setSingleLine(true);
         c.addView(n);
         chipValues.put(k.name, v);
+        chipKnobs.put(k.name, k);
         c.setTooltipText(k.name);
-        c.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { mode = k.name; refresh(); } });
+        c.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { if (onPick != null) onPick.pick(k); else mode = k.name; refresh(); } });
         Ui.haptic(c);
-        LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
-        lp.rightMargin = dp(8);
-        row.addView(c, lp);
+        row.addView(c);
         refreshChip(k);
     }
 
     /** A part with several settings (Curve, Mix, Grading): same shape as a setting's chip. */
-    private void partChip(LinearLayout row, final String part) {
+    private void partChip(android.view.ViewGroup row, final String part) {
         boolean on = part.equals(mode);
         LinearLayout c = Ui.column(a);
         c.setGravity(Gravity.CENTER);
@@ -1398,13 +1486,11 @@ final class Editor {
         v.setText(part);
         c.addView(v);
         TextView n = Ui.text(a, 11.5f, on ? Ui.D.ON_MARKER : Ui.D.SECONDARY, false);
-        n.setText(part.equals("Curve") ? "Tone curve" : part.equals("Mix") ? "8 colours" : "Shadows to highlights");
+        n.setText(part.equals("Curve") ? "Tone curve" : part.equals("Mix") ? "8 colours" : part.equals("Depth") ? "Lens blur, fog" : part.equals("Larger") ? "AI, when saved" : "Shadows to highlights");
         c.addView(n);
         c.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { mode = part; sub = ""; refresh(); } });
         Ui.haptic(c);
-        LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
-        lp.rightMargin = dp(8);
-        row.addView(c, lp);
+        row.addView(c);
     }
 
     private void refreshChip(Knob k) {
@@ -1417,9 +1503,11 @@ final class Editor {
         v.setTextColor(on ? Ui.D.ON_MARKER : Math.abs(val - k.def) > 1e-3 ? Ui.D.MARKER : Ui.D.TEXT);
     }
 
+    private final java.util.Map<String, Knob> chipKnobs = new java.util.HashMap<String, Knob>();
+
     private void refreshChips() {
         if (chipValues.isEmpty()) return;
-        for (Knob k : knobs(tab)) refreshChip(k);
+        for (Knob k : chipKnobs.values()) refreshChip(k);
     }
 
     interface Get { float get(); void set(float v); }
@@ -1566,28 +1654,35 @@ final class Editor {
     // ---------------------------------------------------------------- auto, crop
 
     private void autoPanel(LinearLayout col) {
-        TextView h = Ui.text(a, 13, Ui.D.SECONDARY, false);
-        h.setText("Sets light and colour from this photo's own histogram, then the way you usually change photos like it. Everything stays adjustable.");
-        h.setLineSpacing(0, 1.25f);
-        col.addView(h);
-        button(actions(col), "Auto edit", true, new Runnable() {
+        final int n = AutoEdit.learned(a.store);
+        note(col, n >= 3 ? "Auto sets light and colour from this photo. Match my style also does it the way you edit photos like it: learned from " + n + " of your edits, on this phone."
+                : "Auto sets light and colour from this photo. Match my style learns how you edit as you go: it's ready after a few edits.");
+        LinearLayout r0 = actions(col);
+        button(r0, "Auto edit", n < 3, new Runnable() {
             public void run() {
                 AutoEdit.apply(params, small, linear);
-                int n = AutoEdit.applyLearned(a.store, params, small);
-                push(); remember();
-                a.toast(n > 0 ? "Auto edit, adjusted to how you edit similar photos" : "Auto edit applied. It learns from your edits as you go");
+                AutoEdit.applyLearned(a.store, params, small);
+                push(); remember(); refresh();
             }
         });
+        if (n >= 3)
+            button(r0, "Match my style", true, new Runnable() {
+                public void run() {
+                    int k = AutoEdit.applyStyle(a.store, params, small, linear);
+                    applyLook(); push(); remember(); refresh();
+                    a.toast(k > 0 ? "Edited the way you edit photos like this one" : "Auto edit applied");
+                }
+            });
         LinearLayout r = actions(col);
-        button(r, "Auto straighten", false, new Runnable() {
+        button(r, "Straighten", false, new Runnable() {
             public void run() {
                 float t = AutoEdit.straighten(rotatedSmall(), thumbBase.getWidth(), thumbBase.getHeight());
                 if (t == 0) { a.toast("No clear horizon or verticals to level by"); return; }
                 params.angle = t; push(); remember();
-                a.toast(String.format(Locale.US, "Turned %.1f°", t));
+                a.toast(String.format(Locale.US, "Turned %.1f\u00b0", t));
             }
         });
-        button(r, "Auto look", false, new Runnable() {
+        button(r, "Look", false, new Runnable() {
             public void run() {
                 List<Looks.Look> s = Looks.suggest(a, small, smallW, smallH, 1);
                 if (s.isEmpty()) return;
@@ -1595,41 +1690,80 @@ final class Editor {
                 a.toast("Look: " + params.look);
             }
         });
-        button(actions(col), "Start over from the original", false, new Runnable() { public void run() { revert(); } });
+        button(r, "Original", false, new Runnable() { public void run() { revert(); } });
     }
 
     private void cropPanel(LinearLayout col) {
-        HorizontalScrollView hs = new HorizontalScrollView(a);
-        hs.setHorizontalScrollBarEnabled(false);
-        LinearLayout row = Ui.row(a);
-        hs.addView(row);
-        for (final String asp : EditParams.ASPECTS) {
-            boolean on = asp.equals(params.aspect);
-            TextView c = Ui.D.pill(a, asp, on);
-            c.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { params.aspect = asp; params.panX = params.panY = 0; push(); remember(); refresh(); }
-            });
-            LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
-            lp.rightMargin = dp(8);
-            row.addView(c, lp);
-        }
-        col.addView(hs);
-        slider(col, "Straighten", -15, 15, 0, "°", new Get() { public float get() { return params.angle; } public void set(float v) { params.angle = v; } });
-        slider(col, "Zoom", 1, 3, 1, "×", new Get() { public float get() { return params.zoom; } public void set(float v) { params.zoom = v; } });
-        LinearLayout r = actions(col);
-        button(r, "Rotate", false, new Runnable() { public void run() { params.quarter = (params.quarter + 1) % 4; push(); remember(); } });
-        button(r, "Mirror", false, new Runnable() { public void run() { params.flip = !params.flip; push(); remember(); } });
-        button(r, "Auto level", false, new Runnable() {
+        android.view.ViewGroup row = chipRow(col);
+        for (final String asp : EditParams.ASPECTS)
+            chipIn(row, asp, asp.equals(params.aspect), new Runnable() { public void run() { params.aspect = asp; params.panX = params.panY = 0; suggestion = 0; push(); remember(); refresh(); } });
+        List<Knob> ks = new ArrayList<Knob>();
+        ks.add(new Knob("Straighten", -15, 15, 0, "\u00b0", new Get() { public float get() { return params.angle; } public void set(float v) { params.angle = v; } }));
+        ks.add(new Knob("Zoom", 1, 3, 1, "\u00d7", new Get() { public float get() { return params.zoom; } public void set(float v) { params.zoom = v; } }));
+        knobs(col, ks, sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } });
+        android.view.ViewGroup r = chipRow(col);
+        chipIn(r, "Rotate", false, new Runnable() { public void run() { params.quarter = (params.quarter + 1) % 4; suggestions.clear(); suggestion = 0; push(); remember(); } });
+        chipIn(r, "Mirror", params.flip, new Runnable() { public void run() { params.flip = !params.flip; push(); remember(); refresh(); } });
+        chipIn(r, "Level", false, new Runnable() {
             public void run() {
                 float t = AutoEdit.straighten(rotatedSmall(), thumbBase.getWidth(), thumbBase.getHeight());
                 if (t == 0) { a.toast("No clear horizon or verticals to level by"); return; }
-                params.angle = t; push(); remember(); refresh();
+                params.angle = t; suggestions.clear(); suggestion = 0; push(); remember(); refresh();
             }
         });
-        TextView hint = Ui.text(a, 12, Ui.D.SECONDARY, false);
-        hint.setText("Drag the photo to move the crop.");
-        hint.setPadding(dp(2), dp(8), 0, 0);
-        col.addView(hint);
+        chipIn(r, suggestion > 0 ? "Next suggestion" : "Suggest a crop", true, new Runnable() { public void run() { suggestCrop(); } });
+        note(col, suggestion > 0 ? "Suggestion " + suggestion + " of " + suggestions.size() + ". Drag the photo to move the crop."
+                : "Drag the photo to move the crop. Suggest frames it around what matters.");
+    }
+
+    private List<Framing.Crop> suggestions = new ArrayList<Framing.Crop>();
+    private int suggestion; // which one is on the photo, from 1; 0 none
+
+    /** Suggest: the first time works out the best crops, then each tap shows the next. */
+    private void suggestCrop() {
+        if (!suggestions.isEmpty()) {
+            showSuggestion(suggestion % suggestions.size());
+            return;
+        }
+        status.setText("Looking for the best crops");
+        status.setVisibility(View.VISIBLE);
+        final EditParams now = params.copy();
+        final int sw = engine.sourceWidth(), sh = engine.sourceHeight();
+        new Thread(new Runnable() {
+            public void run() {
+                List<Framing.Crop> got = new ArrayList<Framing.Crop>();
+                try {
+                    // with whichever models are on the phone: none are downloaded for this
+                    byte[] scene = null;
+                    float[] faces = null;
+                    if (Ai.have(a, Ai.SKY)) try { scene = finder().scene(); } catch (Throwable t) { android.util.Log.w("AlphaLink", "framing scene", t); }
+                    if (Ai.have(a, Ai.FACES)) try {
+                        float[] f = finder().faces();
+                        float k = smallW / (float) finder().w;
+                        for (int i = 0; i < f.length; i++) f[i] *= k;
+                        faces = f;
+                    } catch (Throwable t) { android.util.Log.w("AlphaLink", "framing faces", t); }
+                    float[] m = Framing.interest(linear ? segPixels(Bitmap.createScaledBitmap(display(segSource), smallW, smallH, true)) : small, smallW, smallH, scene, depth518, faces);
+                    got = Framing.suggest(m, smallW, smallH, now, sw, sh);
+                } catch (Throwable t) { android.util.Log.w("AlphaLink", "framing", t); }
+                final List<Framing.Crop> r = got;
+                ui.post(new Runnable() {
+                    public void run() {
+                        status.setVisibility(View.GONE);
+                        if (r.isEmpty()) { a.toast("No crop that's clearly better"); return; }
+                        suggestions = r;
+                        showSuggestion(0);
+                    }
+                });
+            }
+        }, "framing").start();
+    }
+
+    private void showSuggestion(int i) {
+        Framing.Crop c = suggestions.get(i);
+        params.aspect = c.aspect; params.zoom = c.zoom; params.panX = c.panX; params.panY = c.panY;
+        suggestion = i + 1;
+        push(); remember(); refresh();
     }
 
     // ---------------------------------------------------------------- looks
@@ -1650,11 +1784,14 @@ final class Editor {
      * strength. Long-press for a favourite. With the S Pen, hovering a look shows it on the photo.
      */
     private void looksPanel(LinearLayout col) {
-        LinearLayout groups = chipRow(col);
-        for (final String g : LOOK_GROUPS) {
-            chipIn(groups, g, g.equals(lookGroup), new Runnable() { public void run() { lookGroup = g; refresh(); } });
-        }
+        android.view.ViewGroup groups = chipRow(col);
+        chipIn(groups, lookGroup + "  \u25be", true, new Runnable() { // the groups as a list, not a row to scroll
+            public void run() {
+                Page.choose(a, "Looks", LOOK_GROUPS, null, new Page.Pick() { public void picked(int w) { lookGroup = LOOK_GROUPS[w]; refresh(); } });
+            }
+        });
         chipIn(groups, "Browse all", false, new Runnable() { public void run() { browseLooks(); } });
+        chipIn(groups, "From a picture", false, new Runnable() { public void run() { lookFromPicture(); } });
         if (lookGroup.equals("Presets")) { presetsPanel(col); return; }
         // a carousel, as in Samsung's editor: the look in the middle is on the photo; drag to go
         // through them, tap the middle one to set its strength
@@ -1723,9 +1860,7 @@ final class Editor {
             note(col, lookGroup.equals("Favourites") ? "Long-press a look to keep it here." : lookGroup.equals("Recent") ? "Looks you use show up here." : "Nothing here yet.");
         if (cur != null && strengthOpen)
             slider(col, "Strength", 0, 1, 1, "%", new Get() { public float get() { return params.lookMix; } public void set(float v) { params.lookMix = v; } });
-        else if (cur != null) note(col, (cur.description == null ? "" : cur.description + " ") + "Tap it for its strength, or drag across the photo.");
-        LinearLayout r = actions(col);
-        button(r, "Make from a picture", false, new Runnable() { public void run() { lookFromPicture(); } });
+        else if (cur != null) note(col, "Tap it for its strength, or drag across the photo.");
     }
 
     private void browseLooks() {
@@ -1868,17 +2003,27 @@ final class Editor {
         h.setText("Presets set light, colour, effects and the look. Crop stays as it is.");
         h.setLineSpacing(0, 1.25f);
         col.addView(h);
-        HorizontalScrollView hs = new HorizontalScrollView(a);
-        hs.setHorizontalScrollBarEnabled(false);
-        LinearLayout row = Ui.row(a);
-        row.setPadding(0, dp(8), 0, dp(4));
-        hs.addView(row);
-        col.addView(hs);
-        for (String[] b : BUILT_IN) presetChip(row, b[0], b[1], false);
+        final android.view.ViewGroup row = chipRow(col);
+        final List<String[]> all = new ArrayList<String[]>();
+        for (String[] b : BUILT_IN) all.add(new String[] { b[0], b[1], "" });
         try {
             JSONArray u = new JSONArray(a.store.str("presets") == null ? "[]" : a.store.str("presets"));
-            for (int i = 0; i < u.length(); i++) presetChip(row, u.getJSONObject(i).getString("name"), u.getJSONObject(i).getString("params"), true);
+            for (int i = 0; i < u.length(); i++) all.add(new String[] { u.getJSONObject(i).getString("name"), u.getJSONObject(i).getString("params"), "mine" });
         } catch (Exception ignored) {}
+        int shown = all.size() <= 8 ? all.size() : 7; // two lines at most; the rest in a list
+        for (int i = 0; i < shown; i++) presetChip(row, all.get(i)[0], all.get(i)[1], all.get(i)[2].length() > 0);
+        if (shown < all.size())
+            chipIn(row, "More \u2026", false, new Runnable() {
+                public void run() {
+                    String[] names = new String[all.size()];
+                    for (int i = 0; i < names.length; i++) names[i] = all.get(i)[0];
+                    Page.choose(a, "Presets", names, null, new Page.Pick() {
+                        public void picked(int w) {
+                            try { EditParams pr = EditParams.of(new JSONObject(all.get(w)[1])); params.copyLookFrom(pr); applyLook(); push(); remember(); refresh(); } catch (Exception ignored) {}
+                        }
+                    });
+                }
+            });
         LinearLayout r = actions(col);
         button(r, "Save as preset", false, new Runnable() { public void run() { savePreset(); } });
         button(r, "Copy edits", false, new Runnable() {
@@ -1894,7 +2039,7 @@ final class Editor {
             });
     }
 
-    private void presetChip(LinearLayout row, final String name, final String json, final boolean mine) {
+    private void presetChip(android.view.ViewGroup row, final String name, final String json, final boolean mine) {
         TextView c = Ui.D.chip(a, name);
         c.setMinHeight(dp(42));
         c.setOnClickListener(new View.OnClickListener() {
@@ -1914,9 +2059,8 @@ final class Editor {
                 return true;
             }
         });
-        LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
-        lp.rightMargin = dp(8);
-        row.addView(c, lp);
+        c.setGravity(Gravity.CENTER);
+        row.addView(c);
     }
 
     private void savePreset() {
@@ -1955,23 +2099,21 @@ final class Editor {
         col.addView(h);
     }
 
-    private TextView chipIn(LinearLayout row, String label, boolean on, final Runnable r) {
+    private TextView chipIn(android.view.ViewGroup row, String label, boolean on, final Runnable r) {
         TextView c = Ui.D.pill(a, label, on);
+        c.setGravity(Gravity.CENTER);
+        c.setPadding(dp(13), 0, dp(13), 0);
         c.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         Ui.haptic(c);
-        LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
-        lp.rightMargin = dp(8);
-        row.addView(c, lp);
+        row.addView(c);
         return c;
     }
 
-    private LinearLayout chipRow(LinearLayout col) {
-        HorizontalScrollView hs = new HorizontalScrollView(a);
-        hs.setHorizontalScrollBarEnabled(false);
-        LinearLayout row = Ui.row(a);
-        row.setPadding(0, dp(2), 0, dp(6));
-        hs.addView(row);
-        col.addView(hs);
+    /** Chips that wrap onto more lines when they don't fit: nothing in the editor's panel scrolls. */
+    private android.view.ViewGroup chipRow(LinearLayout col) {
+        Ui.Chips row = new Ui.Chips(a, dp(8));
+        row.setPadding(0, dp(2), 0, dp(8));
+        col.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
         return row;
     }
 
@@ -1984,7 +2126,7 @@ final class Editor {
     }
 
     private void curvePanel(LinearLayout col) {
-        LinearLayout row = chipRow(col);
+        android.view.ViewGroup row = chipRow(col);
         String[] names = { "All", "Red", "Green", "Blue" };
         for (int i = 0; i < 4; i++) {
             final int k = i;
@@ -2106,24 +2248,195 @@ final class Editor {
     private int band = 0, zone = 0;
 
     private void mixPanel(LinearLayout col) {
-        LinearLayout row = chipRow(col);
+        android.view.ViewGroup row = chipRow(col);
         int[] hues = { 0xFFE5483B, 0xFFF08A24, 0xFFF2D13A, 0xFF4CC15A, 0xFF3CC8C8, 0xFF3E7BF0, 0xFF8C5CF0, 0xFFE05CC0 };
         for (int i = 0; i < 8; i++) {
             final int k = i;
-            TextView c = chipIn(row, EditParams.BANDS[i], band == i, new Runnable() { public void run() { band = k; refresh(); } });
+            TextView c = chipIn(row, EditParams.BANDS[i], band == i, new Runnable() { public void run() { band = k; sub = ""; refresh(); } });
             if (band != i) c.setTextColor(hues[i]);
         }
-        for (Knob k : mixKnobs()) slider(col, k);
+        knobs(col, mixKnobs(), sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } });
     }
 
     private void gradingPanel(LinearLayout col) {
-        LinearLayout row = chipRow(col);
+        android.view.ViewGroup row = chipRow(col);
         String[] z = { "Shadows", "Midtones", "Highlights" };
         for (int i = 0; i < 3; i++) {
             final int k = i;
-            chipIn(row, z[i], zone == i, new Runnable() { public void run() { zone = k; refresh(); } });
+            chipIn(row, z[i], zone == i, new Runnable() { public void run() { zone = k; sub = ""; refresh(); } });
         }
-        for (Knob k : gradingKnobs()) slider(col, k);
+        knobs(col, gradingKnobs(), sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } });
+    }
+
+    // ---------------------------------------------------------------- erase
+
+    private View strokeView;
+    private final List<Float> stroke = new ArrayList<Float>(); // screen x, y, radius of the stroke being painted
+    private final List<Float> strokeSrc = new ArrayList<Float>(); // the same over the photo: x, y (0..1), radius (of the long side)
+    private Bitmap basePreview; // the screen copy as read, before erased parts are filled in
+    private String eraseShown;  // which strokes the screen copy has, to see when it must change
+    private int erasing;        // strokes being filled in
+    private float eraseSize = 0.03f;
+
+    private void erasePanel(LinearLayout col) {
+        note(col, erasing > 0 ? "Filling in what you painted over\u2026"
+                : params.erase.isEmpty() ? "Paint over what to remove: a person, a wire, a spot of dust. It's filled in from what's around it. Pinch to zoom in for small things."
+                : params.erase.size() + (params.erase.size() == 1 ? " thing" : " things") + " erased. Paint over another, or undo.");
+        List<Knob> ks = new ArrayList<Knob>();
+        ks.add(new Knob("Brush size", 0.005f, 0.12f, 0.03f, "%", new Get() { public float get() { return eraseSize; } public void set(float v) { eraseSize = v; } }));
+        knobs(col, ks, "Brush size", new PickKnob() { public void pick(Knob k) {} });
+        LinearLayout r = actions(col);
+        button(r, "Undo last", false, new Runnable() {
+            public void run() { if (params.erase.isEmpty()) return; params.erase.remove(params.erase.size() - 1); push(); remember(); refresh(); }
+        });
+        button(r, "Bring all back", false, new Runnable() {
+            public void run() { if (params.erase.isEmpty()) return; params.erase.clear(); push(); remember(); refresh(); }
+        });
+    }
+
+    /** Painting in Erase: the stroke shows as it's drawn, and is filled in when the finger lifts. */
+    private boolean eraseTouch(MotionEvent e) {
+        if (!tab.equals("Erase") || basePreview == null) return false;
+        if (e.getPointerCount() > 1) { stroke.clear(); strokeSrc.clear(); strokeView.invalidate(); return false; }
+        int act = e.getActionMasked();
+        if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
+            int n = e.getHistorySize();
+            for (int i = 0; i <= n; i++) {
+                float x = i < n ? e.getHistoricalX(i) : e.getX(), y = i < n ? e.getHistoricalY(i) : e.getY();
+                float[] q = toSource(x, y);
+                if (q[0] < 0 || q[0] > 1 || q[1] < 0 || q[1] > 1) continue;
+                float screenR = eraseSize * Math.max(engine.sourceWidth(), engine.sourceHeight()) * q[2] * zoom;
+                // a dab every third of the brush: smooth enough, and few to keep
+                int last = strokeSrc.size() - 3;
+                if (last >= 0 && Math.hypot((q[0] - strokeSrc.get(last)) * engine.sourceWidth(), (q[1] - strokeSrc.get(last + 1)) * engine.sourceHeight())
+                        < eraseSize * Math.max(engine.sourceWidth(), engine.sourceHeight()) / 3) continue;
+                stroke.add(x); stroke.add(y); stroke.add(screenR);
+                strokeSrc.add(q[0]); strokeSrc.add(q[1]); strokeSrc.add(eraseSize);
+            }
+            strokeView.invalidate();
+            return true;
+        }
+        if (act == MotionEvent.ACTION_UP && !strokeSrc.isEmpty()) {
+            float[] st = new float[strokeSrc.size()];
+            for (int i = 0; i < st.length; i++) st[i] = strokeSrc.get(i);
+            params.erase.add(st);
+            push();
+            remember();
+            refresh();
+        }
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+            // the red stays until the fill is ready, so it's clear what's happening
+            ui.postDelayed(new Runnable() { public void run() { if (erasing == 0) { stroke.clear(); strokeView.invalidate(); } } }, 400);
+            strokeSrc.clear();
+        }
+        return true;
+    }
+
+    private String eraseKey(float[] st) { return Eraser.key(p.id, linear, st); }
+
+    /** The patches of an edit's strokes that are ready. */
+    private List<Eraser.Patch> patches(EditParams e) {
+        List<Eraser.Patch> ps = new ArrayList<Eraser.Patch>();
+        for (float[] st : e.erase) { Eraser.Patch pt = Eraser.known(a, eraseKey(st)); if (pt != null) ps.add(pt); }
+        return ps;
+    }
+
+    /** After any change: fill in strokes that are new, and show the screen copy with what's erased. */
+    private void syncErase() {
+        if (basePreview == null || engine.sourceWidth() == 0) return;
+        StringBuilder sig = new StringBuilder();
+        for (float[] st : params.erase) sig.append(eraseKey(st)).append(';');
+        final String want = sig.toString();
+        if (want.equals(eraseShown)) return;
+        eraseShown = want;
+        final List<float[]> strokes = new ArrayList<float[]>(params.erase);
+        final boolean need = !strokes.isEmpty() && patches(params).size() < strokes.size();
+        Runnable work = new Runnable() {
+            public void run() {
+                Eraser.Source src = Eraser.of(full);
+                final List<Eraser.Patch> ps = new ArrayList<Eraser.Patch>();
+                for (float[] st : strokes) {
+                    try { ps.add(Eraser.make(a, src, st, eraseKey(st))); }
+                    catch (Throwable t) { android.util.Log.w("AlphaLink", "erase", t); }
+                }
+                Bitmap made = null;
+                try { made = Eraser.preview(basePreview, engine.sourceWidth(), engine.sourceHeight(), ps); }
+                catch (Throwable t) { android.util.Log.w("AlphaLink", "erase preview", t); }
+                final Bitmap shown = made;
+                ui.post(new Runnable() {
+                    public void run() {
+                        erasing = Math.max(0, erasing - 1);
+                        if (shown == null) { a.toast("Couldn't show what's erased"); return; }
+                        if (ps.size() < strokes.size()) a.toast("Couldn't fill in all of it. Undo last and try a smaller stroke");
+                        if (!want.equals(eraseShown)) return; // changed again meanwhile: that run shows it
+                        engine.replacePreview(shown);
+                        stroke.clear();
+                        strokeView.invalidate();
+                        if (gl != null) gl.requestRender();
+                        if (tab.equals("Erase")) refresh();
+                    }
+                });
+            }
+        };
+        erasing++;
+        if (need) {
+            final Runnable w = work;
+            withModels(new String[] { Ai.ERASE }, "Filling in what you painted over", w);
+        } else new Thread(work, "erase").start();
+    }
+
+    // ---------------------------------------------------------------- depth: lens blur and fog
+
+    private List<Knob> depthKnobs() {
+        List<Knob> k = new ArrayList<Knob>();
+        k.add(new Knob("Lens blur", 0, 1, 0, "%", new Get() { public float get() { return params.lensBlur; } public void set(float v) { params.lensBlur = v; } }));
+        k.add(new Knob("Focus", 0, 1, 0.8f, "%", new Get() { public float get() { return params.focus; } public void set(float v) { params.focus = v; } }));
+        k.add(new Knob("Fog", 0, 1, 0, "%", new Get() { public float get() { return params.fog; } public void set(float v) { params.fog = v; } }));
+        return k;
+    }
+
+    private void depthPanel(LinearLayout col) {
+        needDepth();
+        note(col, depthFinding ? "Working out what's near and far in the photo" : depthMap == null ? "Lens blur and fog need to know what's near and far: the depth model works it out."
+                : "Tap the photo to choose what stays sharp.");
+        knobs(col, depthKnobs(), sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } });
+    }
+
+    /** Focus where the photo was tapped: the depth there stays sharp. */
+    private void tapFocus(float x, float y) {
+        if (depthMap == null) return;
+        float[] s = toSource(x, y);
+        if (s[0] < 0 || s[0] > 1 || s[1] < 0 || s[1] > 1) return;
+        // the nearest thing around the tap, so a tap on a thin edge doesn't focus on what's behind it
+        float best = 0;
+        for (int j = -2; j <= 2; j++)
+            for (int i = -2; i <= 2; i++) {
+                int px = Math.max(0, Math.min(mw - 1, Math.round(s[0] * mw) + i * 2)), py = Math.max(0, Math.min(mh - 1, Math.round(s[1] * mh) + j * 2));
+                best = Math.max(best, depthMap[py * mw + px]);
+            }
+        params.focus = best;
+        if (params.lensBlur == 0) params.lensBlur = 0.5f;
+        push(); remember(); refresh();
+        a.toast("Focused there");
+    }
+
+    // ---------------------------------------------------------------- larger, when saved
+
+    private void largerPanel(LinearLayout col) {
+        android.view.ViewGroup row = chipRow(col);
+        boolean cropped = params.zoom > 1.05f || !"Original".equals(params.aspect);
+        chipIn(row, "Original size", params.larger == 0, new Runnable() { public void run() { params.larger = 0; push(); remember(); refresh(); } });
+        chipIn(row, "2\u00d7 larger", params.larger == 2, new Runnable() { public void run() { params.larger = 2; push(); remember(); refresh(); } });
+        if (cropped || params.larger == 1)
+            chipIn(row, "Crop to full size", params.larger == 1, new Runnable() { public void run() { params.larger = 1; push(); remember(); refresh(); } });
+        final boolean best = "best".equals(a.store.str("upscaler"));
+        android.view.ViewGroup r2 = chipRow(col);
+        chipIn(r2, "Snapdragon \u00b7 fast", !best, new Runnable() { public void run() { a.store.setStr("upscaler", "fast"); refresh(); } });
+        chipIn(r2, "Real-ESRGAN \u00b7 cleanest", best, new Runnable() { public void run() { a.store.setStr("upscaler", "best"); refresh(); } });
+        note(col, (params.larger == 0 ? "Saved at the photo's own size. "
+                : params.larger == 2 ? "Saved twice as wide and tall, detail drawn in by AI (up to 48 MP). "
+                : "The crop saved as large as the whole photo, detail drawn in by AI. ")
+                + (best ? "Real-ESRGAN: cleanest, takes minutes." : "Snapdragon: Qualcomm's QuickSRNet, quick, keeps texture."));
     }
 
     // ---------------------------------------------------------------- masks
@@ -2148,8 +2461,163 @@ final class Editor {
         for (final EditParams.Mask m : params.masks)
             if (m.type.equals("Subject") && m.x0 >= 0 && (m.subject == null || m.subjectX != m.x0 || m.subjectY != m.y0) && segSource != null)
                 findSubject(m);
-        byte[] img = MaskPainter.paint(params, mw, mh, sky, skyW, skyH);
+        boolean depthMask = false;
+        for (EditParams.Mask m : params.masks) {
+            if (Finder.found(m.type) && m.subject == null) {
+                float[] got = foundMaps.get(m.type);
+                if (got != null) { m.subject = got; m.subjectW = segSource.getWidth(); m.subjectH = segSource.getHeight(); }
+                else findMap(m.type);
+            }
+            depthMask |= m.type.equals("Depth");
+        }
+        if (depthMask) needDepth();
+        byte[] img = MaskPainter.paint(params, mw, mh, sky, skyW, skyH, depthMap, mw, mh);
         engine.setMask(img, mw, mh, tab.equals("Masks") && showMaskOverlay ? activeMask : -1);
+    }
+
+    // ---------------------------------------------------------------- found by the models
+
+    private Finder finder;
+    private final java.util.Map<String, float[]> foundMaps = new java.util.HashMap<String, float[]>();
+    private final java.util.Set<String> finding2 = new java.util.HashSet<String>();
+    private float[] depthMap; // over mw x mh, 1 nearest, edges snapped; null until found
+    private float[] depth518;
+    private boolean depthFinding;
+
+    /** The models' view of this photo, made once (off the main thread). */
+    private synchronized Finder finder() {
+        if (finder == null) {
+            Bitmap s = linear ? display(segSource) : segSource, b = linear ? display(aiBig) : aiBig;
+            finder = new Finder(a, s, b, p.id.replaceAll("[^A-Za-z0-9_.-]", "_") + (linear ? "_raw" : "_jpg"));
+        }
+        return finder;
+    }
+
+    /** What a model is called when asking to download it. */
+    private static String modelName(String m) {
+        return m.equals(Ai.DEPTH) ? "depth" : m.equals(Ai.ERASE) ? "erase" : m.equals(Ai.SR_BEST) ? "Real-ESRGAN" : m.equals(Ai.SR_FAST) ? "Snapdragon larger"
+                : m.equals(Ai.PARTS) ? "hair, skin and clothes" : m.equals(Ai.SKY) ? "scene" : m.equals(Ai.FACES) ? "faces" : "subject";
+    }
+
+    private boolean asking;
+
+    /**
+     * Makes sure the models are on the phone, then runs then on a background thread. Small ones
+     * download straight away; a big one (tens of MB) asks first. Download progress shows in the status.
+     */
+    private void withModels(final String[] models, final String what, final Runnable then) {
+        long big = 0;
+        final List<String> missing = new ArrayList<String>();
+        for (String m : models) if (!Ai.have(a, m)) {
+            missing.add(m);
+            if (m.equals(Ai.DEPTH) || m.equals(Ai.ERASE) || m.equals(Ai.SR_BEST)) big++;
+        }
+        final Runnable go = new Runnable() {
+            public void run() {
+                new Thread(new Runnable() {
+                    public void run() {
+                        for (final String m : missing) {
+                            final String name = modelName(m);
+                            ui.post(new Runnable() { public void run() { status.setText("Downloading the " + name + " model"); status.setVisibility(View.VISIBLE); } });
+                            String err = Ai.fetch(a, m, false, new Ai.Bytes() {
+                                public void at(final long done, final long total) {
+                                    ui.post(new Runnable() {
+                                        public void run() {
+                                            status.setText("Downloading the " + name + " model: " + MainActivity.mb(done) + (total > 0 ? " of " + MainActivity.mb(total) : ""));
+                                        }
+                                    });
+                                }
+                            });
+                            if (err != null) {
+                                final String e = err;
+                                ui.post(new Runnable() { public void run() { status.setVisibility(View.GONE); a.toast(e); finding2.clear(); depthFinding = false; erasing = 0; refresh(); } });
+                                return;
+                            }
+                        }
+                        ui.post(new Runnable() { public void run() { status.setText(what); status.setVisibility(View.VISIBLE); } });
+                        try { then.run(); }
+                        catch (final Throwable t) {
+                            android.util.Log.w("AlphaLink", what, t);
+                            ui.post(new Runnable() { public void run() { a.toast("Couldn't do it: " + t.getMessage()); } });
+                        }
+                        ui.post(new Runnable() { public void run() { if (!busyAi()) status.setVisibility(View.GONE); } });
+                    }
+                }, "ai").start();
+            }
+        };
+        if (big == 0 || asking) { go.run(); return; }
+        StringBuilder names = new StringBuilder();
+        for (String m : missing) names.append(names.length() > 0 ? " and " : "").append("the ").append(modelName(m)).append(" model (about ").append(DownloadsPage.sizeOf(m)).append(")");
+        asking = true;
+        Page.ask(a, "Download " + (missing.size() == 1 ? "a model" : "models") + "?", "This needs " + names + ", downloaded once and then used offline. A Wi-Fi with internet is best. Settings, Downloads removes it again.",
+                "Download", false, new Runnable() { public void run() { asking = false; go.run(); } },
+                "Not now", new Runnable() { public void run() { asking = false; finding2.clear(); depthFinding = false; erasing = 0; stroke.clear(); strokeView.invalidate(); refresh(); } });
+    }
+
+    private boolean busyAi() { return !finding2.isEmpty() || depthFinding || erasing > 0; }
+
+    private static String findingText(String type) {
+        return type.equals("Eyes") ? "Finding the eyes" : type.equals("Hair") || type.equals("Skin") || type.equals("Face") || type.equals("Clothes")
+                ? "Finding " + type.toLowerCase(Locale.US) + (type.equals("Face") ? "s" : "") : "Finding " + label(type).toLowerCase(Locale.US);
+    }
+
+    /** A found mask's map: the models look once, then every mask of that kind uses it. */
+    private void findMap(final String type) {
+        if (segSource == null || finding2.contains(type)) return;
+        finding2.add(type);
+        withModels(Finder.needs(type), findingText(type), new Runnable() {
+            public void run() {
+                float[] got = null;
+                try { got = finder().map(type); } catch (Throwable t) { android.util.Log.w("AlphaLink", "find " + type, t); }
+                final float[] r = got != null ? got : new float[segSource.getWidth() * segSource.getHeight()];
+                final boolean none = got == null;
+                ui.post(new Runnable() {
+                    public void run() {
+                        finding2.remove(type);
+                        foundMaps.put(type, r);
+                        if (none) a.toast("No " + label(type).toLowerCase(Locale.US) + " found in this photo. Brush: add paints it in");
+                        if (d == null || !d.isShowing()) return;
+                        repaintMasks(); push(); refresh();
+                    }
+                });
+            }
+        });
+    }
+
+    /** The depth map, found once (downloads the model the first time, asking), for masks and lens blur. */
+    private void needDepth() {
+        if (depthMap != null || depthFinding || segSource == null) return;
+        depthFinding = true;
+        withModels(new String[] { Ai.DEPTH }, "Working out what's near and far", new Runnable() {
+            public void run() {
+                float[] d518 = null, dm = null;
+                byte[] tex = null;
+                float[] fog = null;
+                try {
+                    d518 = finder().depth();
+                    Bitmap g = Bitmap.createScaledBitmap(linear ? display(aiBig) : aiBig, mw, mh, true);
+                    int[] gp = segPixels(g);
+                    g.recycle();
+                    dm = Finder.depthOver(d518, MaskPainter.gray(gp), mw, mh);
+                    tex = new byte[dm.length];
+                    for (int i = 0; i < dm.length; i++) tex[i] = (byte) Math.round(Math.max(0, Math.min(1, dm[i])) * 255);
+                    fog = Finder.fogColour(gp, mw, mh, d518);
+                } catch (Throwable t) { android.util.Log.w("AlphaLink", "depth", t); }
+                final float[] r518 = d518, rm = dm, rf = fog;
+                final byte[] rt = tex;
+                ui.post(new Runnable() {
+                    public void run() {
+                        depthFinding = false;
+                        if (rm == null) { a.toast("Couldn't work out the depth of this photo"); return; }
+                        depth518 = r518;
+                        depthMap = rm;
+                        engine.setDepth(rt, mw, mh, rf);
+                        if (d == null || !d.isShowing()) return;
+                        repaintMasks(); push(); refresh();
+                    }
+                });
+            }
+        });
     }
 
     /** The photo's ~640 px copy as display pixels, for the models and for snapping masks to edges. */
@@ -2242,7 +2710,7 @@ final class Editor {
     }
 
     /** A linear copy brightened to look about right, for the models. */
-    private static Bitmap display(Bitmap b) {
+    static Bitmap display(Bitmap b) {
         int w = b.getWidth(), h = b.getHeight();
         int[] px = new int[w * h];
         b.getPixels(px, 0, w, 0, 0, w, h);
@@ -2255,70 +2723,84 @@ final class Editor {
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
     }
 
+    private String maskGroup = "Light"; // which of the mask's settings show: Light, Colour, Detail or Shape
+
     private void masksPanel(LinearLayout col) {
-        LinearLayout row = chipRow(col);
+        android.view.ViewGroup row = chipRow(col);
         for (int i = 0; i < params.masks.size(); i++) {
             final int k = i;
             chipIn(row, (i + 1) + ". " + label(params.masks.get(i).type), activeMask == i, new Runnable() { public void run() { activeMask = k; touchUp = 0; repaintMasks(); push(); refresh(); } });
         }
         if (params.masks.isEmpty()) {
-            final String[] types = { "Subject", "Brush", "Linear", "Radial", "Sky" };
+            final String[] types = { "Subject", "Sky", "People", "Brush", "Linear", "Radial" };
             for (final String ty : types) chipIn(row, "+ " + (ty.equals("Linear") ? "Gradient" : ty), false, new Runnable() { public void run() { addMask(ty); } });
+            chipIn(row, "+ More", false, new Runnable() { public void run() { chooseMask(); } });
         } else if (params.masks.size() < 4)
-            chipIn(row, "+ Add", false, new Runnable() {
-                public void run() {
-                    final String[] types = { "Subject", "Brush", "Linear", "Radial", "Sky" };
-                    Page.choose(a, "Add a mask", new String[] { "Subject", "Brush", "Linear gradient", "Radial", "Sky" },
-                            new String[] { "Tap a person, animal or thing: it's found for you", "Paint where it applies. The S Pen's pressure sets the strength", "Fades across the photo: drag on it to place", "An oval: drag from its centre outwards", "Found from the photo itself" },
-                            new Page.Pick() {
-                                public void picked(int w) {
-                                    EditParams.Mask m = new EditParams.Mask();
-                                    m.type = types[w];
-                                    if (m.type.equals("Radial")) { m.x0 = 0.5f; m.y0 = 0.5f; m.x1 = 0.25f; m.y1 = 0.25f * mw / Math.max(1f, mh); }
-                                    if (m.type.equals("Subject")) { m.x0 = -1; m.y0 = -1; }
-                                    params.masks.add(m);
-                                    activeMask = params.masks.size() - 1;
-                                    touchUp = 0;
-                                    showMaskOverlay = true;
-                                    repaintMasks(); push(); remember(); refresh();
-                                }
-                            });
-                }
-            });
+            chipIn(row, "+ Add", false, new Runnable() { public void run() { chooseMask(); } });
         if (activeMask < 0 || activeMask >= params.masks.size()) {
-            note(col, params.masks.isEmpty() ? "Masks change one part of the photo: a sky, a face, a corner. Pick a kind to start." : "Choose a mask to change it.");
+            note(col, params.masks.isEmpty() ? "Masks change one part of the photo: the sky, people, a face. Pick one to start; More has plants, water, skin, eyes, near or far and others." : "Choose a mask to change it.");
             return;
         }
         final EditParams.Mask m = params.masks.get(activeMask);
-        LinearLayout opts = chipRow(col);
-        chipIn(opts, showMaskOverlay ? "Hide overlay" : "Show overlay", false, new Runnable() { public void run() { showMaskOverlay = !showMaskOverlay; repaintMasks(); push(); refresh(); } });
+        chipIn(row, "Delete " + (activeMask + 1), false, new Runnable() { // beside the masks: one line less below
+            public void run() { params.masks.remove(m); activeMask = -1; repaintMasks(); push(); remember(); refresh(); }
+        });
+        // what to do with the mask, on one line of short chips
+        android.view.ViewGroup opts = chipRow(col);
+        chipIn(opts, "Overlay", showMaskOverlay, new Runnable() { public void run() { showMaskOverlay = !showMaskOverlay; repaintMasks(); push(); refresh(); } });
         chipIn(opts, "Invert", m.invert, new Runnable() { public void run() { m.invert = !m.invert; repaintMasks(); push(); remember(); refresh(); } });
         if (m.type.equals("Brush")) {
             chipIn(opts, "Erase", erase, new Runnable() { public void run() { erase = !erase; refresh(); } });
             chipIn(opts, "Clear", false, new Runnable() { public void run() { m.dabs = new float[0]; repaintMasks(); push(); remember(); } });
         } else { // touch up what was found or drawn: paint parts in or out
-            chipIn(opts, "Brush: add", touchUp == 1, new Runnable() { public void run() { touchUp = touchUp == 1 ? 0 : 1; showMaskOverlay = true; repaintMasks(); push(); refresh(); } });
-            chipIn(opts, "Brush: remove", touchUp == -1, new Runnable() { public void run() { touchUp = touchUp == -1 ? 0 : -1; showMaskOverlay = true; repaintMasks(); push(); refresh(); } });
-            if (m.dabs.length > 0)
-                chipIn(opts, "Undo brush", false, new Runnable() { public void run() { m.dabs = new float[0]; repaintMasks(); push(); remember(); refresh(); } });
+            chipIn(opts, "Brush +", touchUp == 1, new Runnable() { public void run() { touchUp = touchUp == 1 ? 0 : 1; showMaskOverlay = true; if (touchUp != 0) maskGroup = "Shape"; repaintMasks(); push(); refresh(); } });
+            chipIn(opts, "Brush \u2212", touchUp == -1, new Runnable() { public void run() { touchUp = touchUp == -1 ? 0 : -1; showMaskOverlay = true; if (touchUp != 0) maskGroup = "Shape"; repaintMasks(); push(); refresh(); } });
         }
-        chipIn(opts, "Delete", false, new Runnable() {
-            public void run() { params.masks.remove(m); activeMask = -1; repaintMasks(); push(); remember(); refresh(); }
-        });
+        boolean looking = finding2.contains(m.type) || (m.type.equals("Depth") && depthFinding);
         note(col, touchUp == 1 ? "Paint over parts the mask missed." : touchUp == -1 ? "Paint over parts that shouldn't be in the mask."
-                : m.type.equals("Subject") ? (m.x0 < 0 ? "Tap the person, animal or thing to change." : "Tap something else to choose it instead. Invert changes everything but it. Brush: add or remove fixes the edges.") : m.type.equals("Brush") ? "Paint on the photo." : m.type.equals("Linear") ? "Drag on the photo from where it's full to where it ends." : m.type.equals("Radial") ? "Drag from the centre of the oval outwards." : skyFinding ? "Finding the sky and its clouds" : "The sky and its clouds, found from the photo. Brush: add or remove fixes what it missed.");
+                : looking ? findingText(m.type) + "\u2026"
+                : m.type.equals("Subject") && m.x0 < 0 ? "Tap the person, animal or thing to change."
+                : m.type.equals("Subject") ? "Tap something else to choose it instead."
+                : m.type.equals("Brush") ? "Paint on the photo."
+                : m.type.equals("Linear") ? "Drag on the photo from where it's full to where it ends."
+                : m.type.equals("Radial") ? "Drag from the centre of the oval outwards."
+                : m.type.equals("Sky") && skyFinding ? "Finding the sky and its clouds\u2026"
+                : m.type.equals("Depth") ? "What's near, out to Reach in Shape. Invert for what's far."
+                : label(m.type) + ", found in the photo. Brush + and Brush \u2212 fix what it missed.");
+        // its settings in groups, a few chips at a time, over one slider
+        List<Knob> shape = new ArrayList<Knob>();
         if (m.type.equals("Brush") || touchUp != 0)
-            slider(col, "Brush size", 0.01f, 0.2f, 0.05f, "%", new Get() { public float get() { return brushSize; } public void set(float v) { brushSize = v; } });
-        if (m.type.equals("Radial") || m.type.equals("Linear"))
-            slider(col, "Feather", 0.05f, 1, 0.5f, "%", new Get() { public float get() { return m.feather; } public void set(float v) { m.feather = v; repaintMasks(); } });
-        slider(col, "Exposure", -2, 2, 0, "ev", new Get() { public float get() { return m.exposure; } public void set(float v) { m.exposure = v; } });
-        slider(col, "Contrast", -1, 1, 0, "%", new Get() { public float get() { return m.contrast; } public void set(float v) { m.contrast = v; } });
-        slider(col, "Highlights", -1, 1, 0, "%", new Get() { public float get() { return m.highlights; } public void set(float v) { m.highlights = v; } });
-        slider(col, "Shadows", -1, 1, 0, "%", new Get() { public float get() { return m.shadows; } public void set(float v) { m.shadows = v; } });
-        slider(col, "Temperature", -1, 1, 0, "%", new Get() { public float get() { return m.temp; } public void set(float v) { m.temp = v; } });
-        slider(col, "Tint", -1, 1, 0, "%", new Get() { public float get() { return m.tint; } public void set(float v) { m.tint = v; } });
-        slider(col, "Saturation", -1, 1, 0, "%", new Get() { public float get() { return m.saturation; } public void set(float v) { m.saturation = v; } });
-        slider(col, "Clarity", -1, 1, 0, "%", new Get() { public float get() { return m.clarity; } public void set(float v) { m.clarity = v; } });
+            shape.add(new Knob("Brush size", 0.01f, 0.2f, 0.05f, "%", new Get() { public float get() { return brushSize; } public void set(float v) { brushSize = v; } }));
+        if (m.type.equals("Depth"))
+            shape.add(new Knob("Reach", 0, 1, 0.35f, "%", new Get() { public float get() { return m.x0; } public void set(float v) { m.x0 = v; repaintMasks(); } }));
+        if (m.type.equals("Radial") || m.type.equals("Linear") || m.type.equals("Depth"))
+            shape.add(new Knob("Feather", 0.05f, 1, 0.5f, "%", new Get() { public float get() { return m.feather; } public void set(float v) { m.feather = v; repaintMasks(); } }));
+        List<String> groups = new ArrayList<String>(java.util.Arrays.asList("Light", "Colour", "Detail"));
+        if (!shape.isEmpty()) groups.add("Shape");
+        if (!groups.contains(maskGroup)) maskGroup = "Light";
+        android.view.ViewGroup seg = chipRow(col);
+        for (final String g : groups) chipIn(seg, g, g.equals(maskGroup), new Runnable() { public void run() { maskGroup = g; sub = ""; refresh(); } });
+        List<Knob> ks = maskGroup.equals("Shape") ? shape : maskKnobs(m, maskGroup);
+        knobs(col, ks, sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } });
+    }
+
+    /** A mask's settings in one group (also what a drag on the photo changes for a found mask). */
+    private List<Knob> maskKnobs(final EditParams.Mask m, String group) {
+        List<Knob> k = new ArrayList<Knob>();
+        if (group.equals("Light")) {
+            k.add(new Knob("Exposure", -2, 2, 0, "ev", new Get() { public float get() { return m.exposure; } public void set(float v) { m.exposure = v; } }));
+            k.add(new Knob("Contrast", -1, 1, 0, "%", new Get() { public float get() { return m.contrast; } public void set(float v) { m.contrast = v; } }));
+            k.add(new Knob("Highlights", -1, 1, 0, "%", new Get() { public float get() { return m.highlights; } public void set(float v) { m.highlights = v; } }));
+            k.add(new Knob("Shadows", -1, 1, 0, "%", new Get() { public float get() { return m.shadows; } public void set(float v) { m.shadows = v; } }));
+        } else if (group.equals("Colour")) {
+            k.add(new Knob("Temperature", -1, 1, 0, "%", new Get() { public float get() { return m.temp; } public void set(float v) { m.temp = v; } }));
+            k.add(new Knob("Tint", -1, 1, 0, "%", new Get() { public float get() { return m.tint; } public void set(float v) { m.tint = v; } }));
+            k.add(new Knob("Saturation", -1, 1, 0, "%", new Get() { public float get() { return m.saturation; } public void set(float v) { m.saturation = v; } }));
+        } else {
+            k.add(new Knob("Clarity", -1, 1, 0, "%", new Get() { public float get() { return m.clarity; } public void set(float v) { m.clarity = v; } }));
+            k.add(new Knob("Smooth skin", 0, 1, 0, "%", new Get() { public float get() { return m.smooth; } public void set(float v) { m.smooth = v; } }));
+        }
+        return k;
     }
 
     private void addMask(String type) {
@@ -2326,6 +2808,13 @@ final class Editor {
         m.type = type;
         if (m.type.equals("Radial")) { m.x0 = 0.5f; m.y0 = 0.5f; m.x1 = 0.25f; m.y1 = 0.25f * mw / Math.max(1f, mh); }
         if (m.type.equals("Subject")) { m.x0 = -1; m.y0 = -1; }
+        // a start that shows what each is for; every setting stays adjustable
+        if (m.type.equals("Skin")) m.smooth = 0.5f;
+        if (m.type.equals("Eyes")) { m.exposure = 0.3f; m.saturation = -0.3f; m.clarity = 0.15f; }
+        if (m.type.equals("Face")) m.exposure = 0.25f;
+        if (m.type.equals("Depth")) { m.x0 = 0.35f; m.feather = 0.4f; }
+        maskGroup = m.type.equals("Skin") ? "Detail" : "Light";
+        sub = m.type.equals("Skin") ? "Smooth skin" : "";
         params.masks.add(m);
         activeMask = params.masks.size() - 1;
         touchUp = 0;
@@ -2333,11 +2822,26 @@ final class Editor {
         repaintMasks(); push(); remember(); refresh();
     }
 
+    private static final String[] MASK_TYPES = { "Subject", "Sky", "People", "Face", "Skin", "Eyes", "Hair", "Clothes",
+            "Plants", "Water", "Buildings", "Mountains", "Road", "Ground", "Depth", "Brush", "Linear", "Radial" };
+    private static final String[] MASK_SUBS = { "Tap a person, animal or thing: it's found for you", "The sky and its clouds", "Everyone in the photo",
+            "Faces only, to light them", "Skin of faces and bodies. Starts smoothed", "Eyes. Start brighter and whiter", "Everyone's hair", "What people wear",
+            "Trees, grass and plants", "Sea, lakes and rivers", "Buildings and houses", "Mountains and hills", "Roads and pavements", "Earth, fields and floors",
+            "What's near, as far out as you choose. Invert for what's far", "Paint where it applies. The S Pen's pressure sets the strength",
+            "Fades across the photo: drag on it to place", "An oval: drag from its centre outwards" };
+
+    /** Every kind of mask, as a list to pick from. */
+    private void chooseMask() {
+        String[] labels = new String[MASK_TYPES.length];
+        for (int i = 0; i < labels.length; i++) labels[i] = MASK_TYPES[i].equals("Linear") ? "Linear gradient" : label(MASK_TYPES[i]);
+        Page.choose(a, "Add a mask", labels, MASK_SUBS, new Page.Pick() { public void picked(int w) { addMask(MASK_TYPES[w]); } });
+    }
+
     /** The photo's own surface, for the screen capture. */
     View surface() { return gl; }
 
     private static String label(String type) {
-        return type.equals("Linear") ? "Linear" : type;
+        return type.equals("Linear") ? "Linear" : type.equals("Depth") ? "Near or far" : type;
     }
 
     /** A point on screen to the photo as stored (0..1), through crop and turns. */
@@ -2365,7 +2869,7 @@ final class Editor {
         if (!tab.equals("Masks") || activeMask < 0 || activeMask >= params.masks.size()) return false;
         EditParams.Mask m = params.masks.get(activeMask);
         boolean painting = m.type.equals("Brush") || touchUp != 0;
-        if (m.type.equals("Sky") && !painting) return false;
+        if ((m.type.equals("Sky") || m.type.equals("Depth") || Finder.found(m.type)) && !painting) return false;
         float[] s = toSource(e.getX(), e.getY());
         int act = e.getActionMasked();
         if (m.type.equals("Subject") && !painting) {

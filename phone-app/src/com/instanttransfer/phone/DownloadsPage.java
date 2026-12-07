@@ -15,8 +15,19 @@ final class DownloadsPage extends Page {
     private static final String[][] MODELS = {
             { Ai.FACES, "Faces and eyes", "Finds closed eyes when checking shots", "4 MB" },
             { Ai.SUBJECT, "Subject", "Selects what you tap in the editor, cuts out stickers", "6 MB" },
-            { Ai.SKY, "Sky", "Finds the sky and its clouds for the Sky mask", "4 MB" },
+            { Ai.SKY, "Sky and scene", "Finds the sky, people, plants, water, buildings and more for masks", "4 MB" },
+            { Ai.PARTS, "Hair, skin and clothes", "Finds hair, skin, faces and clothes for masks", "16 MB" },
+            { Ai.DEPTH, "Depth", "How near each part of a photo is: lens blur, fog, near or far masks", "95 MB" },
+            { Ai.ERASE, "Erase", "Fills in what you paint over in the editor's Erase", "170 MB" },
+            { Ai.SR_FAST, "Larger: Snapdragon", "Qualcomm's QuickSRNet. Makes photos larger fast, keeps texture", "2 MB" },
+            { Ai.SR_BEST, "Larger: Real-ESRGAN", "Makes photos larger, cleanest, slower", "62 MB" },
     };
+
+    /** Rough download size of a model, for asking before a big one. */
+    static String sizeOf(String model) {
+        for (String[] m : MODELS) if (m[0].equals(model)) return m[3];
+        return "";
+    }
 
     private volatile String busy;
     /** model to "update available" / "up to date" / "couldn't check", after a check */

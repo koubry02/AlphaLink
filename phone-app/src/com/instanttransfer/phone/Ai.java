@@ -30,9 +30,15 @@ import java.util.zip.ZipInputStream;
  * - Subject: tap on a thing, get its mask (MediaPipe interactive segmenter, "magic touch").
  * - Faces and eyes: face detector plus face landmarks; eyes count as closed from how open the
  *   lids are (upper to lower lid against the eye's width).
- * - Sky: DeepLabV3+ (MobileNetEdgeTPUV2-XS) trained on ADE20K, from TensorFlow Models' EdgeTPU
- *   vision project (Apache 2.0), int8, as mirrored by NXP. Labels every pixel; class 3 is sky,
- *   clouds included.
+ * - Sky and the scene: DeepLabV3+ (MobileNetEdgeTPUV2-XS) trained on ADE20K, from TensorFlow
+ *   Models' EdgeTPU vision project (Apache 2.0), int8, as mirrored by NXP. Labels every pixel with
+ *   one of 31 kinds of thing (sky, tree, road, person, water...), or 0 for none of them.
+ * - Hair, skin, face and clothes: MediaPipe's multiclass selfie segmenter (Apache 2.0).
+ * - Depth: Depth Anything V2 (small, MIT), as exported by Qualcomm AI Hub.
+ * - Erase: LaMa with dilated convolutions (Apache 2.0), as exported by Qualcomm AI Hub.
+ * - Larger: Real-ESRGAN x4plus (BSD-3) and Qualcomm's QuickSRNet large (BSD-3), from Qualcomm AI Hub.
+ *
+ * The big ones run on the phone's GPU when it can (LiteRT's GPU delegate), else on the CPU.
  */
 final class Ai {
     private Ai() {}
@@ -41,6 +47,14 @@ final class Ai {
     static final String SUBJECT = "magic_touch.tflite";
     static final String FACES = "face_landmarker.task";
     static final String SKY = "sky_ade20k.tflite";
+    static final String PARTS = "selfie_multiclass_256x256.tflite";
+    static final String DEPTH = "depth_anything_v2.tflite";
+    static final String ERASE = "lama_dilated.tflite";
+    static final String SR_FAST = "quicksrnetlarge.tflite";
+    static final String SR_BEST = "real_esrgan_x4plus.tflite";
+    /** Qualcomm AI Hub's exports, a zip per model, pinned to one release. */
+    private static final String HUB = "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/";
+    private static final String HUB_RELEASE = "v0.68.0";
     private static final String SKY_URL = "https://huggingface.co/nxp/deeplabv3-ade20k-imx/resolve/d3f9d37a424a7f9da97d4bc14a07165fe82271b3/"
             + "assets/quantized_tflite_model/deeplabv3plus_mobilenet_edgetpuv2_xs_fused_quant.tflite";
 
@@ -60,7 +74,16 @@ final class Ai {
     /** Downloads a model (about 6 MB for the subject, 4 MB for faces). Blocks; null when done. */
     static String fetch(Context c, String model) { return fetch(c, model, false); }
 
+    /** Models that come from Qualcomm AI Hub, as a zip. */
+    static boolean fromHub(String model) {
+        return model.equals(DEPTH) || model.equals(ERASE) || model.equals(SR_FAST) || model.equals(SR_BEST);
+    }
+
+    private static String hubId(String model) { return model.replace(".tflite", ""); }
+
     static String url(String model) {
+        if (fromHub(model)) return HUB + hubId(model) + "/releases/" + HUB_RELEASE + "/" + hubId(model) + "-tflite-float.zip";
+        if (model.equals(PARTS)) return BASE + "image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite";
         return model.equals(SUBJECT) ? BASE + "interactive_segmenter/magic_touch/float32/latest/magic_touch.tflite"
                 : model.equals(SKY) ? SKY_URL
                 : BASE + "face_landmarker/face_landmarker/float16/latest/face_landmarker.task";
@@ -88,8 +111,8 @@ final class Ai {
 
     /** Lets go of the loaded models (they reload on next use). */
     static synchronized void release() {
-        for (Interpreter i : new Interpreter[] { subject, detector, landmarks, skyNet }) if (i != null) try { i.close(); } catch (Throwable ignored) {}
-        subject = detector = landmarks = skyNet = null;
+        for (Interpreter i : new Interpreter[] { subject, detector, landmarks, skyNet, partsNet }) if (i != null) try { i.close(); } catch (Throwable ignored) {}
+        subject = detector = landmarks = skyNet = partsNet = null;
     }
 
     /** What the download server says the model is now (size and date), or null if it can't be asked. */
@@ -112,7 +135,12 @@ final class Ai {
     }
 
     /** Downloads a model; again even if it's there when force (an update). Blocks; null when done. */
-    static String fetch(Context c, String model, boolean force) {
+    static String fetch(Context c, String model, boolean force) { return fetch(c, model, force, null); }
+
+    /** How a download is going, in bytes (total 0 when the server doesn't say). */
+    interface Bytes { void at(long done, long total); }
+
+    static String fetch(Context c, String model, boolean force, Bytes progress) {
         if (!force && have(c, model)) return null;
         String url = url(model);
         File part = new File(dir(c), model + ".part");
@@ -122,13 +150,19 @@ final class Ai {
             HttpURLConnection h = Updates.open(c, url); // through mobile data or an internet Wi-Fi, not the camera's
             h.setConnectTimeout(15000);
             h.setReadTimeout(30000);
+            if (h.getResponseCode() != 200) throw new java.io.IOException("server said " + h.getResponseCode());
             String version = h.getHeaderField("Content-Length") + "/" + h.getHeaderField("Last-Modified");
             InputStream in = h.getInputStream();
             FileOutputStream o = new FileOutputStream(part);
+            long total = h.getContentLength(), done = 0, told = 0;
             try {
                 byte[] b = new byte[65536];
                 int n;
-                while ((n = in.read(b)) > 0) o.write(b, 0, n);
+                while ((n = in.read(b)) > 0) {
+                    o.write(b, 0, n);
+                    done += n;
+                    if (progress != null && done - told > 1 << 20) { told = done; progress.at(done, Math.max(0, total)); }
+                }
             } finally {
                 o.close();
                 in.close();
@@ -136,6 +170,11 @@ final class Ai {
             synchronized (Ai.class) { release(); } // an update replaces files a loaded model may use
             if (model.equals(FACES)) { // a .task is a zip of the models it uses
                 unzip(part, dir(c), "face_detector.tflite", "face_landmarks_detector.tflite");
+                part.delete();
+            } else if (fromHub(model)) { // the model is one file in the zip, in a folder
+                java.util.Map<String, File> m = new java.util.HashMap<String, File>();
+                m.put(hubId(model) + "-tflite-float/" + model, new File(dir(c), model));
+                unzip(part, m);
                 part.delete();
             } else {
                 part.renameTo(new File(dir(c), model));
@@ -155,7 +194,13 @@ final class Ai {
      * have bytes before the first entry, which the stream reader (and Android's ZipFile) refuse.
      */
     static void unzip(File zip, File into, String... names) throws java.io.IOException {
-        java.util.Set<String> want = new java.util.HashSet<String>(java.util.Arrays.asList(names));
+        java.util.Map<String, File> want = new java.util.HashMap<String, File>();
+        for (String n : names) want.put(n, new File(into, n));
+        unzip(zip, want);
+    }
+
+    /** Takes the named entries out of a zip, each to its file. */
+    static void unzip(File zip, java.util.Map<String, File> want) throws java.io.IOException {
         final java.io.RandomAccessFile f = new java.io.RandomAccessFile(zip, "r");
         try {
             long len = f.length();
@@ -184,14 +229,15 @@ final class Ai {
                 long off = d.getInt(p + 42) & 0xFFFFFFFFL;
                 String name = new String(cd, p + 46, nl, "UTF-8");
                 p += 46 + nl + el + cl;
-                if (!want.contains(name)) continue;
+                File dest = want.get(name);
+                if (dest == null) continue;
                 byte[] lh = new byte[30];
                 f.seek(off);
                 f.readFully(lh);
                 java.nio.ByteBuffer l = java.nio.ByteBuffer.wrap(lh).order(java.nio.ByteOrder.LITTLE_ENDIAN);
                 if (l.getInt(0) != 0x04034b50) throw new java.io.IOException("bad entry " + name);
                 long data = off + 30 + (l.getShort(26) & 0xFFFF) + (l.getShort(28) & 0xFFFF);
-                File tmp = new File(into, name + ".tmp");
+                File tmp = new File(dest.getPath() + ".tmp");
                 FileOutputStream out = new FileOutputStream(tmp);
                 try {
                     f.seek(data);
@@ -213,14 +259,14 @@ final class Ai {
                 } finally {
                     out.close();
                 }
-                if (!tmp.renameTo(new File(into, name))) throw new java.io.IOException("couldn't keep " + name);
+                if (!tmp.renameTo(dest)) throw new java.io.IOException("couldn't keep " + name);
             }
         } finally {
             f.close();
         }
     }
 
-    private static Interpreter subject, detector, landmarks, skyNet;
+    private static Interpreter subject, detector, landmarks, skyNet, partsNet;
 
     private static Interpreter open(Context c, String file) {
         Interpreter.Options o = new Interpreter.Options();
@@ -263,6 +309,34 @@ final class Ai {
      * trained), 1 for sky and clouds, else 0.
      */
     static synchronized float[] sky(Context c, Bitmap pic) {
+        byte[] k = scene(c, pic);
+        float[] m = new float[k.length];
+        for (int i = 0; i < k.length; i++) m[i] = k[i] == 3 ? 1f : 0f;
+        return m;
+    }
+
+    /** Pixels kept by the Select masks: which of the scene model's kinds make each one. */
+    static final String[] KINDS = { "People", "Plants", "Water", "Buildings", "Mountains", "Road", "Ground" };
+    static int[] classesOf(String kind) {
+        // 1 wall, 2 building, 3 sky, 4 floor, 5 tree, 6 ceiling, 7 road, 8 bed, 9 window, 10 grass, 11 cabinet,
+        // 12 sidewalk, 13 person, 14 earth, 15 door, 16 table, 17 mountain, 18 plant, 19 curtain, 20 chair,
+        // 21 car, 22 water, 23 painting, 24 sofa, 25 shelf, 26 house, 27 sea, 28 mirror, 29 rug, 30 field, 31 armchair
+        if (kind.equals("People")) return new int[] { 13 };
+        if (kind.equals("Plants")) return new int[] { 5, 10, 18 };
+        if (kind.equals("Water")) return new int[] { 22, 27 };
+        if (kind.equals("Buildings")) return new int[] { 2, 26 };
+        if (kind.equals("Mountains")) return new int[] { 17 };
+        if (kind.equals("Road")) return new int[] { 7, 12 };
+        if (kind.equals("Ground")) return new int[] { 4, 14, 29, 30 };
+        if (kind.equals("Sky")) return new int[] { 3 };
+        return new int[0];
+    }
+
+    /**
+     * What each pixel is: a 512 x 512 map over the picture (squeezed to a square, as the model
+     * was trained) of the scene model's kinds, 0 for none of them.
+     */
+    static synchronized byte[] scene(Context c, Bitmap pic) {
         if (skyNet == null) skyNet = open(c, SKY);
         int n = 512;
         Bitmap s = Bitmap.createScaledBitmap(pic, n, n, true);
@@ -281,9 +355,262 @@ final class Ai {
         in.rewind();
         float[][][] out = new float[1][n][n];
         skyNet.run(in, out);
-        float[] m = new float[n * n];
-        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) m[y * n + x] = Math.round(out[0][y][x]) == 3 ? 1f : 0f;
+        byte[] m = new byte[n * n];
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) m[y * n + x] = (byte) Math.max(0, Math.min(31, Math.round(out[0][y][x])));
         return m;
+    }
+
+    // ---------------------------------------------------------------- hair, skin, face, clothes
+
+    /**
+     * The parts of the people in a 256 x 256 picture: for background, hair, body skin, face skin,
+     * clothes and other things they wear, how likely each pixel is it (0..1, summing to 1).
+     */
+    static synchronized float[][] parts(Context c, Bitmap pic256) {
+        if (partsNet == null) partsNet = open(c, PARTS);
+        int n = 256;
+        FloatBuffer in = rgb(pic256, 0f, 1f);
+        float[][][][] out = new float[1][n][n][6];
+        partsNet.run(in, out);
+        float[][] p = new float[6][n * n];
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++) {
+                float[] v = out[0][y][x];
+                float mx = v[0];
+                for (int k = 1; k < 6; k++) mx = Math.max(mx, v[k]);
+                float sum = 0;
+                for (int k = 0; k < 6; k++) sum += (float) Math.exp(v[k] - mx);
+                for (int k = 0; k < 6; k++) p[k][y * n + x] = (float) Math.exp(v[k] - mx) / sum;
+            }
+        return p;
+    }
+
+    // ---------------------------------------------------------------- the big models: GPU when it can
+
+    /** A model opened for one job, on the GPU when the phone's can run it. Close it after. */
+    static final class Net implements java.io.Closeable {
+        final Interpreter i;
+        final Object gpu; // the GPU delegate, or null on the CPU
+        final String model;
+        Net(Interpreter i, Object gpu, String model) { this.i = i; this.gpu = gpu; this.model = model; }
+        public void close() {
+            try { i.close(); } catch (Throwable ignored) {}
+            if (gpu != null) try { ((org.tensorflow.lite.gpu.GpuDelegate) gpu).close(); } catch (Throwable ignored) {}
+        }
+        boolean onGpu() { return gpu != null; }
+    }
+
+    private static Interpreter.Options cpu() {
+        Interpreter.Options o = new Interpreter.Options();
+        o.setNumThreads(Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())));
+        return o;
+    }
+
+    /** Opens a downloaded model for a job: GPU first, unless it failed on this phone before; else CPU. */
+    static Net openNet(Context c, String model, boolean gpuFirst) {
+        File f = new File(dir(c), model);
+        android.content.SharedPreferences sp = c.getSharedPreferences("alphalink", 0);
+        if (gpuFirst && !sp.getBoolean("gpuBad:" + model, false)) {
+            org.tensorflow.lite.gpu.CompatibilityList cl = null;
+            org.tensorflow.lite.gpu.GpuDelegate g = null;
+            try {
+                cl = new org.tensorflow.lite.gpu.CompatibilityList();
+                if (cl.isDelegateSupportedOnThisDevice()) {
+                    org.tensorflow.lite.gpu.GpuDelegate.Options go = cl.getBestOptionsForThisDevice();
+                    go.setPrecisionLossAllowed(true);
+                    go.setInferencePreference(org.tensorflow.lite.gpu.GpuDelegateFactory.Options.INFERENCE_PREFERENCE_SUSTAINED_SPEED);
+                    File cache = new File(c.getCacheDir(), "gpu");
+                    cache.mkdirs();
+                    go.setSerializationParams(cache.getPath(), model.replace('.', '_') + "_" + f.length());
+                    g = new org.tensorflow.lite.gpu.GpuDelegate(go);
+                    Interpreter.Options o = new Interpreter.Options();
+                    o.addDelegate(g);
+                    return new Net(new Interpreter(f, o), g, model);
+                }
+            } catch (Throwable t) {
+                android.util.Log.w("AlphaLink", "GPU for " + model, t);
+                if (g != null) try { g.close(); } catch (Throwable ignored) {}
+                sp.edit().putBoolean("gpuBad:" + model, true).apply();
+            } finally {
+                if (cl != null) try { cl.close(); } catch (Throwable ignored) {}
+            }
+        }
+        return new Net(new Interpreter(f, cpu()), null, model);
+    }
+
+    /** The GPU gave nonsense for this model: CPU from now on. */
+    static void gpuFailed(Context c, String model) {
+        c.getSharedPreferences("alphalink", 0).edit().putBoolean("gpuBad:" + model, true).apply();
+    }
+
+    private static boolean sane(float[] v) {
+        float lo = Float.MAX_VALUE, hi = -Float.MAX_VALUE;
+        for (float f : v) { if (f != f || Float.isInfinite(f)) return false; lo = Math.min(lo, f); hi = Math.max(hi, f); }
+        return hi - lo > 1e-6f;
+    }
+
+    // ---------------------------------------------------------------- depth
+
+    /**
+     * How near each part of the picture is: a 518 x 518 map over it (squeezed), 1 nearest and 0
+     * farthest, spread by percentiles so most photos use the whole range. Depth Anything V2 gives
+     * disparity (1 / distance, up to scale), which is what a lens's blur follows too.
+     */
+    static float[] depth(Context c, Bitmap pic) {
+        int n = 518;
+        Bitmap s = Bitmap.createScaledBitmap(pic, n, n, true);
+        FloatBuffer in = rgb(s, 0f, 1f);
+        if (s != pic) s.recycle();
+        float[] d = null;
+        for (int attempt = 0; attempt < 2 && d == null; attempt++) {
+            Net net = openNet(c, DEPTH, attempt == 0);
+            try {
+                float[][][][] out = new float[1][n][n][1];
+                in.rewind();
+                net.i.run(in, out);
+                float[] v = new float[n * n];
+                for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) v[y * n + x] = out[0][y][x][0];
+                if (sane(v)) d = v;
+                else if (net.onGpu()) gpuFailed(c, DEPTH);
+                else break;
+            } finally {
+                net.close();
+            }
+        }
+        if (d == null) throw new RuntimeException("the depth model gave nothing usable");
+        float[] sorted = d.clone();
+        java.util.Arrays.sort(sorted);
+        float lo = sorted[(int) (sorted.length * 0.01f)], hi = sorted[(int) (sorted.length * 0.995f)];
+        float k = 1f / Math.max(1e-6f, hi - lo);
+        for (int i = 0; i < d.length; i++) d[i] = Math.max(0, Math.min(1, (d[i] - lo) * k));
+        return d;
+    }
+
+    // ---------------------------------------------------------------- erase
+
+    /**
+     * Fills in where the mask is set (512 x 512, 1 to fill) from what's around it. The picture is
+     * 512 x 512; returns the filled one as ARGB pixels.
+     */
+    static int[] erase(Context c, int[] px, float[] mask) {
+        int n = 512;
+        FloatBuffer img = ByteBuffer.allocateDirect(n * n * 3 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        FloatBuffer m = ByteBuffer.allocateDirect(n * n * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        for (int i = 0; i < n * n; i++) {
+            int p = px[i];
+            boolean fill = mask[i] > 0.5f;
+            // what's under the mask isn't shown to the model, as it was trained
+            img.put(fill ? 0 : ((p >> 16) & 255) / 255f).put(fill ? 0 : ((p >> 8) & 255) / 255f).put(fill ? 0 : (p & 255) / 255f);
+            m.put(fill ? 1f : 0f);
+        }
+        int[] res = null;
+        for (int attempt = 0; attempt < 2 && res == null; attempt++) {
+            Net net = openNet(c, ERASE, attempt == 0);
+            try {
+                img.rewind();
+                m.rewind();
+                float[][][][] out = new float[1][n][n][3];
+                java.util.Map<Integer, Object> outs = new java.util.HashMap<Integer, Object>();
+                outs.put(0, out);
+                net.i.runForMultipleInputsOutputs(new Object[] { img, m }, outs);
+                float[] probe = new float[n * 3];
+                for (int x = 0; x < n; x++) for (int k = 0; k < 3; k++) probe[x * 3 + k] = out[0][n / 2][x][k];
+                if (!sane(probe)) { if (net.onGpu()) { gpuFailed(c, ERASE); continue; } throw new RuntimeException("the erase model gave nothing usable"); }
+                res = new int[n * n];
+                for (int y = 0; y < n; y++)
+                    for (int x = 0; x < n; x++) {
+                        float[] v = out[0][y][x];
+                        res[y * n + x] = 0xFF000000 | c255(v[0]) << 16 | c255(v[1]) << 8 | c255(v[2]);
+                    }
+            } finally {
+                net.close();
+            }
+        }
+        return res;
+    }
+
+    private static int c255(float v) { return Math.max(0, Math.min(255, Math.round(v * 255))); }
+
+    // ---------------------------------------------------------------- larger
+
+    interface Steps { boolean at(int done, int total); } // false stops
+
+    /**
+     * The picture made larger by an AI model, in tiles: scale times its size (up to 4). The models
+     * make tiles four times larger; for less, each is made smaller again, which keeps the detail.
+     * Returns null when stopped.
+     */
+    static Bitmap upscale(Context c, Bitmap pic, String model, float scale, Steps steps) {
+        int T = 128, O = 12; // tile in, overlap on each side
+        int w = pic.getWidth(), h = pic.getHeight();
+        int ow = Math.round(w * scale), oh = Math.round(h * scale);
+        Bitmap out = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888);
+        int step = T - 2 * O;
+        int nx = Math.max(1, (int) Math.ceil((w - 2 * O) / (double) step)), ny = Math.max(1, (int) Math.ceil((h - 2 * O) / (double) step));
+        int total = nx * ny, done = 0;
+        FloatBuffer in = ByteBuffer.allocateDirect(T * T * 3 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        int[] tile = new int[T * T];
+        float[][][][] res = new float[1][T * 4][T * 4][3];
+        int[] big = new int[T * 4 * T * 4];
+        Net net = openNet(c, model, true);
+        boolean checked = false;
+        try {
+            for (int ty = 0; ty < ny; ty++)
+                for (int tx = 0; tx < nx; tx++) {
+                    // the tile, clamped inside the picture (edge pixels repeat for small ones)
+                    int x0 = Math.min(Math.max(0, w - T), tx * step), y0 = Math.min(Math.max(0, h - T), ty * step);
+                    int tw = Math.min(T, w - x0), th = Math.min(T, h - y0);
+                    pic.getPixels(tile, 0, T, x0, y0, tw, th);
+                    in.rewind();
+                    for (int y = 0; y < T; y++)
+                        for (int x = 0; x < T; x++) {
+                            int p = tile[Math.min(y, th - 1) * T + Math.min(x, tw - 1)];
+                            in.put(((p >> 16) & 255) / 255f).put(((p >> 8) & 255) / 255f).put((p & 255) / 255f);
+                        }
+                    in.rewind();
+                    net.i.run(in, res);
+                    if (!checked) {
+                        float[] probe = new float[T * 4 * 3];
+                        for (int x = 0; x < T * 4; x++) for (int k = 0; k < 3; k++) probe[x * 3 + k] = res[0][T * 2][x][k];
+                        checked = true;
+                        if (!sane(probe) && net.onGpu()) { // try once more on the CPU
+                            gpuFailed(c, model);
+                            net.close();
+                            net = openNet(c, model, false);
+                            in.rewind();
+                            net.i.run(in, res);
+                        }
+                    }
+                    int B = T * 4;
+                    for (int y = 0; y < B; y++)
+                        for (int x = 0; x < B; x++) {
+                            float[] v = res[0][y][x];
+                            big[y * B + x] = 0xFF000000 | c255(v[0]) << 16 | c255(v[1]) << 8 | c255(v[2]);
+                        }
+                    Bitmap b4 = Bitmap.createBitmap(big, B, B, Bitmap.Config.ARGB_8888);
+                    int bs = Math.round(T * scale);
+                    Bitmap bt = bs == B ? b4 : Bitmap.createScaledBitmap(b4, bs, bs, true);
+                    // keep the middle of the tile; the edges of the photo keep the tile's edge
+                    int kx0 = tx == 0 ? 0 : O, ky0 = ty == 0 ? 0 : O;
+                    int kx1 = Math.min(tw, tx == nx - 1 ? tw : T - O), ky1 = Math.min(th, ty == ny - 1 ? th : T - O);
+                    int dx0 = Math.round((x0 + kx0) * scale), dy0 = Math.round((y0 + ky0) * scale);
+                    int dx1 = Math.min(ow, Math.round((x0 + kx1) * scale)), dy1 = Math.min(oh, Math.round((y0 + ky1) * scale));
+                    int sx0 = Math.round(kx0 * scale), sy0 = Math.round(ky0 * scale);
+                    int cw = Math.min(dx1 - dx0, bs - sx0), chh = Math.min(dy1 - dy0, bs - sy0);
+                    if (cw > 0 && chh > 0) {
+                        int[] row = new int[cw * chh];
+                        bt.getPixels(row, 0, cw, sx0, sy0, cw, chh);
+                        out.setPixels(row, 0, cw, dx0, dy0, cw, chh);
+                    }
+                    if (bt != b4) bt.recycle();
+                    b4.recycle();
+                    done++;
+                    if (steps != null && !steps.at(done, total)) { out.recycle(); return null; }
+                }
+        } finally {
+            net.close();
+        }
+        return out;
     }
 
     // ---------------------------------------------------------------- faces
@@ -292,6 +619,7 @@ final class Ai {
         float cx, cy, size;   // pixels of the picture given
         float score;
         float left, right;    // how open each eye is: about 0.25 open, under 0.12 closed
+        float[] eyeL, eyeR;   // each eye's outline as x, y pairs in the picture's pixels
         boolean eyesClosed() { return left < 0.12f && right < 0.12f; }
     }
 
@@ -374,11 +702,24 @@ final class Ai {
             o.put(2, o3);
             landmarks.runForMultipleInputsOutputs(new Object[] { fin }, o);
             float[] L = lm[0][0][0];
+            float x0 = f.cx - s / 2, y0 = f.cy - s / 2;
+            f.eyeL = outline(L, LEFT_EYE, x0, y0, kk);
+            f.eyeR = outline(L, RIGHT_EYE, x0, y0, kk);
             f.left = open(L, 159, 145, 33, 133);
             f.right = open(L, 386, 374, 362, 263);
             if (pres[0][0][0][0] < 0) { f.left = f.right = 1; f.score = 0; } // not a face after all
         }
         return found;
+    }
+
+    private static final int[] LEFT_EYE = { 33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246 };
+    private static final int[] RIGHT_EYE = { 362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398 };
+
+    /** Landmarks (crop pixels, 256 square) back to the picture's pixels. */
+    private static float[] outline(float[] L, int[] idx, float x0, float y0, float k) {
+        float[] o = new float[idx.length * 2];
+        for (int i = 0; i < idx.length; i++) { o[i * 2] = x0 + L[idx[i] * 3] / k; o[i * 2 + 1] = y0 + L[idx[i] * 3 + 1] / k; }
+        return o;
     }
 
     private static float open(float[] L, int top, int bottom, int a, int b) {

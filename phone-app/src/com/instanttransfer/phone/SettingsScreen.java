@@ -155,6 +155,20 @@ public class SettingsScreen extends Page {
                                 });
                     }
                 }));
+                add(g, value("Larger with AI", "best".equals(a.store.str("upscaler")) ? "Real-ESRGAN" : "Snapdragon", new Runnable() {
+                    public void run() {
+                        Page.choose(a, "Which model makes photos larger", new String[] { "Snapdragon", "Real-ESRGAN" },
+                                new String[] { "Qualcomm's QuickSRNet: quick, keeps the photo's own texture (2 MB)", "Cleanest and smoothest, takes minutes on a full photo (62 MB)" },
+                                new Page.Pick() { public void picked(int w) { a.store.setStr("upscaler", w == 1 ? "best" : "fast"); refresh(); } });
+                    }
+                }));
+                final int learned = AutoEdit.learned(a.store);
+                add(g, command("Forget my style", learned == 0 ? "Nothing learned yet" : "Match my style learned from " + learned + " of your edits. Starts again from nothing", new Runnable() {
+                    public void run() {
+                        Page.ask(a, "Forget your style?", "Match my style starts learning again from your next edits. Your edits themselves stay.", "Forget", true,
+                                new Runnable() { public void run() { AutoEdit.forget(a.store); refresh(); } }, "Cancel", null);
+                    }
+                }));
                 switches(group("Options"), "Editing");
                 note("Edits stay as numbers next to the shot; the original file is never changed. Save writes an edited copy to Pictures/AlphaLink/Edited.");
             } else if (topic.equals("Gallery")) {
@@ -270,7 +284,12 @@ public class SettingsScreen extends Page {
             add(g, info("dcraw and LibRaw", "How Sony RAW files are read, and the white-balance data inside them"));
             add(g, info("Adobe DNG specification", "The DNG files AlphaLink saves"));
             add(g, info("LiteRT (TensorFlow Lite) and Google MediaPipe models (Apache 2.0)", "Finding a tapped subject, faces and closed eyes, on the phone. The models download once"));
-            add(g, info("DeepLab EdgeTPU, TensorFlow Models (Apache 2.0)", "Finding the sky and its clouds, trained on ADE20K. Downloaded once from NXP's mirror"));
+            add(g, info("DeepLab EdgeTPU, TensorFlow Models (Apache 2.0)", "Finding the sky and its clouds, people, plants, water, buildings and more, trained on ADE20K. Downloaded once from NXP's mirror"));
+            add(g, info("Qualcomm AI Hub", "Phone-ready versions of the depth, erase and larger models below. Downloaded once"));
+            add(g, info("Depth Anything V2, small (MIT)", "How near each part of a photo is, for lens blur, fog and near or far masks"));
+            add(g, info("LaMa, dilated (Apache 2.0)", "Erase: fills in what you paint over from what's around it"));
+            add(g, info("Real-ESRGAN (BSD 3-Clause) and QuickSRNet (BSD 3-Clause)", "Making photos larger: Real-ESRGAN's cleanest result, or Qualcomm's own fast one"));
+            add(g, info("MediaPipe multiclass selfie segmenter (Apache 2.0)", "Hair, skin, face and clothes masks"));
             add(g, info("darktable and ART", "How Sony's lens correction tables inside RAW files are read"));
             add(g, info("WhatsApp sticker sample", "How sticker packs are handed to WhatsApp"));
 

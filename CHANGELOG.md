@@ -2,6 +2,18 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.55
+
+- **The editor's panels never scroll:** every tool fits under the photo. Settings show as chips that wrap onto a second line, with one slider for the chosen one, so swiping can't move a slider by mistake. Masks group their settings (Light, Colour, Detail, Shape); looks pick their group from a list.
+- **Tool bar fixed:** names sit centred under their icons; Erase joins the tools.
+- **More masks, found for you:** people, plants, water, buildings, mountains, road and ground (from the sky model, no extra download), and face, skin, eyes, hair and clothes (a 16 MB model). Skin starts smoothed and Eyes start brighter and whiter, both adjustable. Any mask can smooth skin. Near or far selects by distance.
+- **Lens blur and fog (Effects, Depth):** a depth model (95 MB, asked before downloading) works out what's near and far. Lens blur keeps what's at the focus sharp and blurs the rest like a wide-open lens, with round highlights; tap the photo to focus. Fog fills the distance with haze.
+- **Erase:** paint over a person, a wire or a spot of dust and it's filled in from around it (LaMa, 170 MB, asked first). Nothing changes in the original; Undo brings it back.
+- **Match my style (Auto):** Auto, then the way you usually change photos like this one, now with the look, vignette, grain, grading and colour mix you give them. Settings > Editing can forget what it learned.
+- **Crop suggestions:** Suggest a crop frames the photo around people, faces and what's near or stands out, on a third; tap again for the next of three.
+- **Larger (Effects):** save twice the size, or a crop back to the whole photo's size, with detail drawn in by AI: Snapdragon (Qualcomm's QuickSRNet, 2 MB, quick, keeps texture) or Real-ESRGAN (62 MB, cleanest). Up to about 48 MP.
+- The big models run on the phone's GPU when it can, else on the CPU. Saving many at once uses the masks, lens blur, fog and erasing too, with the models already on the phone.
+
 ## 5.54
 
 - **New look for the viewer and the editor, in both themes:** they follow Settings > Gallery > Theme now. Controls float over the photo as frosted buttons and capsules, the editor's tools sit in a rounded deck under the photo, and sliders are thicker, with the value riding above the knob while you drag. In the viewer, tap the photo to hide the bars and see it on black.

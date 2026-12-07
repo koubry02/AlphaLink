@@ -16,7 +16,12 @@ final class MaskPainter {
     /**
      * @param sky the sky's likelihood over the photo (sw x sh, 0..1), or null if not worked out
      */
-    static byte[] paint(EditParams p, int mw, int mh, float[] sky, int sw, int sh) {
+    static byte[] paint(EditParams p, int mw, int mh, float[] sky, int sw, int sh) { return paint(p, mw, mh, sky, sw, sh, null, 0, 0); }
+
+    /**
+     * @param depth how near each part is (dw x dh, 1 nearest), for "Depth" masks, or null
+     */
+    static byte[] paint(EditParams p, int mw, int mh, float[] sky, int sw, int sh, float[] depth, int dw, int dh) {
         byte[] out = new byte[mw * mh * 4];
         for (int i = 0; i < p.masks.size() && i < 4; i++) {
             EditParams.Mask m = p.masks.get(i);
@@ -24,7 +29,8 @@ final class MaskPainter {
             if (m.type.equals("Linear")) linear(m, ch, mw, mh);
             else if (m.type.equals("Radial")) radial(m, ch, mw, mh);
             else if (m.type.equals("Sky")) skyInto(sky, sw, sh, ch, mw, mh);
-            else if (m.type.equals("Subject")) skyInto(m.subject, m.subjectW, m.subjectH, ch, mw, mh);
+            else if (m.type.equals("Subject") || Finder.found(m.type)) skyInto(m.subject, m.subjectW, m.subjectH, ch, mw, mh);
+            else if (m.type.equals("Depth")) near(m, depth, dw, dh, ch, mw, mh);
             else brush(m, ch, mw, mh);
             if (m.invert) for (int k = 0; k < ch.length; k++) ch[k] = 1 - ch[k];
             if (!m.type.equals("Brush") && m.dabs.length > 0) brush(m, ch, mw, mh); // touched up with the brush, on what's shown
@@ -57,6 +63,14 @@ final class MaskPainter {
                 float r = (float) Math.sqrt(ux * ux + uy * uy);
                 ch[y * w + x] = 1 - smooth(1 - f, 1, r);
             }
+    }
+
+    /** The near part of the photo, out to the mask's reach (x0: 0 nearest .. 1 farthest), feathered. */
+    private static void near(EditParams.Mask m, float[] depth, int dw, int dh, float[] ch, int w, int h) {
+        if (depth == null) return;
+        skyInto(depth, dw, dh, ch, w, h);
+        float f = Math.max(0.02f, m.feather * 0.5f);
+        for (int i = 0; i < ch.length; i++) ch[i] = 1 - smooth(m.x0 - f / 2, m.x0 + f / 2, 1 - ch[i]);
     }
 
     /** Soft round dabs; pressure (from the S Pen) is already in each dab's strength. */
