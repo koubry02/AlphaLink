@@ -1,3 +1,5 @@
-# AlphaLink 5.60
+# AlphaLink 5.61
 
-- **Viewer swiping is smooth and sharp:** the photo moves in whole pixels, so it no longer goes soft while you drag slowly. A photo that's still loading shows its thumbnail smoothed instead of blocky. The next photo slides in once it's on screen, without a hitch, and a slow drag that pauses first still moves it. Touching during a slide finishes it at once.
+- **Swiping in the viewer shows the next photo sharp straight away.** Photos already on the phone were never loaded ahead (only ones on the camera were), so each swipe started on the small thumbnail for a moment. Now the photos either side load ahead, already turned upright, whichever the source.
+- **The next photo sits beside this one while you drag**, as in the big gallery apps, instead of black, and it slides into place without a jump.
+- The viewer's file line says "camera offline" so it fits.

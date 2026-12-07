@@ -230,6 +230,7 @@ final class EditView implements ZoomImageView.Listener {
     public void onZoomedIn() {}
     public void onZoom(float zoom, float actualPercent) {}
     public void onSwipeDown() { d.dismiss(); }
+    public android.graphics.Bitmap peek(int direction) { return null; }
     public boolean canSwipe(int direction) { int n = at + direction; return n >= 0 && n < saved.size(); }
     public void onSwipeUp() {}
 }

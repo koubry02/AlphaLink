@@ -306,6 +306,46 @@ public class ThumbLoader {
         });
     }
 
+    // ---------------------------------------------------------------- the viewer's previews, upright
+
+    private final java.util.Map<String, java.util.List<BitmapCallback>> uprightWaiting = new java.util.HashMap<String, java.util.List<BitmapCallback>>(); // main thread
+
+    private String uprightKey(Photo p, int side) { return key(p, "upright" + store.rotation(p.id), side); }
+
+    /** The viewer's preview of a shot, already turned upright, if it's in memory. */
+    public Bitmap cachedUpright(Photo p, int side) { return cache.get(uprightKey(p, side)); }
+
+    /**
+     * The viewer's preview, upright, decoded and turned off the main thread: from the phone's copy,
+     * the RAW's preview or the camera. cb (main thread, may be null to only load ahead) gets null
+     * when there's none. soon: the one on screen, ahead of the grid's thumbnails.
+     */
+    public void upright(final Photo p, final int side, BitmapCallback cb, boolean soon) {
+        final String key = uprightKey(p, side);
+        Bitmap hit = cache.get(key);
+        if (hit != null) { if (cb != null) cb.onBitmap(hit, 0); return; }
+        java.util.List<BitmapCallback> w = uprightWaiting.get(key);
+        if (w != null) { if (cb != null) w.add(cb); return; } // already loading: wait for it
+        if (cb == null && !live(p) && store.importedUri(p.id + ".JPG") == null && store.importedUri(p.id + ".ARW") == null) return; // nowhere to read it
+        w = new java.util.ArrayList<BitmapCallback>();
+        if (cb != null) w.add(cb);
+        uprightWaiting.put(key, w);
+        (soon ? front : pool).execute(new Runnable() {
+            public void run() {
+                Bitmap b = null;
+                try { b = previewNow(p, side); } catch (Throwable t) { android.util.Log.w("AlphaLink", "preview", t); }
+                if (b != null) cache.put(key, b);
+                final Bitmap fb = b;
+                main.post(new Runnable() {
+                    public void run() {
+                        java.util.List<BitmapCallback> ws = uprightWaiting.remove(key);
+                        if (ws != null) for (BitmapCallback c : ws) c.onBitmap(fb, 0);
+                    }
+                });
+            }
+        });
+    }
+
     /** A preview, upright, right now (blocks): the phone's copy, else the camera's, else null. */
     public Bitmap previewNow(Photo p, int maxSide) {
         Bitmap b = null;

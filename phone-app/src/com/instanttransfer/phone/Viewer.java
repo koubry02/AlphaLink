@@ -319,25 +319,37 @@ public class Viewer implements ZoomImageView.Listener {
             editedChip.setTextColor(h ? Ui.D.MARKER : Ui.D.TEXT);
         }
         img.setFullWidth(0);
-        Bitmap placeholder = a.thumbs.cachedThumb(p); // never a black screen: the grid's thumbnail until the preview lands
-        if (placeholder != null) img.show(ThumbLoader.turn(placeholder, a.thumbs.rotation(p)));
-        else img.setImageDrawable(null);
-        int side = Math.max(a.getResources().getDisplayMetrics().widthPixels, a.getResources().getDisplayMetrics().heightPixels);
-        a.thumbs.fetchPreview(p, side, new ThumbLoader.BitmapCallback() {
-            public void onBitmap(Bitmap b, int w) {
-                if (photo() == p) {
-                    int deg = a.thumbs.rotation(p);
-                    Bitmap u = ThumbLoader.turn(b, deg);
-                    img.show(u);
-                    img.setFullWidth(shownWidth(6000, deg, u)); // a5100 frames are 6000 px on the long side
+        final int side = previewSide();
+        Bitmap ready = a.thumbs.cachedUpright(p, side); // loaded ahead: sharp at once
+        if (ready != null) {
+            img.show(ready);
+            img.setFullWidth(shownWidth(6000, a.thumbs.rotation(p), ready)); // a5100 frames are 6000 px on the long side
+        } else {
+            Bitmap placeholder = a.thumbs.cachedThumb(p); // never a black screen: the grid's thumbnail until the preview lands
+            if (placeholder != null) img.show(ThumbLoader.turn(placeholder, a.thumbs.rotation(p)));
+            else img.setImageDrawable(null);
+            a.thumbs.upright(p, side, new ThumbLoader.BitmapCallback() {
+                public void onBitmap(Bitmap b, int w) {
+                    if (photo() != p) return;
+                    if (b != null) {
+                        img.show(b);
+                        img.setFullWidth(shownWidth(6000, a.thumbs.rotation(p), b));
+                        return;
+                    }
+                    a.thumbs.fetchPreview(p, side, new ThumbLoader.BitmapCallback() { // none of its own: the kept thumbnail
+                        public void onBitmap(Bitmap t, int fw) {
+                            if (photo() == p && t != null) img.show(ThumbLoader.turn(t, a.thumbs.rotation(p)));
+                        }
+                    });
                 }
-            }
-        });
+            }, true);
+        }
         if (a.store.opt("prefetch") && !Hub.lowBattery()) {
-            // the next swipe in either direction is already in memory
-            for (int k : new int[] {1, -1, 2, -2}) {
+            // the next swipe in either direction is already in memory, upright
+            boolean roomy = Runtime.getRuntime().maxMemory() >= (384L << 20);
+            for (int k : roomy ? new int[] {1, -1, 2, -2} : new int[] {1, -1}) {
                 int i = index + k;
-                if (i >= 0 && i < items.size()) a.thumbs.prefetchPreview(items.get(i), side);
+                if (i >= 0 && i < items.size()) a.thumbs.upright(items.get(i), side, null, false);
             }
             img.removeCallbacks(preloadFull);
             img.postDelayed(preloadFull, 1200);
@@ -407,7 +419,7 @@ public class Viewer implements ZoomImageView.Listener {
         setAction(rejectAct, Icon.REJECT, flag == -1 ? "Rejected" : "Reject", flag == -1 ? Ui.D.ALERT : Ui.D.TEXT);
         boolean haveJ = a.store.isImported(p.id + ".JPG"), haveR = a.store.isImported(p.id + ".ARW");
         String files = p.hasJpg() && p.hasRaw() ? "RAW + JPG" : p.hasRaw() ? "RAW" : "JPG";
-        String here = haveJ && haveR ? "both on phone" : haveJ ? "JPG on phone" : haveR ? "RAW on phone" : a.thumbs.live(p) ? "on the camera" : "camera not connected";
+        String here = haveJ && haveR ? "both on phone" : haveJ ? "JPG on phone" : haveR ? "RAW on phone" : a.thumbs.live(p) ? "on the camera" : "camera offline";
         String inStack = stack == null ? "" : (index + 1) + " of " + stack.size() + (a.topPick(stack) == p ? " · top pick" : "") + " · ";
         when.setText(inStack + files + " · " + here);
 
@@ -732,6 +744,31 @@ public class Viewer implements ZoomImageView.Listener {
     }
 
     /** Full-resolution width of what is on screen, once the frame is turned upright. */
+    /** Long side the viewer's previews are decoded for: the screen's. */
+    private int previewSide() {
+        android.util.DisplayMetrics m = a.getResources().getDisplayMetrics();
+        return Math.max(m.widthPixels, m.heightPixels);
+    }
+
+    /** What the photo beside this one looks like while a drag shows it: its preview if loaded, else its thumbnail. */
+    private String peekId;
+    private Bitmap peekBitmap;
+
+    public Bitmap peek(int dir) {
+        int i = index + dir;
+        if (i < 0 || i >= items.size() || !a.store.opt("swipe")) return null;
+        Photo p = items.get(i);
+        Bitmap b = a.thumbs.cachedUpright(p, previewSide());
+        if (b != null) return b;
+        String id = p.id + "@" + a.thumbs.rotation(p);
+        if (id.equals(peekId) && peekBitmap != null) return peekBitmap;
+        Bitmap t = a.thumbs.cachedThumb(p);
+        if (t == null) return null;
+        peekId = id;
+        peekBitmap = ThumbLoader.turn(t, a.thumbs.rotation(p)); // turned once, not every frame
+        return peekBitmap;
+    }
+
     private static float shownWidth(int fullWidth, int deg, Bitmap upright) {
         if (deg % 180 == 0 || upright == null || upright.getHeight() == 0) return fullWidth;
         return fullWidth * (float) upright.getWidth() / upright.getHeight();

@@ -25,6 +25,7 @@ public class ZoomImageView extends ImageView {
         void onSwipeDown();            // flicked down while not zoomed: close, like the big gallery apps
         void onSwipeUp();              // flicked up while not zoomed: details
         boolean canSwipe(int direction); // there's a photo that way, so a sideways drag pages
+        Bitmap peek(int direction);      // that photo as it is now, drawn beside this one while dragging, or null
     }
 
     /** Up to 100 times the fit-to-screen size. */
@@ -81,7 +82,7 @@ public class ZoomImageView extends ImageView {
                     float tx = b.getX() - a.getX(), ty = b.getY() - a.getY();
                     if (axis == 0) axis = Math.abs(tx) > Math.abs(ty) ? 1 : 2;
                     // whole pixels: at a fraction the photo is resampled every frame and goes soft
-                    if (axis == 1) setTranslationX(Math.round(listener.canSwipe(tx < 0 ? 1 : -1) ? tx : tx * 0.25f)); // the last one resists
+                    if (axis == 1) setPage(listener.canSwipe(tx < 0 ? 1 : -1) ? tx : tx * 0.25f); // the last one resists
                     else {
                         setTranslationY(Math.round(ty > 0 ? ty : ty * 0.35f));
                         float f = ty > 0 ? Math.min(1f, ty / (getHeight() * 0.6f)) : 0;
@@ -241,20 +242,17 @@ public class ZoomImageView extends ImageView {
 
     private int axis;        // a drag at fit: 0 not yet, 1 sideways, 2 up or down
     private boolean flung;   // the drag already ended in a flick
-    private boolean touching;
 
     /** Ends a drag: pages (dx), closes or opens details (dy), or springs back. True when it went somewhere. */
     private boolean settle(int dx, int dy) {
         if (dx != 0 && listener.canSwipe(dx)) {
             final int dir = dx;
-            final float w = getWidth();
-            slide(-dir * w, 0, 1, 120, new Runnable() {
+            // the next photo is already drawn beside this one: slide until it fills the screen, then it's the one shown
+            long ms = (long) Math.max(90, Math.min(220, 220 * (getWidth() + gap() - Math.abs(pageX)) / Math.max(1f, getWidth())));
+            slide(-dir * (getWidth() + gap()), 0, 1, ms, new Runnable() {
                 public void run() {
                     listener.onSwipe(dir);
-                    setTranslationX(Math.round(dir * w * 0.35f)); // the next one slides in from the side it came from
-                    // a frame for the new photo to reach the screen first, so the slide starts smoothly
-                    Runnable in = new Runnable() { public void run() { if (touching) setTranslationX(0); else slide(0, 0, 1, 170, null); } };
-                    if (isAttachedToWindow()) postOnAnimation(in); else in.run();
+                    setPage(0);
                 }
             });
             return true;
@@ -267,19 +265,52 @@ public class ZoomImageView extends ImageView {
 
     private void springBack() { slide(0, 0, 1, 180, null); }
 
+    // ---------------------------------------------------------------- paging
+
+    private float pageX; // how far a sideways drag has moved the photo, whole pixels
+    private final android.graphics.Paint peekPaint = new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
+    private final RectF peekRect = new RectF();
+
+    private int gap() { return Ui.dp(getContext(), 16); }
+
+    private void setPage(float x) {
+        float r = Math.round(x); // whole pixels: at a fraction the photo is resampled every frame and goes soft
+        if (r == pageX) return;
+        pageX = r;
+        invalidate();
+    }
+
+    @Override
+    protected void onDraw(android.graphics.Canvas c) {
+        if (pageX == 0) { super.onDraw(c); return; }
+        c.save();
+        c.translate(pageX, 0);
+        super.onDraw(c);
+        c.restore();
+        int dir = pageX < 0 ? 1 : -1; // dragged left: the next one shows on the right
+        Bitmap n = listener == null ? null : listener.peek(dir);
+        if (n == null || n.isRecycled() || n.getWidth() == 0) return;
+        float w = getWidth(), h = getHeight();
+        float s = Math.min(w / n.getWidth(), h / n.getHeight());
+        float bw = n.getWidth() * s, bh = n.getHeight() * s;
+        float left = Math.round(pageX + dir * (w + gap()) + (w - bw) / 2), top = Math.round((h - bh) / 2);
+        peekRect.set(left, top, left + Math.round(bw), top + Math.round(bh));
+        c.drawBitmap(n, null, peekRect, peekPaint);
+    }
+
     private ValueAnimator sliding;
 
     /** Moves to a place and size in whole pixels, easing out, then runs then. */
     private void slide(final float toX, final float toY, final float toS, long ms, final Runnable then) {
         stopSliding();
-        final float x0 = getTranslationX(), y0 = getTranslationY(), s0 = getScaleX();
+        final float x0 = pageX, y0 = getTranslationY(), s0 = getScaleX();
         final ValueAnimator va = ValueAnimator.ofFloat(0f, 1f);
         va.setDuration(ms);
         va.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
         va.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             public void onAnimationUpdate(ValueAnimator v) {
                 float f = (Float) v.getAnimatedValue();
-                setTranslationX(Math.round(x0 + (toX - x0) * f));
+                setPage(x0 + (toX - x0) * f);
                 setTranslationY(Math.round(y0 + (toY - y0) * f));
                 float sc = s0 + (toS - s0) * f;
                 setScaleX(sc); setScaleY(sc);
@@ -305,17 +336,16 @@ public class ZoomImageView extends ImageView {
     public boolean onTouchEvent(MotionEvent e) {
         int act = e.getActionMasked();
         if (act == MotionEvent.ACTION_DOWN) {
-            axis = 0; flung = false; touching = true;
-            if (sliding != null) { sliding.end(); setTranslationX(0); setTranslationY(0); setScaleX(1); setScaleY(1); } // caught mid-slide: settle now
+            axis = 0; flung = false; 
+            if (sliding != null) { sliding.end(); setPage(0); setTranslationY(0); setScaleX(1); setScaleY(1); } // caught mid-slide: settle now
         }
-        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) touching = false;
         if (act == MotionEvent.ACTION_POINTER_DOWN && axis != 0) { axis = 0; springBack(); } // a second finger: zooming
         scaler.onTouchEvent(e);
         if (!scaler.isInProgress())
             gestures.onTouchEvent(e);
         if ((act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) && axis != 0) {
             if (!flung) {
-                float tx = getTranslationX(), ty = getTranslationY();
+                float tx = pageX, ty = getTranslationY();
                 if (act == MotionEvent.ACTION_CANCEL) springBack();
                 else if (axis == 1 && Math.abs(tx) > getWidth() * 0.22f) settle(tx < 0 ? 1 : -1, 0);
                 else if (axis == 2 && ty > getHeight() * 0.18f) settle(0, 1);
