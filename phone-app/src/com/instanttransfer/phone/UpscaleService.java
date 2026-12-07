@@ -209,24 +209,25 @@ public class UpscaleService extends Service {
     /** Makes one copy larger and puts it in place of the saved one. Null when done, else why not. */
     private String one(JSONObject j) {
         final String uri = j.optString("uri"), name = j.optString("name");
-        Bitmap in = null, big = null;
+        Bitmap big = null;
         try {
             String model = upscaler(Hub.store);
             if (!Ai.have(this, model)) {
                 String e = Ai.fetch(this, model, false, null);
                 if (e != null) return e;
             }
+            File src = new File(j.optString("src"));
             BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inPreferredConfig = Bitmap.Config.ARGB_8888;
-            in = BitmapFactory.decodeFile(j.optString("src"), o);
-            if (in == null) return "the copy to work from is gone";
-            float k = factor(j.optInt("mode"), in.getWidth(), in.getHeight(), j.optInt("srcW"), j.optInt("srcH"));
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(src.getPath(), o);
+            if (o.outWidth <= 0) return "the copy to work from is gone";
+            float k = factor(j.optInt("mode"), o.outWidth, o.outHeight, j.optInt("srcW"), j.optInt("srcH"));
             if (k < 1.05f) return null; // already as large as it gets
             progress.put(uri, 0);
             changed();
             update(note("Making " + name + " larger", "0%", 0));
             final long[] last = { 0 };
-            big = Ai.upscale(this, in, model, k, new Ai.Steps() {
+            big = Ai.upscale(this, src, model, k, new Ai.Steps() {
                 public boolean at(int done, int total) {
                     int pct = done * 100 / Math.max(1, total);
                     long now = System.currentTimeMillis();
@@ -240,8 +241,6 @@ public class UpscaleService extends Service {
                 }
             });
             if (big == null) return stop ? "stopped" : "the model gave nothing";
-            in.recycle();
-            in = null;
             update(note("Making " + name + " larger", "Saving", -1));
             replace(Uri.parse(uri), name, big, j.optString("gain", null), Edits.hdr(Hub.store, uri));
             big = null; // recycled by replace
@@ -251,7 +250,6 @@ public class UpscaleService extends Service {
             android.util.Log.w("AlphaLink", "larger", t);
             return t.getMessage() == null ? t.toString() : t.getMessage();
         } finally {
-            if (in != null) in.recycle();
             if (big != null) big.recycle();
             progress.remove(uri);
         }

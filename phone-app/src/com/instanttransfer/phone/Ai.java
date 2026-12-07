@@ -284,7 +284,18 @@ final class Ai {
      * the camera and other apps stay smooth while they work. The model's own worker threads are
      * made by the thread that opens it and keep its priority.
      */
-    static int threads() { return Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors() - 1)); }
+    static int threads() { return saving() ? 1 : Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors() - 1)); }
+
+    /** Battery saver on and the phone not charging: the models work on one thread, never the graphics chip. */
+    static boolean saving() {
+        if (Hub.store == null || !Hub.store.opt("batterySaver") || Library.ctx == null) return false;
+        try {
+            android.content.Intent b = Library.ctx.registerReceiver(null, new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+            return b == null || b.getIntExtra("plugged", 0) == 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     /** Lowers this thread for a model's work; give the result to restore() after. */
     static int lower() {
@@ -306,7 +317,8 @@ final class Ai {
      */
     static boolean gpuAllowed(Context c, String model) {
         if (c.getSharedPreferences("alphalink", 0).getBoolean("gpuBad:" + model, false)) return false;
-        return model.equals(SR_BEST) || (Hub.store != null && Hub.store.opt("aiGpu"));
+        if (model.equals(SR_BEST)) return true; // in the background it waits for the charger with Battery saver anyway
+        return !saving() && Hub.store != null && Hub.store.opt("aiGpu");
     }
 
     /**
@@ -649,66 +661,118 @@ final class Ai {
      * make tiles four times larger; for less, each is made smaller again, which keeps the detail.
      * Returns null when stopped.
      */
-    static Bitmap upscale(Context c, Bitmap pic, String model, float scale, Steps steps) {
+    static Bitmap upscale(Context c, final Bitmap pic, String model, float scale, Steps steps) {
+        return upscale(c, new Rows() {
+            public int width() { return pic.getWidth(); }
+            public int height() { return pic.getHeight(); }
+            public void read(int[] px, int y, int h) { pic.getPixels(px, 0, pic.getWidth(), 0, y, pic.getWidth(), h); }
+        }, model, scale, steps);
+    }
+
+    /**
+     * The same from a JPG on the phone, read a band of rows at a time: only the larger picture is
+     * held whole, not the one it's made from as well.
+     */
+    static Bitmap upscale(Context c, File jpeg, String model, float scale, Steps steps) throws java.io.IOException {
+        @SuppressWarnings("deprecation")
+        final android.graphics.BitmapRegionDecoder dec = android.graphics.BitmapRegionDecoder.newInstance(jpeg.getPath(), false);
+        try {
+            final android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            return upscale(c, new Rows() {
+                public int width() { return dec.getWidth(); }
+                public int height() { return dec.getHeight(); }
+                public void read(int[] px, int y, int h) {
+                    Bitmap b = dec.decodeRegion(new android.graphics.Rect(0, y, dec.getWidth(), y + h), o);
+                    b.getPixels(px, 0, dec.getWidth(), 0, 0, dec.getWidth(), h);
+                    b.recycle();
+                }
+            }, model, scale, steps);
+        } finally {
+            dec.recycle();
+        }
+    }
+
+    /** A picture read in bands of whole rows. */
+    interface Rows {
+        int width();
+        int height();
+        void read(int[] px, int y, int h); // rows y .. y+h-1 into px, width() apart
+    }
+
+    static Bitmap upscale(Context c, Rows pic, String model, float scale, Steps steps) {
         int pr = lower();
         try { return upscale0(c, pic, model, scale, steps); } finally { restore(pr); }
     }
 
-    private static Bitmap upscale0(Context c, Bitmap pic, String model, float scale, Steps steps) {
+    private static Bitmap upscale0(Context c, Rows pic, String model, float scale, Steps steps) {
         int T = 128, O = 12; // tile in, overlap on each side
-        int w = pic.getWidth(), h = pic.getHeight();
+        int w = pic.width(), h = pic.height();
         int ow = Math.round(w * scale), oh = Math.round(h * scale);
         Bitmap out = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888);
         int step = T - 2 * O;
         int nx = Math.max(1, (int) Math.ceil((w - 2 * O) / (double) step)), ny = Math.max(1, (int) Math.ceil((h - 2 * O) / (double) step));
         int total = nx * ny, done = 0;
+        int B = T * 4, bs = Math.round(T * scale);
         FloatBuffer in = ByteBuffer.allocateDirect(T * T * 3 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
-        int[] tile = new int[T * T];
-        float[][][][] res = new float[1][T * 4][T * 4][3];
-        int[] big = new int[T * 4 * T * 4];
+        ByteBuffer resB = ByteBuffer.allocateDirect(B * B * 3 * 4).order(ByteOrder.nativeOrder());
+        FloatBuffer res = resB.asFloatBuffer();
+        int[] band = new int[w * Math.min(T, h)];
+        int[] big = new int[B * B];
+        int[] row = new int[bs * bs];
+        // one tile's pictures, made once: the model's, and (for less than four times) made smaller
+        Bitmap b4 = Bitmap.createBitmap(B, B, Bitmap.Config.ARGB_8888);
+        Bitmap bt = bs == B ? b4 : Bitmap.createBitmap(bs, bs, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas btc = bs == B ? null : new android.graphics.Canvas(bt);
+        android.graphics.Paint smooth = new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
+        android.graphics.Rect all = new android.graphics.Rect(0, 0, bs, bs);
         Net net = openNet(c, model, true);
         boolean checked = false;
         try {
-            for (int ty = 0; ty < ny; ty++)
+            for (int ty = 0; ty < ny; ty++) {
+                // the band of rows these tiles come from (clamped inside the picture; small ones repeat their edge)
+                int y0 = Math.min(Math.max(0, h - T), ty * step), th = Math.min(T, h - y0);
+                pic.read(band, y0, th);
                 for (int tx = 0; tx < nx; tx++) {
-                    // the tile, clamped inside the picture (edge pixels repeat for small ones)
-                    int x0 = Math.min(Math.max(0, w - T), tx * step), y0 = Math.min(Math.max(0, h - T), ty * step);
-                    int tw = Math.min(T, w - x0), th = Math.min(T, h - y0);
-                    pic.getPixels(tile, 0, T, x0, y0, tw, th);
+                    int x0 = Math.min(Math.max(0, w - T), tx * step);
+                    int tw = Math.min(T, w - x0);
                     in.rewind();
-                    for (int y = 0; y < T; y++)
+                    for (int y = 0; y < T; y++) {
+                        int r = Math.min(y, th - 1) * w + x0;
                         for (int x = 0; x < T; x++) {
-                            int p = tile[Math.min(y, th - 1) * T + Math.min(x, tw - 1)];
+                            int p = band[r + Math.min(x, tw - 1)];
                             in.put(((p >> 16) & 255) / 255f).put(((p >> 8) & 255) / 255f).put((p & 255) / 255f);
                         }
+                    }
                     in.rewind();
+                    resB.rewind();
                     long t0 = System.nanoTime();
-                    synchronized (TURN) { run(c, net, in, res); }
+                    synchronized (TURN) { run(c, net, in, resB); }
                     long took = (System.nanoTime() - t0) / 1000000;
                     if (!checked) {
-                        float[] probe = new float[T * 4 * 3];
-                        for (int x = 0; x < T * 4; x++) for (int k = 0; k < 3; k++) probe[x * 3 + k] = res[0][T * 2][x][k];
+                        float[] probe = new float[B * 3];
+                        res.position(B * 3 * (B / 2));
+                        res.get(probe);
                         checked = true;
                         if (!sane(probe) && net.onGpu()) { // try once more on the CPU
                             gpuFailed(c, model);
                             net.close();
                             net = openNet(c, model, false);
                             in.rewind();
-                            net.i.run(in, res);
+                            resB.rewind();
+                            net.i.run(in, resB);
                         }
                     }
-                    // the graphics chip also draws the screen: rest as long as the tile took, so
-                    // everything else stays smooth; the CPU threads are already at background priority
-                    if (net.onGpu()) try { Thread.sleep(Math.max(8, Math.min(400, took))); } catch (InterruptedException e) { out.recycle(); return null; }
-                    int B = T * 4;
-                    for (int y = 0; y < B; y++)
-                        for (int x = 0; x < B; x++) {
-                            float[] v = res[0][y][x];
-                            big[y * B + x] = 0xFF000000 | c255(v[0]) << 16 | c255(v[1]) << 8 | c255(v[2]);
-                        }
-                    Bitmap b4 = Bitmap.createBitmap(big, B, B, Bitmap.Config.ARGB_8888);
-                    int bs = Math.round(T * scale);
-                    Bitmap bt = bs == B ? b4 : Bitmap.createScaledBitmap(b4, bs, bs, true);
+                    res.rewind();
+                    for (int k = 0; k < B * B; k++) {
+                        float rr = res.get(), gg = res.get(), bb = res.get();
+                        big[k] = 0xFF000000 | c255(rr) << 16 | c255(gg) << 8 | c255(bb);
+                    }
+                    b4.setPixels(big, 0, B, 0, 0, B, B);
+                    if (btc != null) {
+                        bt.eraseColor(0);
+                        btc.drawBitmap(b4, null, all, smooth);
+                    }
                     // keep the middle of the tile; the edges of the photo keep the tile's edge
                     int kx0 = tx == 0 ? 0 : O, ky0 = ty == 0 ? 0 : O;
                     int kx1 = Math.min(tw, tx == nx - 1 ? tw : T - O), ky1 = Math.min(th, ty == ny - 1 ? th : T - O);
@@ -717,17 +781,20 @@ final class Ai {
                     int sx0 = Math.round(kx0 * scale), sy0 = Math.round(ky0 * scale);
                     int cw = Math.min(dx1 - dx0, bs - sx0), chh = Math.min(dy1 - dy0, bs - sy0);
                     if (cw > 0 && chh > 0) {
-                        int[] row = new int[cw * chh];
                         bt.getPixels(row, 0, cw, sx0, sy0, cw, chh);
                         out.setPixels(row, 0, cw, dx0, dy0, cw, chh);
                     }
-                    if (bt != b4) bt.recycle();
-                    b4.recycle();
                     done++;
                     if (steps != null && !steps.at(done, total)) { out.recycle(); return null; }
+                    // the graphics chip also draws the screen: rest as long as the tile took, so
+                    // everything else stays smooth; the CPU threads are already at background priority
+                    if (net.onGpu()) try { Thread.sleep(Math.max(8, Math.min(400, took))); } catch (InterruptedException e) { out.recycle(); return null; }
                 }
+            }
         } finally {
             net.close();
+            if (bt != b4) bt.recycle();
+            b4.recycle();
         }
         return out;
     }

@@ -1131,7 +1131,8 @@ final class Editor {
         String msg;
         try {
             // in the background: saved at its own size now, made larger afterwards (see UpscaleService)
-            boolean later = savedAs.larger != 0 && out != null && a.store.opt("upscaleBg")
+            // Battery saver on the battery: made larger in the background, once the phone charges
+            boolean later = savedAs.larger != 0 && out != null && (a.store.opt("upscaleBg") || Ai.saving())
                     && UpscaleService.factor(savedAs.larger, out.getWidth(), out.getHeight(), engine.sourceWidth(), engine.sourceHeight()) >= 1.05f;
             if (later) {
                 File[] kept = UpscaleService.keep(a, out, gain);
