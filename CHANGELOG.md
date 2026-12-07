@@ -2,6 +2,11 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.53
+
+- **HDR photos glow more:** the gain map now lifts the brightest parts of each photo (skies, clouds, lights, white walls) by up to two stops, whatever the exposure. Before, a photo edited from a RAW only got a boost in highlights it had rolled off, which most photos don't have, so it looked the same as a normal JPG. Mid-tones and faces stay as edited.
+- **Saving tells the truth about HDR:** after saving, the copy is read back to check the phone found its gain map. If it didn't, it's kept as a normal JPG and the message says so, instead of claiming an HDR photo.
+
 ## 5.52
 
 - **Sky mask takes in clouds:** a small sky model (4 MB, downloaded the first time you add a Sky mask) finds the sky and its clouds, storm clouds included. It's combined with the old colour-based guess, so sunsets still count. Without internet the guess is used alone, as before.

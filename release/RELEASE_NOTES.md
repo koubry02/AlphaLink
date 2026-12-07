@@ -1,7 +1,6 @@
-# AlphaLink 5.52
+# AlphaLink 5.53
 
-- Sky mask takes in clouds: a 4 MB sky model downloads the first time you add a Sky mask, combined with the old colour guess (sunsets still count).
-- Subject and Sky mask edges snap to the photo's edges.
-- Any mask can be touched up: Brush: add and Brush: remove, with Undo brush.
+- HDR photos glow more: the brightest parts of each photo (skies, clouds, lights) get up to two stops on HDR screens, RAW edits included. Before, most RAW edits came out with almost no boost.
+- After saving, the HDR copy is checked; if the phone couldn't make it HDR, the message says so and a normal JPG is kept.
 
 Install both APKs: the phone app first, then the camera app over USB from the phone (Settings > Camera on USB), or with a computer.

@@ -44,6 +44,15 @@ if [ -n "$RES_JAR" ]; then
 else
   echo "skipped: set RES_JAR"
 fi
+echo "== HDR photo gain map on made-up scenes (phone app; needs RES_JAR)"
+if [ -n "$RES_JAR" ]; then
+  PH=../phone-app/src/com/instanttransfer/phone
+  mkdir -p out/hdr
+  $JAVAC -nowarn -encoding UTF-8 -cp "$RES_JAR" -d out/hdr $PH/UltraHdr.java harness/UltraHdrTest.java
+  $JAVA -cp "out/hdr:$RES_JAR" com.instanttransfer.phone.UltraHdrTest
+else
+  echo "skipped: set RES_JAR"
+fi
 echo "== Auto edit on made-up scenes (phone app; needs RES_JAR, an API 30+ android.jar)"
 if [ -n "$RES_JAR" ]; then
   PH=../phone-app/src/com/instanttransfer/phone

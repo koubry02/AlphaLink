@@ -1024,8 +1024,11 @@ final class Editor {
     private void write(Bitmap out, Bitmap gain) {
         String msg;
         try {
-            msg = "Saved " + saveCopy(a, p, out, gain) + " to " + FOLDER.replaceAll("/$", "")
-                    + (a.store.opt("ultraHdr") && UltraHdr.supported() ? " as an HDR photo. See it in HDR: Edits, then tap it" : "");
+            msg = "Saved " + saveCopy(a, p, out, gain) + " to " + FOLDER.replaceAll("/$", "");
+            if (a.store.opt("ultraHdr") && UltraHdr.supported())
+                msg += Edits.hdr(a.store, a.store.str("edited:" + p.id))
+                        ? " as an HDR photo. See it in HDR: Edits, then tap it"
+                        : ". This phone couldn't make it an HDR photo, so it's a normal JPG";
         } catch (Throwable t) {
             msg = "Couldn't save the copy: " + t.getMessage();
         }
