@@ -195,6 +195,7 @@ public class Importer {
         queuedBytes = 0;
         for (final Object o : inFlight.values()) {
             if (o instanceof FastReceiver) ((FastReceiver) o).cancelled = true;
+            else if (o instanceof java.util.concurrent.atomic.AtomicBoolean) ((java.util.concurrent.atomic.AtomicBoolean) o).set(true); // over USB
             else if (o instanceof HttpURLConnection) // closing the connection stops the camera's sending
                 new Thread(new Runnable() { public void run() { try { ((HttpURLConnection) o).disconnect(); } catch (Throwable ignored) {} } }).start();
         }
@@ -240,6 +241,7 @@ public class Importer {
                     while (!link.isUp() && !Hub.usbServes(job.cam) && running)
                         Thread.sleep(500);
                     File part = download(job);
+                    if (!wanted(job)) { part.delete(); break; } // stopped while it came in: not saved
                     uri = save(job, part);
                     part.delete();
                     error = null;
@@ -365,16 +367,23 @@ public class Importer {
         if (!wanted(job)) throw new IOException("Stopped");
         setDone(job, 0);
         final long[] last = { 0 };
+        final java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        flying(job, stop);
         OutputStream out = new BufferedOutputStream(new FileOutputStream(part, false), BUF);
         try {
             usb.copy(job.folder, job.fileName(), out, new UsbPtp.Progress() {
-                public void at(long done, long total) {
+                public void at(long done, long total) throws IOException {
+                    if (stop.get()) throw new IOException("Stopped");
                     progress(job, done, done - last[0]);
                     last[0] = done;
                 }
             });
+        } catch (IOException e) {
+            part.delete();
+            throw e;
         } finally {
             out.close();
+            flying(job, null);
         }
         if (part.length() != job.size) {
             part.delete();

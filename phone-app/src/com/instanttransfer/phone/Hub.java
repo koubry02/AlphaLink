@@ -17,6 +17,9 @@ final class Hub {
     /** The camera on a USB cable in MTP mode, its card read (null when none). */
     static volatile UsbCamera usb;
 
+    /** Runs on the main thread after something on the cable's card changed (MainActivity reads it again). */
+    static volatile Runnable usbCardChanged;
+
     /** The shots of this camera can be read over the cable right now. */
     static boolean usbServes(String cam) {
         UsbCamera u = usb;
@@ -110,8 +113,12 @@ final class Hub {
         final UsbCamera u = usbServes(cam) ? usb : null;
         new Thread(new Runnable() {
             public void run() {
-                if (u != null) { // on the cable: delete there 
-                    UsbCamera.io.execute(new Runnable() { public void run() { u.deleteSpec(file); } });
+                if (u != null) { // on the cable: delete there, then the card is read again
+                    UsbCamera.io.execute(new Runnable() {
+                        public void run() {
+                            if (u.deleteSpec(file)) { Runnable r = usbCardChanged; if (r != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(r); }
+                        }
+                    });
                     return;
                 }
                 try {

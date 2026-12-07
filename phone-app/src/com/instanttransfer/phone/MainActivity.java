@@ -131,6 +131,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         BackgroundService.apply(this);
         buildUi();
         listenUsb();
+        Hub.usbCardChanged = new Runnable() { public void run() { ui.removeCallbacks(usbRereadSoon); ui.postDelayed(usbRereadSoon, 1500); } };
         store.cameraId(); // registers a camera set up before 4.0
         all = Library.loadAll(store);
         everListed = !all.isEmpty();
@@ -3627,8 +3628,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                         usbOpening = false;
                         final UsbCamera fc = c;
                         ui.post(new Runnable() { public void run() { usbStarted(fc); } });
-                        c.thumbs(null);
-                        ui.post(new Runnable() { public void run() { refreshGrid(); } });
+                        usbThumbs(c);
                     } catch (final Throwable e) {
                         usbOpening = false;
                         if (c != null && Hub.usb != c) c.close();
@@ -3750,6 +3750,19 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         backToNormal();
     }
 
+    /** Fills in missing small pictures beside the USB queue, so deletes, battery and installs don't wait. */
+    private void usbThumbs(final UsbCamera c) {
+        new Thread(new Runnable() {
+            public void run() {
+                c.thumbs(null);
+                ui.post(new Runnable() { public void run() { refreshGrid(); } });
+            }
+        }, "usb-thumbs").start();
+    }
+
+    /** After deletes on the cable: read the card again once they've stopped coming. */
+    private final Runnable usbRereadSoon = new Runnable() { public void run() { usbReread(); } };
+
     /** Reads the card on the cable again (after deleting, or when asked). */
     void usbReread() {
         final UsbCamera c = Hub.usb;
@@ -3759,8 +3772,8 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             public void run() {
                 try {
                     c.readCard(MainActivity.this, store, null);
-                    c.thumbs(null);
                 } catch (Throwable ignored) {}
+                usbThumbs(c);
                 ui.post(new Runnable() {
                     public void run() {
                         libraryChanged();

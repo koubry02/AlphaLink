@@ -68,9 +68,12 @@ final class UsbCamera {
         if (m == null) return null;
         UsbDevice other = null;
         for (UsbDevice d : m.getDeviceList().values()) {
-            if (d.getVendorId() == SonyUsb.SONY_VENDOR) return d;
+            if (UsbPtp.findInterface(d) == null) continue; // no bulk pipe each way: a game controller, a headset...
+            boolean still = false;
             for (int i = 0; i < d.getInterfaceCount(); i++)
-                if (d.getInterface(i).getInterfaceClass() == UsbConstants.USB_CLASS_STILL_IMAGE) other = d;
+                if (d.getInterface(i).getInterfaceClass() == UsbConstants.USB_CLASS_STILL_IMAGE) still = true;
+            if (d.getVendorId() == SonyUsb.SONY_VENDOR) return d;
+            if (still) other = d;
         }
         return other;
     }
@@ -151,7 +154,7 @@ final class UsbCamera {
         this.handles = handles;
         this.sizes = sizes;
         embedded.clear();
-        cam = matchCamera(store, shots.keySet());
+        cam = matchCamera(store, shots);
         // keep what the phone already knew of each shot (its time from the camera app, and so on)
         Map<String, JSONObject> known = new HashMap<String, JSONObject>();
         byte[] old = Library.read(Library.listFile(cam));
@@ -191,10 +194,10 @@ final class UsbCamera {
         } catch (Exception ignored) {}
         List<Photo> photos = new ArrayList<Photo>();
         for (int i = 0; i < arr.length(); i++) photos.add(new Photo(arr.optJSONObject(i), cam));
-        this.photos = photos;
         java.util.Collections.sort(photos, new java.util.Comparator<Photo>() {
             public int compare(Photo x, Photo y) { return Long.compare(y.time, x.time); }
         });
+        this.photos = photos; // published sorted: others only read it
     }
 
     private void walk(int[] hs, Map<Integer, String> folders, List<UsbPtp.ObjectInfo> files, List<Integer> todo, Progress progress) throws IOException {
@@ -217,16 +220,25 @@ final class UsbCamera {
      * Which known camera this card belongs to: the one whose last list shares the most shots
      * with it, else the one seen on this cable before, else a new camera.
      */
-    private String matchCamera(Store store, java.util.Set<String> ids) {
-        String key = "usb:" + (info.serial.length() > 0 ? info.serial : info.model);
-        String best = null;
-        int most = 0;
-        for (Cameras.Cam c : Cameras.all(store)) {
-            int n = 0;
-            for (Photo p : Library.loadList(c.id)) if (ids.contains(p.folder + "/" + p.base)) n++;
-            if (n > most) { most = n; best = c.id; }
+    private String matchCamera(Store store, Map<String, JSONObject> shots) {
+        java.util.Set<String> ids = shots.keySet();
+        boolean serial = info.serial.length() > 0;
+        String key = "usb:" + (serial ? info.serial : info.model);
+        // seen on the cable before, by its serial number: that's it
+        String best = serial ? store.str(key) : null;
+        if (best != null && Cameras.get(store, best) == null) best = null;
+        if (best == null) { // first time: the camera whose list has the same files (same name and same size)
+            int most = 0;
+            for (Cameras.Cam c : Cameras.all(store)) {
+                int n = 0;
+                for (Photo p : Library.loadList(c.id)) {
+                    JSONObject o = shots.get(p.folder + "/" + p.base);
+                    if (o != null && ((p.jpg > 0 && p.jpg == o.optLong("jpg")) || (p.raw > 0 && p.raw == o.optLong("raw")))) n++;
+                }
+                if (n > most) { most = n; best = c.id; }
+            }
         }
-        if (best == null) best = store.str(key);
+        if (best == null && !serial) best = store.str(key);
         if (best == null && ids.isEmpty() && Cameras.current(store) != null) best = Cameras.current(store).id; // empty card: the usual camera
         if (best == null || Cameras.get(store, best) == null) {
             Cameras.Cam c = new Cameras.Cam();
@@ -250,7 +262,7 @@ final class UsbCamera {
     }
 
     /** Saves small pictures for shots that have none yet, newest first. */
-    void thumbs(Progress progress) {
+    synchronized void thumbs(Progress progress) {
         int n = 0;
         for (Photo p : photos) {
             if (Library.thumbFile(p).exists()) continue;
@@ -325,28 +337,39 @@ final class UsbCamera {
             return out.toByteArray();
         }
         int jpg = handle(folder, name, "JPG"), raw = handle(folder, name, "ARW");
+        if (jpg == 0 && raw == 0) throw new IOException("Not on the card: " + name);
+        boolean thumb = kind.equals("thumb");
+        // like the camera app: the JPG's embedded pictures first (quicker to find), else the RAW's
         int h = jpg != 0 ? jpg : raw;
-        if (h == 0) throw new IOException("Not on the card: " + name);
-        Object[] e = embedded(h);
-        List<EmbeddedJpeg.Range> ranges = (List<EmbeddedJpeg.Range>) e[0];
-        if (orient != null) orient[0] = (Integer) e[1];
-        EmbeddedJpeg.Range pick = null;
-        for (EmbeddedJpeg.Range r : ranges)
-            if (pick == null || (kind.equals("thumb") ? r.length < pick.length : r.length > pick.length)) pick = r;
-        if (pick != null) return part(h, pick.offset, pick.length);
-        if (kind.equals("thumb")) {
-            byte[] t = ptp.thumb(h);
+        EmbeddedJpeg.Range pick = pick(h, thumb, orient);
+        if (pick == null && raw != 0 && h != raw) { h = raw; pick = pick(raw, thumb, orient); }
+        if (thumb) {
+            if (pick != null) return part(h, pick.offset, pick.length);
+            byte[] t = ptp.thumb(jpg != 0 ? jpg : raw);
             if (t == null) throw new IOException("No small picture for " + name);
             return t;
         }
-        if (jpg != 0) { // no way to read part of a file: the whole JPG
+        if (pick != null && (pick.length >= 64 * 1024 || jpg == 0)) return part(h, pick.offset, pick.length);
+        if (jpg != 0) { // no proper preview inside: the whole JPG, scaled down on the phone
             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
             ptp.object(jpg, out, null);
             return out.toByteArray();
         }
-        byte[] t = ptp.thumb(h);
+        byte[] t = ptp.thumb(raw);
         if (t == null) throw new IOException("No preview for " + name);
         return t;
+    }
+
+    /** The smallest (thumb) or largest embedded JPEG of a file, or null; its orientation into orient. */
+    @SuppressWarnings("unchecked")
+    private EmbeddedJpeg.Range pick(int h, boolean thumb, int[] orient) {
+        Object[] e = embedded(h);
+        List<EmbeddedJpeg.Range> ranges = (List<EmbeddedJpeg.Range>) e[0];
+        if (orient != null && !ranges.isEmpty()) orient[0] = (Integer) e[1];
+        EmbeddedJpeg.Range pick = null;
+        for (EmbeddedJpeg.Range r : ranges)
+            if (pick == null || (thumb ? r.length < pick.length : r.length > pick.length)) pick = r;
+        return pick;
     }
 
     /** Copies a whole file from the card into out. */
@@ -433,13 +456,38 @@ final class UsbCamera {
         }
     }
 
-    /** Battery percent from the standard PTP property, or -1. */
+    /**
+     * Battery percent from PTP's BatteryLevel property, or -1. Cameras report it on their own
+     * scale (0..100, or a few steps like 0..4): the property's description says which.
+     */
     private int battery() {
         try {
-            UsbPtp.Result r = ptp.read(0x1015, new int[] { 0x5001 }, null, null);
-            if (r.ok() && r.data != null && r.data.length >= 1) return r.data[0] & 0xFF;
+            UsbPtp.Result d = ptp.read(0x1014, new int[] { 0x5001 }, null, null);
+            if (d.ok() && d.data != null && d.data.length >= 8) {
+                java.nio.ByteBuffer b = d.buf();
+                int type = b.getShort(2) & 0xFFFF;
+                int size = type == 0x0001 || type == 0x0002 ? 1 : type == 0x0003 || type == 0x0004 ? 2 : type == 0x0005 || type == 0x0006 ? 4 : 0;
+                if (size > 0 && d.data.length >= 5 + 2 * size + 1) {
+                    long cur = val(b, 5 + size, size);
+                    int form = d.data[5 + 2 * size] & 0xFF, at = 6 + 2 * size;
+                    if (form == 1 && d.data.length >= at + 3 * size) { // range: min, max, step
+                        long min = val(b, at, size), max = val(b, at + size, size);
+                        if (max > min) return (int) Math.max(0, Math.min(100, (cur - min) * 100 / (max - min)));
+                    } else if (form == 2 && d.data.length >= at + 2) { // a list of values
+                        int n = b.getShort(at) & 0xFFFF;
+                        long max = 0;
+                        for (int i = 0; i < n && at + 2 + (i + 1) * size <= d.data.length; i++) max = Math.max(max, val(b, at + 2 + i * size, size));
+                        if (max > 0) return (int) Math.max(0, Math.min(100, cur * 100 / max));
+                    }
+                    if (cur >= 0 && cur <= 100) return (int) cur;
+                }
+            }
         } catch (Throwable ignored) {}
-        return -1;
+        return -1; // unknown is safer than a guess: no low-battery stop on a wrong number
+    }
+
+    private static long val(java.nio.ByteBuffer b, int at, int size) {
+        return size == 1 ? b.get(at) & 0xFF : size == 2 ? b.getShort(at) & 0xFFFF : b.getInt(at) & 0xFFFFFFFFL;
     }
 
     // ---------------------------------------------------------------- the camera app

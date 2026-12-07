@@ -112,63 +112,92 @@ final class UsbPtp {
     // ---------------------------------------------------------------- transactions
 
     Result run(int op, int... params) throws IOException {
-        return transact(op, params, null, null);
+        return transact(op, params, null, null, null);
     }
 
     /** A transaction sending data to the camera. */
     Result send(int op, int[] params, byte[] data) throws IOException {
-        return transact(op, params, data, null);
+        return transact(op, params, data, null, null);
     }
 
     /** A transaction whose data the camera sends is written to sink (not kept in Result.data). */
     Result read(int op, int[] params, OutputStream sink, Progress p) throws IOException {
-        progress = p;
+        return transact(op, params, null, sink, p);
+    }
+
+    /** Progress of a transaction's data; throwing from it stops the transfer cleanly. */
+    interface Progress { void at(long done, long total) throws IOException; }
+
+    /** A transaction ended early: the camera may still have data or a response queued. */
+    private boolean dirty;
+
+    private synchronized Result transact(int op, int[] params, byte[] data, OutputStream sink, Progress progress) throws IOException {
+        if (dirty) resync();
+        int tid = ++transaction;
+        boolean done = false;
         try {
-            return transact(op, params, null, sink);
+            writeContainer(CMD, op, tid, params, null);
+            if (data != null) writeContainer(DATA, op, tid, null, data);
+            Result r = new Result();
+            IOException stopped = null; // the sink or the progress gave up: read the rest anyway, then say so
+            while (true) {
+                // first packet of the next container: its header says what it is and how long
+                int n = bulkIn(rx, rx.length);
+                if (n == 0) continue; // a zero-length packet ending the previous data
+                if (n < 12) throw new IOException("Short reply from the camera (" + n + " bytes)");
+                ByteBuffer h = ByteBuffer.wrap(rx, 0, n).order(ByteOrder.LITTLE_ENDIAN);
+                long len = h.getInt(0) & 0xFFFFFFFFL;
+                int type = h.getShort(4) & 0xFFFF, code = h.getShort(6) & 0xFFFF, id = h.getInt(8);
+                if (type == DATA) {
+                    long total = len - 12, got = n - 12;
+                    boolean mine = id == tid;
+                    OutputStream o = !mine ? null : sink != null ? sink : new ByteArrayOutputStream((int) Math.min(Math.max(0, total), 1 << 24));
+                    if (o != null) stopped = write(o, rx, 12, n - 12, stopped);
+                    while (got < total) {
+                        int k = bulkIn(rx, (int) Math.min(rx.length, Math.max(512, total - got)));
+                        if (k <= 0) continue;
+                        if (o != null) stopped = write(o, rx, 0, k, stopped);
+                        got += k;
+                        if (mine && progress != null && stopped == null)
+                            try { progress.at(got, total); } catch (IOException e) { stopped = e; }
+                    }
+                    if (mine && sink == null && stopped == null) r.data = ((ByteArrayOutputStream) o).toByteArray();
+                } else if (type == RESPONSE) {
+                    if (id != tid) continue; // left over from a transaction that ended early
+                    r.code = code;
+                    int np = (int) Math.max(0, Math.min(5, (Math.min(len, n) - 12) / 4));
+                    r.params = new int[np];
+                    for (int i = 0; i < np; i++) r.params[i] = h.getInt(12 + 4 * i);
+                    done = true;
+                    if (stopped != null) throw stopped;
+                    return r;
+                }
+                // events on the bulk pipe: ignore
+            }
         } finally {
-            progress = null;
+            if (!done) dirty = true;
         }
     }
 
-    interface Progress { void at(long done, long total); }
-
-    private volatile Progress progress;
-
-    private synchronized Result transact(int op, int[] params, byte[] data, OutputStream sink) throws IOException {
-        int tid = ++transaction;
-        writeContainer(CMD, op, tid, params, null);
-        if (data != null) writeContainer(DATA, op, tid, null, data);
-        Result r = new Result();
-        while (true) {
-            // first packet of the next container: its header says what it is and how long
-            int n = bulkIn(rx, rx.length);
-            if (n == 0) continue; // a zero-length packet ending the previous data
-            if (n < 12) throw new IOException("Short reply from the camera (" + n + " bytes)");
-            ByteBuffer h = ByteBuffer.wrap(rx, 0, n).order(ByteOrder.LITTLE_ENDIAN);
-            long len = h.getInt(0) & 0xFFFFFFFFL;
-            int type = h.getShort(4) & 0xFFFF, code = h.getShort(6) & 0xFFFF;
-            if (type == DATA) {
-                long total = len - 12, got = n - 12;
-                OutputStream o = sink != null ? sink : new ByteArrayOutputStream((int) Math.min(total, 1 << 24));
-                o.write(rx, 12, n - 12);
-                while (got < total) {
-                    int k = bulkIn(rx, (int) Math.min(rx.length, Math.max(512, total - got)));
-                    if (k <= 0) continue;
-                    o.write(rx, 0, k);
-                    got += k;
-                    Progress p = progress;
-                    if (p != null) p.at(got, total);
-                }
-                if (sink == null) r.data = ((ByteArrayOutputStream) o).toByteArray();
-            } else if (type == RESPONSE) {
-                r.code = code;
-                int np = (int) Math.max(0, Math.min(5, (Math.min(len, n) - 12) / 4));
-                r.params = new int[np];
-                for (int i = 0; i < np; i++) r.params[i] = h.getInt(12 + 4 * i);
-                return r;
-            }
-            // events on the bulk pipe: ignore
+    private static IOException write(OutputStream o, byte[] b, int off, int len, IOException stopped) {
+        if (stopped != null) return stopped;
+        try {
+            o.write(b, off, len);
+            return null;
+        } catch (IOException e) {
+            return e;
         }
+    }
+
+    /** After a transaction broke off: read and drop whatever the camera still sends. */
+    private void resync() {
+        long until = System.currentTimeMillis() + 60000;
+        int quiet = 0;
+        while (quiet < 3 && System.currentTimeMillis() < until) {
+            int n = conn.bulkTransfer(in, rx, rx.length, 300);
+            quiet = n <= 0 ? quiet + 1 : 0;
+        }
+        dirty = false;
     }
 
     private int bulkIn(byte[] b, int len) throws IOException {

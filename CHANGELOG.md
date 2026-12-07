@@ -2,6 +2,21 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.48
+
+Fixes from a review of the USB code:
+
+- **Stopping Get over USB really stops:** the file being copied isn't saved half-wanted into the gallery (it was saved but not marked, so the next Get copied it again).
+- **One failed copy no longer upsets the cable:** if a copy breaks off (phone full, a timeout), AlphaLink clears what the camera was still sending before the next request, instead of reading leftovers as answers.
+- **Progress over USB stays right** while small pictures load at the same time (it could freeze or jump to the wrong file).
+- **A second camera isn't mistaken for the first:** a camera is recognised by its serial number; on first sight, by files with the same name and the same size. Sony cameras all name files DSC00001 and so on, so names alone could file a new camera's shots under an old one and hide them as "already on the phone".
+- **Previews over USB match Wi-Fi:** shots without a big embedded preview show the full JPG instead of a blurry thumbnail, and RAW+JPG shots fall back to the RAW's preview.
+- **Deleting after saving, over USB,** now reads the card again, so deleted shots don't linger as "on the camera".
+- **Cable actions don't wait for small pictures:** delete, battery, clock, install and turn off work right away after plugging in.
+- **Camera battery over USB** is read on the camera's own scale (some report steps like 0 to 4, not percent), so a full battery isn't taken as nearly empty.
+- **Sony game controllers and headsets** no longer make Android offer AlphaLink, and aren't taken for a camera.
+- Fixed a possible crash on the Camera on USB page while the card was read again.
+
 ## 5.47
 
 - **The camera's clock over USB:** with the camera on the cable, AlphaLink checks its clock like it does over Wi-Fi. If it's more than two minutes off, it offers to set it to the phone's time (where the camera allows it over the cable; otherwise it says where to set it on the camera). The Camera on USB page shows the clock too.

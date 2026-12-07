@@ -1,8 +1,10 @@
-# AlphaLink 5.47
+# AlphaLink 5.48
 
-- **Camera clock over USB:** AlphaLink checks the camera's clock on the cable and offers to set it from the phone when it's off (where the camera allows it).
-- **Camera battery over USB:** shown in the camera pill and used to slow down or pause Get on a low battery, like on Wi-Fi.
-- **Camera pill on the cable** opens the Camera on USB page.
-- **Speed shown:** Get's sheet shows MB/s and whether it's over USB or Wi-Fi; the "saved" message gives the average.
+USB fixes:
+- Stopping Get over USB really stops, and a broken-off copy no longer confuses the next request.
+- A second camera isn't mistaken for the first (serial number, or same files by name and size).
+- Previews over USB match Wi-Fi (full JPG when there's no big preview inside).
+- Delete after saving over USB re-reads the card; cable actions don't wait for small pictures to load.
+- Camera battery read on the camera's own scale; Sony game controllers no longer trigger AlphaLink.
 
 Install both APKs: the phone app first, then the camera app over USB from the phone (Settings > Camera on USB), or with a computer.
