@@ -293,7 +293,7 @@ class Page {
         e.setBackground(null);
         e.setPadding(dp(18), dp(16), dp(18), dp(16));
         e.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        if (password) e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        if (password) e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         if (value != null) e.setText(value);
         e.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             public boolean onEditorAction(TextView v, int id, KeyEvent ev) {
@@ -304,6 +304,28 @@ class Page {
                 return true;
             }
         });
+        if (password) { // hidden, with Show to check it against the camera's screen
+            LinearLayout r = Ui.row(a);
+            r.addView(e, Ui.weight(1));
+            final TextView show = Ui.text(a, 14, Ui.MARKER, true);
+            show.setText("Show");
+            show.setGravity(android.view.Gravity.CENTER);
+            show.setPadding(dp(16), 0, dp(18), 0);
+            show.setMinWidth(dp(48));
+            show.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    boolean hidden = (e.getInputType() & InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_PASSWORD;
+                    int at = e.getSelectionEnd();
+                    e.setInputType(InputType.TYPE_CLASS_TEXT | (hidden ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD : InputType.TYPE_TEXT_VARIATION_PASSWORD));
+                    e.setSelection(Math.max(0, Math.min(at, e.length())));
+                    show.setText(hidden ? "Hide" : "Show");
+                }
+            });
+            Ui.haptic(show);
+            r.addView(show, Ui.lp(Ui.WRAP, Ui.MATCH));
+            add(card, r);
+            return e;
+        }
         add(card, e);
         return e;
     }

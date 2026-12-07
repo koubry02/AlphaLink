@@ -44,7 +44,7 @@ final class Updates {
     private static int num(String s) { try { return Integer.parseInt(s.replaceAll("[^0-9].*$", "")); } catch (Exception e) { return 0; } }
 
     static String installedVersion(Context c) {
-        try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; } catch (Exception e) { return "0"; }
+        try { String v = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; return v == null ? "0" : v; } catch (Exception e) { return "0"; }
     }
 
     /**

@@ -64,6 +64,8 @@ final class DownloadsPage extends Page {
         final File out = ShareProvider.dir(a);
         add(g, clearRow("RAW files for editing", "Copies of RAWs from the camera, so editing them again is instant", raw));
         add(g, clearRow("RAW previews", "The pictures inside RAW files, for the library and viewer", prev));
+        add(g, clearRow("AI results", "Depth found in photos and erased parts filled in, so edits open fast. Kept under 200 MB",
+                new File[] { new File(a.getCacheDir(), "depth"), new File(a.getCacheDir(), "erase") }));
         add(g, clearRow("Shared and update files", "Files made for sharing, and downloaded AlphaLink updates", new File[] { out }));
         note("Clearing these frees space and changes nothing else: they come back when needed. Your photos, edits and saved copies are never in here.");
     }

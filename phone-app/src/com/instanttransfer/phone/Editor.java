@@ -1086,6 +1086,8 @@ final class Editor {
             withModels(new String[] { upscaler(a) }, "Saving a copy", new Runnable() { public void run() { ui.post(new Runnable() { public void run() { if (Ai.have(a, upscaler(a))) save(); } }); } });
             return;
         }
+        if (savingNow) return; // a second tap while the first copy is being made
+        savingNow = true;
         keep();
         engine.hdr = a.store.opt("ultraHdr") && UltraHdr.supported();
         savedAs = params.copy();
@@ -1169,10 +1171,13 @@ final class Editor {
         finishSave(msg);
     }
 
+    private boolean savingNow; // on the UI thread only
+
     private void finishSave(String msg) {
         final String m = msg;
         ui.post(new Runnable() {
             public void run() {
+                savingNow = false;
                 status.setVisibility(View.GONE);
                 a.toast(m);
                 a.refreshGrid();
@@ -1832,7 +1837,7 @@ final class Editor {
         if (cur != null && !items.contains(cur)) items.add(1, cur); // the one you have stays at hand
         final TextView name = Ui.text(a, 13.5f, Ui.D.TEXT, true);
         name.setGravity(Gravity.CENTER);
-        name.setText(cur == null ? "None" : cur.name);
+        name.setText(cur == null ? "No look" : cur.name);
         name.setPadding(0, dp(4), 0, dp(6));
         col.addView(name, Ui.lp(Ui.MATCH, Ui.WRAP));
         final int itemW = dp(76), step = dp(86);
@@ -1850,7 +1855,7 @@ final class Editor {
                 centered[0] = i;
                 performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
                 Looks.Look L = items.get(i);
-                name.setText(L == null ? "None" : L.name);
+                name.setText(L == null ? "No look" : L.name);
                 params.look = L == null ? null : L.name;
                 if (params.lookMix == 0) params.lookMix = 1;
                 strengthOpen = false;
@@ -2282,7 +2287,12 @@ final class Editor {
         for (int i = 0; i < 8; i++) {
             final int k = i;
             TextView c = chipIn(row, EditParams.BANDS[i], band == i, new Runnable() { public void run() { band = k; sub = ""; refresh(); } });
-            if (band != i) c.setTextColor(hues[i]);
+            android.graphics.drawable.GradientDrawable dot = new android.graphics.drawable.GradientDrawable();
+            dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            dot.setColor(hues[i]);
+            dot.setBounds(0, 0, dp(9), dp(9));
+            c.setCompoundDrawables(dot, null, null, null); // the colour as a dot: the name stays readable
+            c.setCompoundDrawablePadding(dp(6));
         }
         knobs(col, mixKnobs(), sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } });
     }

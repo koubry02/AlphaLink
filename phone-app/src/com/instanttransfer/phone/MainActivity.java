@@ -117,6 +117,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     // collections
     private LinearLayout colChips, colStrip;
+    private View colScroll;
     private TextView colStripText;
     private Ui.Switch colSwitch;
 
@@ -1553,6 +1554,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         topBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { goToTop(); } });
         topBtn.setVisibility(View.GONE);
         topBar.addView(topBtn, Ui.lp(dp(48), dp(48)));
+        View add = Ui.iconButton(this, Icon.PLUS, Ui.TEXT, "Add: a collection, or photos from this phone");
+        add.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showAdd(); } });
+        topBar.addView(add, Ui.lp(dp(48), dp(48)));
         View search = Ui.iconButton(this, Icon.SEARCH, Ui.TEXT, "Search");
         search.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleSearch(); } });
         topBar.addView(search, Ui.lp(dp(48), dp(48)));
@@ -1634,7 +1638,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         searchRow.addView(searchBox, new LinearLayout.LayoutParams(0, Ui.MATCH, 1));
         View sClose = Ui.iconButton(this, Icon.CLOSE, Ui.SECONDARY, "Close search");
         sClose.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { closeSearch(); } });
-        searchRow.addView(sClose, Ui.lp(dp(44), dp(44)));
+        searchRow.addView(sClose, Ui.lp(dp(48), dp(48)));
         searchRow.setVisibility(View.GONE);
         LinearLayout.LayoutParams sbl = Ui.lp(Ui.MATCH, dp(46));
         sbl.setMargins(dp(16), dp(2), dp(16), dp(8));
@@ -1694,6 +1698,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         colChips.setPadding(dp(16), 0, dp(16), dp(10));
         colScroll.addView(colChips);
         listHead.addView(colScroll, Ui.lp(Ui.MATCH, Ui.WRAP));
+        this.colScroll = colScroll;
 
         // first run: how to connect, in the library itself
         firstCard = buildFirstRun();
@@ -1834,16 +1839,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 String id = Collections.of(store, p);
                 if (id != null) { Integer n = counts.get(id); counts.put(id, n == null ? 1 : n + 1); }
             }
-        TextView add = Ui.toggleChip(this, "+ Collection", false);
-        add.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { newCollection(null); } });
-        LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
-        lp.rightMargin = dp(8);
-        colChips.addView(add, lp);
-        TextView addPhone = Ui.toggleChip(this, "+ Phone photos", false);
-        addPhone.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { PhoneShots.pick(MainActivity.this); } });
-        LinearLayout.LayoutParams pl = Ui.lp(Ui.WRAP, Ui.WRAP);
-        pl.rightMargin = dp(8);
-        colChips.addView(addPhone, pl);
+        colScroll.setVisibility(cols.isEmpty() || !selected.isEmpty() ? View.GONE : View.VISIBLE);
         for (final Collections.Col c : cols) {
             Integer n = counts.get(c.id);
             final String key = "coll:" + c.id;
@@ -1862,6 +1858,18 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             });
             colChips.addView(t, Ui.lp(Ui.WRAP, Ui.WRAP));
             ((LinearLayout.LayoutParams) t.getLayoutParams()).rightMargin = dp(8);
+            if (f.contains(key)) { // the one shown: its options in reach, not only on a long press
+                TextView more = Ui.toggleChip(this, "", false);
+                Icon mi = new Icon(Icon.MORE, Ui.TEXT);
+                mi.setBounds(0, 0, dp(18), dp(18));
+                more.setCompoundDrawables(mi, null, null, null);
+                more.setPadding(dp(10), 0, dp(10), 0);
+                more.setContentDescription(c.name + " options");
+                more.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { manageCollection(c.id); } });
+                LinearLayout.LayoutParams ml = Ui.lp(Ui.WRAP, Ui.WRAP);
+                ml.rightMargin = dp(8);
+                colChips.addView(more, ml);
+            }
         }
     }
 
@@ -2007,6 +2015,19 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         e.requestFocus();
     }
 
+    /** The library's + button: a new collection, or photos already on this phone. */
+    private void showAdd() {
+        final Sheet s = new Sheet(this);
+        s.title("Add", null, null);
+        s.action(Icon.FOLDER, "New collection", "A folder for a trip or a day: new shots go in while it's on", Ui.TEXT, new Runnable() {
+            public void run() { s.dismiss(); newCollection(null); }
+        });
+        s.action(Icon.PHONE, "Photos from this phone", "Edit them here like the camera's", Ui.TEXT, new Runnable() {
+            public void run() { s.dismiss(); PhoneShots.pick(MainActivity.this); }
+        });
+        s.show();
+    }
+
     private void manageCollection(final String id) {
         final Collections.Col c = Collections.get(store, id);
         if (c == null) return;
@@ -2044,11 +2065,16 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         s.action(Icon.DELETE, "Remove collection", "Shots and files stay on the phone", Ui.ALERT, new Runnable() {
             public void run() {
                 s.dismiss();
-                for (Photo p : all) if (id.equals(store.str("col:" + p.id))) Collections.assign(store, p.id, null);
-                Collections.remove(store, id);
-                Set<String> g = filters();
-                g.remove("coll:" + id);
-                saveFilters(g);
+                Page.ask(MainActivity.this, "Remove " + c.name + "?", "The shots leave the collection. They and their files stay on the phone.",
+                        "Remove", true, new Runnable() {
+                            public void run() {
+                                for (Photo p : all) if (id.equals(store.str("col:" + p.id))) Collections.assign(store, p.id, null);
+                                Collections.remove(store, id);
+                                Set<String> g = filters();
+                                g.remove("coll:" + id);
+                                saveFilters(g);
+                            }
+                        }, "Cancel", null);
             }
         });
         s.show();
@@ -2742,7 +2768,14 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             labels.add("Save copies of " + ed + " edited"); subs.add("New JPGs in Pictures/AlphaLink/Edited");
             acts.add(new Runnable() { public void run() { saveMany(list); } });
             labels.add("Clear edits"); subs.add("Back to the originals in AlphaLink. Saved copies stay");
-            acts.add(new Runnable() { public void run() { BatchEdit.clear(MainActivity.this, list); toast("Edits cleared"); refreshGrid(); } });
+            acts.add(new Runnable() {
+                public void run() {
+                    Page.ask(MainActivity.this, "Clear the edits of " + list.size() + (list.size() == 1 ? " shot?" : " shots?"),
+                            "They go back to the originals in AlphaLink. Copies you saved stay in your gallery.", "Clear", true, new Runnable() {
+                                public void run() { BatchEdit.clear(MainActivity.this, list); toast("Edits cleared"); refreshGrid(); }
+                            }, "Cancel", null);
+                }
+            });
         }
         Page.choose(this, "Edit " + list.size() + (list.size() == 1 ? " shot" : " shots"), labels.toArray(new String[0]), subs.toArray(new String[0]), new Page.Pick() {
             public void picked(int w) { acts.get(w).run(); }
@@ -2899,6 +2932,8 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         filterBtn.setTextColor(Ui.MARKER);
         filterBtn.setPadding(dp(12), 0, dp(more > 0 ? 14 : 12), 0);
         firstCard.setVisibility(store.ssid() == null && all.isEmpty() ? View.VISIBLE : View.GONE);
+        int quick = all.isEmpty() && f.isEmpty() ? View.GONE : View.VISIBLE; // nothing to sort yet
+        ((View) chipAll.getParent().getParent()).setVisibility(quick); // the whole row of chips
         refreshCollections(f);
 
         boolean selecting = !selected.isEmpty();

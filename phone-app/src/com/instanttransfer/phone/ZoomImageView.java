@@ -13,7 +13,8 @@ import android.widget.ImageView;
 
 /**
  * Photo viewer: pinch to zoom, double-tap to jump to 100% (actual pixels) at the tap point,
- * drag to pan. Fling left/right swipes to the next frame only when not zoomed in.
+ * drag to pan. Not zoomed in, the photo follows the finger: sideways to the next frame, down to
+ * close, up for details; let go short of the way and it springs back.
  */
 public class ZoomImageView extends ImageView {
     public interface Listener {
@@ -23,6 +24,7 @@ public class ZoomImageView extends ImageView {
         void onZoom(float zoom, float actualPercent); // zoom vs fit, and % of the original's pixels
         void onSwipeDown();            // flicked down while not zoomed: close, like the big gallery apps
         void onSwipeUp();              // flicked up while not zoomed: details
+        boolean canSwipe(int direction); // there's a photo that way, so a sideways drag pages
     }
 
     /** Up to 100 times the fit-to-screen size. */
@@ -74,8 +76,18 @@ public class ZoomImageView extends ImageView {
 
             @Override
             public boolean onScroll(MotionEvent a, MotionEvent b, float dx, float dy) {
-                if (zoom() <= 1.01f)
-                    return false;
+                if (zoom() <= 1.01f) {
+                    if (a == null || b == null || listener == null || scaler.isInProgress() || b.getPointerCount() > 1) return false;
+                    float tx = b.getX() - a.getX(), ty = b.getY() - a.getY();
+                    if (axis == 0) axis = Math.abs(tx) > Math.abs(ty) ? 1 : 2;
+                    if (axis == 1) setTranslationX(listener.canSwipe(tx < 0 ? 1 : -1) ? tx : tx * 0.25f); // the last one resists
+                    else {
+                        setTranslationY(ty > 0 ? ty : ty * 0.35f);
+                        float f = ty > 0 ? Math.min(1f, ty / (getHeight() * 0.6f)) : 0;
+                        setScaleX(1 - f * 0.15f); setScaleY(1 - f * 0.15f);
+                    }
+                    return true;
+                }
                 user.postTranslate(-dx, -dy);
                 clamp();
                 return true;
@@ -83,23 +95,12 @@ public class ZoomImageView extends ImageView {
 
             @Override
             public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
-                if (zoom() > 1.01f || a == null || b == null || listener == null)
+                if (zoom() > 1.01f || a == null || b == null || listener == null || axis == 0)
                     return false;
-                float dx = b.getX() - a.getX();
-                if (Math.abs(dx) > Ui.dp(getContext(), 60) && Math.abs(dx) > Math.abs(b.getY() - a.getY())) {
-                    listener.onSwipe(dx < 0 ? 1 : -1);
-                    return true;
-                }
-                float dy = b.getY() - a.getY();
-                if (dy > Ui.dp(getContext(), 90) && dy > Math.abs(dx) * 1.5f && vy > 0) {
-                    listener.onSwipeDown();
-                    return true;
-                }
-                if (-dy > Ui.dp(getContext(), 90) && -dy > Math.abs(dx) * 1.5f && vy < 0) {
-                    listener.onSwipeUp();
-                    return true;
-                }
-                return false;
+                float min = Ui.dp(getContext(), 400); // a quick flick goes even when short
+                if (axis == 1 && Math.abs(vx) > min && Math.abs(vx) > Math.abs(vy)) flung = settle(vx < 0 ? 1 : -1, 0);
+                else if (axis == 2 && Math.abs(vy) > min && Math.abs(vy) > Math.abs(vx)) flung = settle(0, vy > 0 ? 1 : -1);
+                return flung;
             }
         });
     }
@@ -235,11 +236,52 @@ public class ZoomImageView extends ImageView {
         a.start();
     }
 
+    private int axis;        // a drag at fit: 0 not yet, 1 sideways, 2 up or down
+    private boolean flung;   // the drag already ended in a flick
+
+    /** Ends a drag: pages (dx), closes or opens details (dy), or springs back. True when it went somewhere. */
+    private boolean settle(int dx, int dy) {
+        if (dx != 0 && listener.canSwipe(dx)) {
+            final int dir = dx;
+            final float w = getWidth();
+            animate().translationX(-dir * w).setDuration(120).withEndAction(new Runnable() {
+                public void run() {
+                    listener.onSwipe(dir);
+                    setTranslationX(dir * w * 0.35f); // the next one slides in from the side it came from
+                    animate().translationX(0).setDuration(170).start();
+                }
+            }).start();
+            return true;
+        }
+        if (dy > 0) { listener.onSwipeDown(); return true; }
+        if (dy < 0) listener.onSwipeUp();
+        springBack();
+        return dy < 0;
+    }
+
+    private void springBack() {
+        animate().translationX(0).translationY(0).scaleX(1).scaleY(1).setDuration(180).start();
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        int act = e.getActionMasked();
+        if (act == MotionEvent.ACTION_DOWN) { axis = 0; flung = false; animate().cancel(); }
+        if (act == MotionEvent.ACTION_POINTER_DOWN && axis != 0) { axis = 0; springBack(); } // a second finger: zooming
         scaler.onTouchEvent(e);
         if (!scaler.isInProgress())
             gestures.onTouchEvent(e);
+        if ((act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) && axis != 0) {
+            if (!flung) {
+                float tx = getTranslationX(), ty = getTranslationY();
+                if (act == MotionEvent.ACTION_CANCEL) springBack();
+                else if (axis == 1 && Math.abs(tx) > getWidth() * 0.22f) settle(tx < 0 ? 1 : -1, 0);
+                else if (axis == 2 && ty > getHeight() * 0.18f) settle(0, 1);
+                else if (axis == 2 && -ty > Ui.dp(getContext(), 50)) settle(0, -1);
+                else springBack();
+            }
+            axis = 0;
+        }
         if (zoom() > 1.01f && getParent() != null)
             getParent().requestDisallowInterceptTouchEvent(true);
         return true;

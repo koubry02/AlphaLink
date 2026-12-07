@@ -340,8 +340,7 @@ final class Pages {
             LinearLayout g = group("Network name");
             ssid = field(g, "DIRECT-xxxx:ILCE-5100", a.store.ssid(), false, null);
             g = group("Password");
-            pw = field(g, "8 characters or more", a.store.password(), true, null);
-            primary("Connect", new Runnable() {
+            final Runnable connect = new Runnable() {
                 public void run() {
                     String s = ssid.getText().toString().trim(), p = pw.getText().toString().trim();
                     if (s.length() == 0 || p.length() < 8) {
@@ -351,7 +350,14 @@ final class Pages {
                     close();
                     a.useWifi(s, p);
                 }
+            };
+            pw = field(g, "8 characters or more", a.store.password(), true, new Text() { public void done(String v) { connect.run(); } });
+            pw.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
+            ssid.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT); // the keyboard's key goes on to the password
+            ssid.setOnEditorActionListener(new android.widget.TextView.OnEditorActionListener() {
+                public boolean onEditorAction(android.widget.TextView v, int id, android.view.KeyEvent ev) { pw.requestFocus(); return true; }
             });
+            primary("Connect", connect);
         }
     }
 }

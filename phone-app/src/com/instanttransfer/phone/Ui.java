@@ -583,7 +583,7 @@ public final class Ui {
                 int extra = width - used;
                 boolean last = i >= n;
                 int add = count == 0 ? 0 : extra / count;
-                if (last && count > 0) { // a short last line only grows a little
+                if (last && count > 0 && !(start > 0 && count >= 2)) { // a lone short line only grows a little; a wrapped last line fills like the rest
                     int natural = (used - gap * (count - 1)) / count;
                     if (add > natural * 0.6f) add = 0;
                 }

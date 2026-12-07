@@ -407,7 +407,7 @@ public class Viewer implements ZoomImageView.Listener {
         setAction(rejectAct, Icon.REJECT, flag == -1 ? "Rejected" : "Reject", flag == -1 ? Ui.D.ALERT : Ui.D.TEXT);
         boolean haveJ = a.store.isImported(p.id + ".JPG"), haveR = a.store.isImported(p.id + ".ARW");
         String files = p.hasJpg() && p.hasRaw() ? "RAW + JPG" : p.hasRaw() ? "RAW" : "JPG";
-        String here = haveJ && haveR ? "both on phone" : haveJ ? "JPG on phone" : haveR ? "RAW on phone" : a.thumbs.live(p) ? "on the camera" : "on a camera that isn't connected";
+        String here = haveJ && haveR ? "both on phone" : haveJ ? "JPG on phone" : haveR ? "RAW on phone" : a.thumbs.live(p) ? "on the camera" : "camera not connected";
         String inStack = stack == null ? "" : (index + 1) + " of " + stack.size() + (a.topPick(stack) == p ? " · top pick" : "") + " · ";
         when.setText(inStack + files + " · " + here);
 
@@ -543,6 +543,11 @@ public class Viewer implements ZoomImageView.Listener {
             index = next;
             load();
         }
+    }
+
+    public boolean canSwipe(int dir) {
+        int next = index + dir;
+        return a.store.opt("swipe") && next >= 0 && next < items.size();
     }
 
     public void onSwipeDown() {

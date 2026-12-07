@@ -1,11 +1,10 @@
-# AlphaLink 5.58
+# AlphaLink 5.59
 
-From a review of the whole app:
-- Getting shots: Stop then Get again can't damage a copy; a file name the camera uses again (numbering reset, new card) is a new shot, never deleted uncopied.
-- Deleting over Wi-Fi only reaches the camera the shot is from. Send as you shoot files shots under the right camera.
-- RAWs from two cameras with the same file name no longer mix up.
-- The camera can close and power off while AlphaLink is out of sight and idle.
-- Location and Send as you shoot keep their own notifications; adding a phone picture twice no longer duplicates it; Free the card no longer freezes.
-- Larger uses less memory; Battery saver keeps the AI gentle on the battery.
-
-Install both APKs: the phone app first, then the camera app over USB from the phone (Settings > Camera on USB), or with a computer.
+From a review of every screen and interaction, in dark and light:
+- **Viewer:** the photo follows your finger. Drag sideways to the next one (let go early and it springs back; the last one resists), pull down to close, up for details.
+- **Library:** one **+** at the top for a new collection or photos from this phone. The collections row only shows when you have some, and the shown collection has an options button (no need to long-press). A first, empty library shows no filters.
+- **Asks first:** removing a collection, clearing the edits of several shots and deleting an imported look.
+- **Editor:** tapping Save twice no longer saves two copies. Colour Mix names each colour beside a dot, readable on any background. Wrapped setting chips fill the last line too. The Looks carousel says "No look" over the plain photo.
+- **Camera Wi-Fi:** the password is hidden, with Show to check it against the camera. The keyboard's key goes from the name to the password, then connects.
+- **Downloads:** AI results (depth and erased parts) can be cleared.
+- **Battery saver** describes what it really does. The viewer's file line is shorter and fits.

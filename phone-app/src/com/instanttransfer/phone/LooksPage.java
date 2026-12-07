@@ -228,7 +228,8 @@ final class LooksPage extends Page {
                     Page.choose(a, l.name, new String[] { Looks.isFavourite(a.store, l.name) ? "Remove from Favourites" : "Add to Favourites", "Delete this imported look" }, null, new Page.Pick() {
                         public void picked(int w) {
                             if (w == 0) heart.setVisibility(Looks.toggleFavourite(a.store, l.name) ? View.VISIBLE : View.GONE);
-                            else { Looks.remove(a, l.name); fill(); }
+                            else Page.ask(a, "Delete " + l.name + "?", "Photos already edited with it keep their look until you change it.", "Delete", true,
+                                    new Runnable() { public void run() { Looks.remove(a, l.name); fill(); } }, "Cancel", null);
                         }
                     });
                     return true;
