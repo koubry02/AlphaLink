@@ -19,8 +19,8 @@ import android.widget.TextView;
 public final class Ui {
     private Ui() {}
 
-    // Colour. The library, sheets and settings follow the theme (dark or light, set by init); the
-    // photo viewer and the editor stay dark in both, and use Ui.D.
+    // Colour. Everything follows the theme (dark or light, set by init). The photo viewer and the
+    // editor use Ui.D: a quieter canvas around the photo and frosted controls floating over it.
     public static boolean light;
     public static int BLACK = 0xFF000000;      // the page background: black, or white in light
     public static int SURFACE = 0xFF1B1C1E;
@@ -53,6 +53,7 @@ public final class Ui {
 
     public static void init(boolean useLight) {
         light = useLight;
+        D.init(useLight);
         if (useLight) {
             BLACK = 0xFFFFFFFF; SURFACE = 0xFFF0F2F4; SURFACE_2 = 0xFFE2E5E9; LINE = 0xFFC6CACF;
             TEXT = 0xFF1B1C1E; SECONDARY = 0xFF5F6368; MARKER = 0xFF8A5A00;
@@ -60,9 +61,9 @@ public final class Ui {
             SHEET = 0xFFFFFFFF; FLOAT = 0xFFE9ECEF; HANDLE = 0xFFC6CACF; HINT = 0xFF80868B; DIVIDER = 0xFFE2E5E9;
             RIPPLE = 0x1F000000; INVERSE = 0xFF2F3033; ON_INVERSE = 0xFFF1F1F1; INVERSE_ACCENT = MARKER_FILL;
         } else {
-            BLACK = D.BLACK; SURFACE = D.SURFACE; SURFACE_2 = D.SURFACE_2; LINE = D.LINE;
-            TEXT = D.TEXT; SECONDARY = D.SECONDARY; MARKER = D.MARKER;
-            ALERT = D.ALERT; ON_ALERT = 0xFF1A0503; OK = D.OK;
+            BLACK = 0xFF000000; SURFACE = 0xFF1B1C1E; SURFACE_2 = 0xFF2B2C2F; LINE = 0xFF3A3B3E;
+            TEXT = 0xFFF1F1F1; SECONDARY = 0xFF9AA0A6; MARKER = 0xFFF0AD1C;
+            ALERT = 0xFFFF6A5C; ON_ALERT = 0xFF1A0503; OK = 0xFF4FD16A;
             SHEET = 0xFF141517; FLOAT = 0xFF141517; HANDLE = 0xFF4A4C50; HINT = 0xFF6B7075; DIVIDER = 0xFF2A2B2E;
             RIPPLE = 0x22FFFFFF; INVERSE = 0xFFE9EAEC; ON_INVERSE = 0xFF1A1B1D; INVERSE_ACCENT = 0xFF8A5A00;
         }
@@ -83,32 +84,91 @@ public final class Ui {
         } catch (Throwable ignored) {}
     }
 
-    /** The photo viewer and editor: dark in both themes. */
+    /**
+     * The photo viewer and editor. A canvas a step off the page colour so the photo's own edges
+     * show, frosted controls floating over it (GLASS), and a deck for the editor's tools (PANEL).
+     * Set by init with the rest; the viewer drops to black when its bars are hidden.
+     */
     public static final class D {
         private D() {}
-        public static final int BLACK = 0xFF000000;
-        public static final int SURFACE = 0xFF1B1C1E;
-        public static final int SURFACE_2 = 0xFF2B2C2F;
-        public static final int LINE = 0xFF3A3B3E;
-        public static final int TEXT = 0xFFF1F1F1;
-        public static final int SECONDARY = 0xFF9AA0A6;
-        public static final int MARKER = 0xFFF0AD1C;
+        public static int BLACK = 0xFF000000;     // the canvas around the photo
+        public static int SURFACE = 0xFF1F2023;
+        public static int SURFACE_2 = 0xFF2B2C30;
+        public static int LINE = 0xFF3A3B3F;
+        public static int TEXT = 0xFFF1F1F1;
+        public static int SECONDARY = 0xFF9AA0A6;
+        public static int MARKER = 0xFFF0AD1C;    // text and icons; fills use MARKER_FILL
         public static final int ON_MARKER = 0xFF1A1300;
-        public static final int ALERT = 0xFFFF6A5C;
-        public static final int OK = 0xFF4FD16A;
+        public static int ALERT = 0xFFFF6A5C;
+        public static int OK = 0xFF4FD16A;
+        public static int GLASS = 0xD91C1D20;     // floating controls over the photo
+        public static int GLASS_LINE = 0x1FFFFFFF;
+        public static int PANEL = 0xFF121315;     // the editor's tool deck
+        public static int TRACK = 0xFF34363A;     // slider tracks
+
+        static void init(boolean light) {
+            if (light) {
+                BLACK = 0xFFEEF0F3; SURFACE = 0xFFFFFFFF; SURFACE_2 = 0xFFE6E8EC; LINE = 0xFFD3D6DB;
+                TEXT = 0xFF17181A; SECONDARY = 0xFF5F6368; MARKER = 0xFF8A5A00; ALERT = 0xFFC5221F; OK = 0xFF188038;
+                GLASS = 0xE6FFFFFF; GLASS_LINE = 0x14000000; PANEL = 0xFFFFFFFF; TRACK = 0xFFDDE0E4;
+            } else {
+                BLACK = 0xFF000000; SURFACE = 0xFF1F2023; SURFACE_2 = 0xFF2B2C30; LINE = 0xFF3A3B3F;
+                TEXT = 0xFFF1F1F1; SECONDARY = 0xFF9AA0A6; MARKER = 0xFFF0AD1C; ALERT = 0xFFFF6A5C; OK = 0xFF4FD16A;
+                GLASS = 0xD91C1D20; GLASS_LINE = 0x1FFFFFFF; PANEL = 0xFF121315; TRACK = 0xFF34363A;
+            }
+        }
 
         public static TextView ghost(Context c, String label) {
             TextView b = Ui.ghost(c, label);
             b.setTextColor(TEXT);
-            press(b, round(SURFACE, dp(c, 26)), RIPPLE);
+            press(b, round(SURFACE_2, dp(c, 26)), alpha(TEXT, 0.12f));
             return b;
         }
 
         public static TextView chip(Context c, String label) {
             TextView b = Ui.chip(c, label);
             b.setTextColor(TEXT);
-            press(b, outline(SURFACE, LINE, dp(c, 1), dp(c, 26)), RIPPLE);
+            press(b, round(SURFACE_2, dp(c, 26)), alpha(TEXT, 0.12f));
             return b;
+        }
+
+        /** A pill chip lit in yellow when on (aspect ratios, groups, choices). */
+        public static TextView pill(Context c, String label, boolean on) {
+            TextView b = text(c, 13.5f, on ? ON_MARKER : TEXT, true);
+            b.setText(label);
+            b.setGravity(Gravity.CENTER);
+            b.setMaxLines(1);
+            b.setMinHeight(dp(c, 40));
+            b.setPadding(dp(c, 16), 0, dp(c, 16), 0);
+            b.setSelected(on);
+            press(b, round(on ? MARKER_FILL : SURFACE_2, dp(c, 20)), on ? 0x33000000 : alpha(TEXT, 0.12f));
+            b.setClickable(true);
+            return b;
+        }
+
+        /** Frosted, rounded and lifted: controls that float over the photo. */
+        public static GradientDrawable glass(Context c, float radiusPx) {
+            GradientDrawable g = round(GLASS, radiusPx);
+            g.setStroke(Math.max(1, dp(c, 0.75f)), GLASS_LINE);
+            return g;
+        }
+
+        /** Gives a floating control its glass and a soft shadow. */
+        public static void floating(View v, float radiusPx) {
+            Context c = v.getContext();
+            v.setBackground(glass(c, radiusPx));
+            v.setElevation(dp(c, light ? 6 : 2));
+            v.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+        }
+
+        /** An icon button in its own frosted circle, for over the photo. */
+        public static View roundButton(Context c, String icon, String desc) {
+            android.widget.FrameLayout f = new android.widget.FrameLayout(c);
+            floating(f, dp(c, 22));
+            View b = iconButton(c, icon, TEXT, desc);
+            f.addView(b, new android.widget.FrameLayout.LayoutParams(MATCH, MATCH));
+            f.setContentDescription(null);
+            return f;
         }
     }
 

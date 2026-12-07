@@ -72,6 +72,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     private Ui.Dot connDot;
     private LinearLayout topBar, pill, selRow, dock, selBar, selGet;
     private android.widget.EditText searchBox;
+    private LinearLayout head, searchRow;
+    private View topBtn;
+    private boolean headHidden;
     private String query = "";
     private SheetList grid;
     private TextView formatChip, primaryBtn;
@@ -244,6 +247,10 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     /** Back closes what's open here first: the selection, then the transfer panel. */
     private boolean backInApp() {
+        if (searchOpen()) {
+            closeSearch();
+            return true;
+        }
         if (!selected.isEmpty()) {
             selected.clear();
             refreshGrid();
@@ -262,7 +269,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     private Object backCallback;
 
     void syncBack() {
-        boolean want = !selected.isEmpty() || (sheet != null && sheet.isShown());
+        boolean want = !selected.isEmpty() || (sheet != null && sheet.isShown()) || searchOpen();
         if (android.os.Build.VERSION.SDK_INT < 33 || want == (backCallback != null)) return;
         try {
             Class<?> ci = Class.forName("android.window.OnBackInvokedCallback");
@@ -1525,13 +1532,23 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP, 0);
         topBar.addView(pill, pl);
         topBar.addView(new View(this), Ui.weight(1));
+        // back to the newest shots: only once the sheet is well down, and up here, away from the photos
+        topBtn = Ui.iconButton(this, Icon.UP, Ui.TEXT, "Back to the top");
+        topBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { goToTop(); } });
+        topBtn.setVisibility(View.GONE);
+        topBar.addView(topBtn, Ui.lp(dp(48), dp(48)));
         View search = Ui.iconButton(this, Icon.SEARCH, Ui.TEXT, "Search");
         search.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleSearch(); } });
         topBar.addView(search, Ui.lp(dp(48), dp(48)));
         View gear = Ui.iconButton(this, Icon.GEAR, Ui.TEXT, "Settings");
         gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { new SettingsScreen(MainActivity.this).show(); } });
         topBar.addView(gear, Ui.lp(dp(48), dp(48)));
-        col.addView(topBar, Ui.lp(Ui.MATCH, dp(52)));
+        // the bar, selecting row and search float over the sheet: they slide away as it scrolls down
+        // and come back with the first move up
+        head = Ui.column(this);
+        head.setBackgroundColor(Ui.BLACK);
+        head.setClickable(true); // taps on its gaps don't reach the photos under it
+        head.addView(topBar, Ui.lp(Ui.MATCH, dp(52)));
 
         // selecting: the same place holds Stop selecting, the count and All
         selRow = Ui.row(this);
@@ -1552,7 +1569,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         });
         selRow.addView(selAll);
         selRow.setVisibility(View.GONE);
-        col.addView(selRow, Ui.lp(Ui.MATCH, dp(52)));
+        head.addView(selRow, Ui.lp(Ui.MATCH, dp(52)));
 
         // everything below scrolls away with the sheet, like the big gallery apps: only the bar above stays
         LinearLayout listHead = Ui.column(this);
@@ -1571,25 +1588,41 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         titleRow.addView(sub, Ui.weight(1));
         listHead.addView(titleRow, Ui.lp(Ui.MATCH, Ui.WRAP));
 
-        // search, when asked for
+        // search, when asked for: a box with its own close button
+        searchRow = Ui.row(this);
+        searchRow.setBackground(Ui.round(Ui.SURFACE, dp(22)));
+        searchRow.setPadding(dp(14), 0, dp(2), 0);
+        View sIcon = new View(this);
+        sIcon.setBackground(new Icon(Icon.SEARCH, Ui.SECONDARY, 2));
+        searchRow.addView(sIcon, Ui.lp(dp(18), dp(18)));
         searchBox = new android.widget.EditText(this);
         searchBox.setSingleLine(true);
         searchBox.setHint("File name, day or place");
         searchBox.setHintTextColor(Ui.HINT);
         searchBox.setTextColor(Ui.TEXT);
         searchBox.setTextSize(15);
-        searchBox.setBackground(Ui.round(Ui.SURFACE, dp(22)));
-        searchBox.setPadding(dp(18), 0, dp(18), 0);
+        searchBox.setBackground(null);
+        searchBox.setPadding(dp(10), 0, dp(4), 0);
         searchBox.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         searchBox.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a1, int b, int c) {}
             public void onTextChanged(CharSequence s, int a1, int b, int c) {}
             public void afterTextChanged(android.text.Editable s) { query = s.toString().trim().toLowerCase(Locale.ROOT); refreshGrid(); }
         });
-        searchBox.setVisibility(View.GONE);
-        LinearLayout.LayoutParams sbl = Ui.lp(Ui.MATCH, dp(44));
-        sbl.setMargins(dp(16), dp(4), dp(16), dp(6));
-        col.addView(searchBox, sbl);
+        searchBox.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            public boolean onEditorAction(TextView v, int id, android.view.KeyEvent e) {
+                hideKeyboard(); // keep the results, put the keyboard away
+                return true;
+            }
+        });
+        searchRow.addView(searchBox, new LinearLayout.LayoutParams(0, Ui.MATCH, 1));
+        View sClose = Ui.iconButton(this, Icon.CLOSE, Ui.SECONDARY, "Close search");
+        sClose.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { closeSearch(); } });
+        searchRow.addView(sClose, Ui.lp(dp(44), dp(44)));
+        searchRow.setVisibility(View.GONE);
+        LinearLayout.LayoutParams sbl = Ui.lp(Ui.MATCH, dp(46));
+        sbl.setMargins(dp(16), dp(2), dp(16), dp(8));
+        head.addView(searchRow, sbl);
 
         // quick views as chips, then filter and sort
         android.widget.HorizontalScrollView chipScroll = new android.widget.HorizontalScrollView(this);
@@ -1655,12 +1688,23 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         grid = new SheetList(this);
         grid.setDivider(null);
         grid.setDividerHeight(0);
-        grid.setPadding(0, 0, 0, dp(84));
+        grid.setPadding(0, dp(52), 0, dp(84));
         grid.setClipToPadding(false);
         grid.setSelector(new android.graphics.drawable.ColorDrawable(0));
         grid.addHeaderView(listHead, null, false);
         grid.setAdapter(adapter);
         col.addView(grid, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
+        frame.addView(head, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.TOP));
+        head.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                int h = b - t;
+                if (h != ob - ot && h > 0 && grid.getPaddingTop() != h) {
+                    boolean atTop = grid.getFirstVisiblePosition() == 0 && (grid.getChildCount() == 0 || grid.getChildAt(0).getTop() >= grid.getPaddingTop() - 1);
+                    grid.setPadding(0, h, 0, grid.getPaddingBottom());
+                    if (atTop) grid.setSelectionFromTop(0, h);
+                }
+            }
+        });
 
         // dock: what to get and the one main action, in the thumb zone
         dock = Ui.row(this);
@@ -2045,17 +2089,39 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         return t;
     }
 
+    private boolean searchOpen() { return searchRow != null && searchRow.getVisibility() == View.VISIBLE; }
+
+    /** The magnifier opens search; with it open, it closes it (as does its X and Back). */
     private void toggleSearch() {
-        boolean on = searchBox.getVisibility() != View.VISIBLE;
-        searchBox.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (searchOpen()) { closeSearch(); return; }
+        searchRow.setVisibility(View.VISIBLE);
+        showHead(true);
+        searchBox.requestFocus();
         android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (on) {
-            searchBox.requestFocus();
-            im.showSoftInput(searchBox, 0);
-        } else {
-            searchBox.setText("");
-            im.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
-        }
+        im.showSoftInput(searchBox, 0);
+        syncBack();
+    }
+
+    private void closeSearch() {
+        if (!searchOpen()) return;
+        hideKeyboard();
+        searchBox.setText("");
+        searchRow.setVisibility(View.GONE);
+        syncBack();
+    }
+
+    private void hideKeyboard() {
+        android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        im.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
+        searchBox.clearFocus();
+    }
+
+    private void goToTop() {
+        if (grid.getFirstVisiblePosition() > 40) grid.setSelection(0); // a long way down: jump, then settle
+        else grid.smoothScrollToPositionFromTop(0, 0, 250);
+        grid.post(new Runnable() { public void run() { grid.smoothScrollToPositionFromTop(0, 0, 200); } });
+        showHead(true);
+        grid.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
     }
 
     /** What the Get button fetches: a small sheet instead of cycling through a chip. */
@@ -2189,6 +2255,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     void scrollToTop() {
         if (grid != null) grid.setSelection(0);
+        showHead(false);
     }
 
     /** Orders the gallery by the chosen sort. The camera sends newest first. */
@@ -2313,11 +2380,46 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     /** The sheet moved by dy (down is positive): the dock slides away going down, back going up or at the top. */
     void sheetScrolled(int dy, boolean atTop) {
+        moveHead(dy, atTop);
         if (dock == null || dock.getVisibility() != View.VISIBLE) return;
         boolean hide = dy > dp(6) && !atTop;
         boolean show = dy < -dp(6) || atTop;
         if (hide && !dockHidden) { dockHidden = true; dock.animate().translationY(dock.getHeight()).setDuration(180).start(); }
         else if (show && dockHidden) { dockHidden = false; dock.animate().translationY(0).setDuration(180).start(); }
+    }
+
+    /**
+     * The bar over the sheet follows it away going down, and comes back whole with the first move
+     * up (a few pixels), like the big gallery apps. It stays while selecting or searching.
+     */
+    private void moveHead(int dy, boolean atTop) {
+        if (head == null) return;
+        boolean far = grid.getFirstVisiblePosition() > grid.getHeaderViewsCount() + 6;
+        if (topBtn != null && (topBtn.getVisibility() == View.VISIBLE) != far) topBtn.setVisibility(far ? View.VISIBLE : View.GONE);
+        if (atTop || !selected.isEmpty() || searchOpen()) { showHead(true); return; }
+        if (dy < -dp(3)) { showHead(true); return; }
+        if (dy > 0 && head.animate() != null) {
+            head.animate().cancel();
+            float t = Math.max(-head.getHeight(), head.getTranslationY() - dy);
+            head.setTranslationY(t);
+            headHidden = t <= -head.getHeight();
+        }
+    }
+
+    private void showHead(boolean animate) {
+        if (head == null || (head.getTranslationY() == 0 && !headHidden)) return;
+        headHidden = false;
+        if (animate) head.animate().translationY(0).setDuration(160).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+        else head.setTranslationY(0);
+    }
+
+    /** The sheet stopped: a half-hidden bar settles all the way in or out. */
+    void sheetIdle() {
+        if (head == null) return;
+        float t = head.getTranslationY();
+        if (t == 0 || t <= -head.getHeight()) return;
+        if (t > -head.getHeight() / 2f) showHead(true);
+        else { headHidden = true; head.animate().translationY(-head.getHeight()).setDuration(140).start(); }
     }
 
     /** Pinch on the sheet: -1 bigger frames, +1 smaller. Keeps the first frame on screen in view. */
@@ -2785,6 +2887,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
         boolean selecting = !selected.isEmpty();
         topBar.setVisibility(selecting ? View.GONE : View.VISIBLE);
+        if (selecting) showHead(true);
         selRow.setVisibility(selecting ? View.VISIBLE : View.GONE);
         title.setVisibility(selecting ? View.GONE : View.VISIBLE);
         if (selecting) {

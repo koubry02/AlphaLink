@@ -172,6 +172,7 @@ final class Editor {
         status.setText("Opening " + p.base);
         status.setVisibility(View.VISIBLE);
         d.show();
+        Ui.bars(d.getWindow(), Ui.light);
         reload();
     }
 
@@ -293,6 +294,10 @@ final class Editor {
     private TextView badge, tipsChip, status, compare, toolTitle, hud;
     private LinearLayout toolBar, toolHead, picker;
     private FrameLayout panel;
+    private LinearLayout deck;
+    private int panelMin;         // the panel only grows while a tool is open: nothing jumps under a finger
+    private String panelFor = "";
+    private final java.util.Map<String, Integer> panelScroll = new java.util.HashMap<String, Integer>();
     private final View[] dots = new View[TOOLS.length];
     private final java.util.Map<String, TextView> chipValues = new java.util.HashMap<String, TextView>();
     private final List<Slider> sliders = new ArrayList<Slider>();
@@ -303,45 +308,54 @@ final class Editor {
         root.setBackgroundColor(Ui.D.BLACK);
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
-                v.setPadding(0, in.getSystemWindowInsetTop(), 0, in.getSystemWindowInsetBottom());
+                v.setPadding(0, in.getSystemWindowInsetTop(), 0, 0);
+                if (deck != null) deck.setPadding(0, dp(8), 0, in.getSystemWindowInsetBottom()); // the deck runs under the navigation bar
                 return in;
             }
         });
 
         // top: close, which file, undo, redo, Save
+        // floating over the canvas: close on its own, the file, then history and Save together
         LinearLayout top = Ui.row(a);
-        top.setPadding(dp(4), 0, dp(12), 0);
+        top.setPadding(dp(8), dp(6), dp(8), dp(6));
         top.setGravity(Gravity.CENTER_VERTICAL);
-        View x = Ui.iconButton(a, Icon.CLOSE, Ui.D.TEXT, "Close");
-        x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { leave(); } });
-        top.addView(x, Ui.lp(dp(48), dp(48)));
+        View x = Ui.D.roundButton(a, Icon.CLOSE, "Close");
+        ((android.view.ViewGroup) x).getChildAt(0).setOnClickListener(new View.OnClickListener() { public void onClick(View v) { leave(); } });
+        top.addView(x, Ui.lp(dp(42), dp(42)));
         badge = Ui.text(a, 12, Ui.D.TEXT, true);
-        badge.setPadding(dp(10), dp(5), dp(10), dp(5));
-        badge.setBackground(Ui.outline(0, Ui.D.LINE, dp(1), dp(8)));
+        badge.setPadding(dp(12), dp(7), dp(12), dp(7));
+        badge.setLetterSpacing(0.08f);
+        Ui.D.floating(badge, dp(16));
         badge.setText(wantRaw() ? "RAW" : "JPG");
         if (p.hasRaw() && p.hasJpg()) {
             badge.setTooltipText("Switch between the RAW and the JPG");
             badge.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { switchSource(); } });
         }
         LinearLayout.LayoutParams bl = Ui.lp(Ui.WRAP, Ui.WRAP);
-        bl.leftMargin = dp(4);
+        bl.leftMargin = dp(6);
         top.addView(badge, bl);
         top.addView(new View(a), Ui.weight(1));
+        LinearLayout history = Ui.row(a); // one frosted capsule: edits, undo, redo
+        Ui.D.floating(history, dp(22));
         View edits = Ui.iconButton(a, Icon.COPY, Ui.D.TEXT, "Edits of this photo");
         edits.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showEdits(); } });
-        top.addView(edits, Ui.lp(dp(48), dp(48)));
+        history.addView(edits, Ui.lp(dp(40), dp(42)));
         undoBtn = Ui.iconButton(a, Icon.UNDO, Ui.D.TEXT, "Undo");
         undoBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { undo(); } });
-        top.addView(undoBtn, Ui.lp(dp(48), dp(48)));
+        history.addView(undoBtn, Ui.lp(dp(40), dp(42)));
         redoBtn = Ui.iconButton(a, Icon.REDO, Ui.D.TEXT, "Redo");
         redoBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { redo(); } });
-        top.addView(redoBtn, Ui.lp(dp(48), dp(48)));
+        history.addView(redoBtn, Ui.lp(dp(40), dp(42)));
+        top.addView(history, Ui.lp(Ui.WRAP, dp(42)));
         if (UltraHdr.supported()) { // HDR photo for this save: bright parts glow on HDR screens
-            hdrChip = Ui.D.chip(a, "HDR");
-            hdrChip.setTextSize(13);
-            hdrChip.setMinHeight(dp(40));
-            hdrChip.setMinimumHeight(dp(40));
+            hdrChip = Ui.text(a, 12.5f, Ui.D.TEXT, true);
+            hdrChip.setGravity(Gravity.CENTER);
+            hdrChip.setLetterSpacing(0.06f);
+            hdrChip.setMinHeight(dp(42));
+            hdrChip.setMinimumHeight(dp(42));
             hdrChip.setPadding(dp(10), 0, dp(10), 0);
+            Ui.D.floating(hdrChip, dp(22));
+            Ui.haptic(hdrChip);
             hdrChip.setTooltipText("Save as an HDR photo");
             hdrChip.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -353,21 +367,22 @@ final class Editor {
                 }
             });
             LinearLayout.LayoutParams hl = Ui.lp(Ui.WRAP, Ui.WRAP);
-            hl.leftMargin = dp(4);
+            hl.leftMargin = dp(6);
             top.addView(hdrChip, hl);
             showHdr();
         }
         TextView save = Ui.primary(a, "Save");
         save.setTextSize(14);
-        save.setMinHeight(dp(40));
-        save.setMinimumHeight(dp(40));
-        save.setPadding(dp(20), 0, dp(20), 0);
+        save.setMinHeight(dp(42));
+        save.setMinimumHeight(dp(42));
+        save.setPadding(dp(16), 0, dp(16), 0);
+        save.setElevation(dp(3));
         save.setTooltipText("Save an edited copy. The original stays as it is");
         save.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { save(); } });
         LinearLayout.LayoutParams sl = Ui.lp(Ui.WRAP, Ui.WRAP);
-        sl.leftMargin = dp(8);
+        sl.leftMargin = dp(6);
         top.addView(save, sl);
-        root.addView(top, Ui.lp(Ui.MATCH, dp(56)));
+        root.addView(top, Ui.lp(Ui.MATCH, dp(58)));
 
         // the photo, as big as it can be
         FrameLayout stage = new FrameLayout(a);
@@ -395,20 +410,20 @@ final class Editor {
         compare = Ui.text(a, 13, Ui.D.TEXT, true);
         compare.setText("Original");
         compare.setPadding(dp(14), dp(6), dp(14), dp(6));
-        compare.setBackground(Ui.round(0xCC1B1C1E, dp(16)));
+        Ui.D.floating(compare, dp(16));
         compare.setVisibility(View.GONE);
         FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         cl.topMargin = dp(12);
         stage.addView(compare, cl);
         hud = Ui.text(a, 15, Ui.D.TEXT, true);
         hud.setPadding(dp(16), dp(8), dp(16), dp(8));
-        hud.setBackground(Ui.round(0xE01B1C1E, dp(18)));
+        Ui.D.floating(hud, dp(20));
         hud.setVisibility(View.GONE);
         FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         hl.topMargin = dp(12);
         stage.addView(hud, hl);
         picker = Ui.column(a);
-        picker.setBackground(Ui.round(0xE61B1C1E, dp(18)));
+        Ui.D.floating(picker, dp(20));
         picker.setPadding(dp(6), dp(6), dp(6), dp(6));
         picker.setVisibility(View.GONE);
         stage.addView(picker, new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER));
@@ -419,14 +434,14 @@ final class Editor {
         tipsChip.setCompoundDrawablePadding(dp(6));
         tipsChip.setGravity(Gravity.CENTER_VERTICAL);
         tipsChip.setPadding(dp(12), dp(9), dp(16), dp(9));
-        tipsChip.setBackground(Ui.round(0xCC1B1C1E, dp(20)));
+        Ui.D.floating(tipsChip, dp(20));
         tipsChip.setVisibility(View.GONE);
         tipsChip.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showTips(); } });
         FrameLayout.LayoutParams tl = new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM | Gravity.START);
         tl.setMargins(dp(12), 0, 0, dp(12));
         stage.addView(tipsChip, tl);
         FrameLayout cmpWrap = new FrameLayout(a);
-        cmpWrap.setBackground(Ui.round(0xCC1B1C1E, dp(24)));
+        Ui.D.floating(cmpWrap, dp(24));
         View cmp = Ui.iconButton(a, Icon.COMPARE, Ui.D.TEXT, "Hold to see the original");
         cmp.setOnTouchListener(new View.OnTouchListener() {
             public boolean onTouch(View v, MotionEvent e) {
@@ -441,7 +456,7 @@ final class Editor {
         ml.setMargins(0, 0, dp(12), dp(12));
         stage.addView(cmpWrap, ml);
         FrameLayout gridWrap = new FrameLayout(a); // beside compare: the top bar is full
-        gridWrap.setBackground(Ui.round(0xCC1B1C1E, dp(24)));
+        Ui.D.floating(gridWrap, dp(24));
         View gridBtn = Ui.iconButton(a, Icon.GRID, Ui.D.TEXT, "Grid to line things up");
         gridBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { chooseGrid(); } });
         gridWrap.addView(gridBtn, new FrameLayout.LayoutParams(dp(48), dp(48)));
@@ -453,51 +468,80 @@ final class Editor {
         stage.addView(status, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         root.addView(stage, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
 
-        // the open tool's settings
+        // the deck: one surface with rounded top corners holding the open tool's settings over
+        // the row of tools (or Cancel / the tool / Apply while one is open)
+        deck = Ui.column(a);
+        android.graphics.drawable.GradientDrawable deckBg = new android.graphics.drawable.GradientDrawable();
+        deckBg.setColor(Ui.D.PANEL);
+        deckBg.setCornerRadii(new float[] { dp(28), dp(28), dp(28), dp(28), 0, 0, 0, 0 });
+        deck.setBackground(deckBg);
+        deck.setElevation(dp(Ui.light ? 12 : 0));
+        deck.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+        deck.setPadding(0, dp(8), 0, 0);
         panel = new FrameLayout(a);
-        panel.setBackgroundColor(Ui.D.BLACK);
         panel.setVisibility(View.GONE);
-        root.addView(panel, Ui.lp(Ui.MATCH, Ui.WRAP));
+        deck.addView(panel, Ui.lp(Ui.MATCH, Ui.WRAP));
 
-        // bottom: the seven tools, or Cancel / the tool / Apply while one is open
         FrameLayout bottom = new FrameLayout(a);
         toolBar = Ui.row(a);
-        toolBar.setPadding(dp(4), 0, dp(4), 0);
+        toolBar.setPadding(dp(6), 0, dp(6), 0);
         for (int i = 0; i < TOOLS.length; i++) {
             final String t = TOOLS[i];
-            FrameLayout cell = new FrameLayout(a);
-            LinearLayout b = Ui.barAction(a, TOOL_ICONS[i], t, Ui.D.TEXT);
-            b.setMinimumWidth(0);
-            b.setPadding(0, dp(6), 0, dp(6));
-            b.setTooltipText(t);
-            b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openTool(t); } });
-            cell.addView(b, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+            LinearLayout b = Ui.column(a);
+            b.setGravity(Gravity.CENTER);
+            FrameLayout iconWrap = new FrameLayout(a); // the pill behind the icon lights when the tool has changes
+            View ic = new View(a);
+            ic.setBackground(new Icon(TOOL_ICONS[i], Ui.D.TEXT));
+            FrameLayout.LayoutParams il = new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER);
+            iconWrap.addView(ic, il);
             View dot = new View(a);
-            dot.setBackground(Ui.round(Ui.D.MARKER, dp(3)));
+            dot.setBackground(Ui.round(Ui.MARKER_FILL, dp(3)));
             dot.setVisibility(View.GONE);
-            FrameLayout.LayoutParams dl = new FrameLayout.LayoutParams(dp(6), dp(6), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-            dl.topMargin = dp(7);
-            dl.leftMargin = dp(20);
-            cell.addView(dot, dl);
+            FrameLayout.LayoutParams dl = new FrameLayout.LayoutParams(dp(6), dp(6), Gravity.TOP | Gravity.END);
+            dl.setMargins(0, dp(3), dp(8), 0);
+            iconWrap.addView(dot, dl);
             dots[i] = dot;
-            toolBar.addView(cell, new LinearLayout.LayoutParams(0, Ui.MATCH, 1));
+            b.addView(iconWrap, Ui.lp(dp(52), dp(30)));
+            TextView lab = Ui.text(a, 11.5f, Ui.D.SECONDARY, true);
+            lab.setText(t);
+            lab.setSingleLine(true);
+            lab.setPadding(0, dp(4), 0, 0);
+            b.addView(lab);
+            b.setContentDescription(t);
+            b.setTooltipText(t);
+            b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Ui.alpha(Ui.D.TEXT, 0.12f)), null,
+                    Ui.round(0xFFFFFFFF, dp(18))));
+            b.setClickable(true);
+            Ui.haptic(b);
+            b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openTool(t); } });
+            toolBar.addView(b, new LinearLayout.LayoutParams(0, Ui.MATCH, 1));
         }
         bottom.addView(toolBar, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         toolHead = Ui.row(a);
         toolHead.setGravity(Gravity.CENTER_VERTICAL);
-        toolHead.setPadding(dp(8), 0, dp(8), 0);
+        toolHead.setPadding(dp(12), 0, dp(12), 0);
         toolHead.setVisibility(View.GONE);
         View cancel = Ui.iconButton(a, Icon.CLOSE, Ui.D.TEXT, "Cancel: back to before this tool");
+        cancel.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Ui.alpha(Ui.D.TEXT, 0.14f)),
+                new android.graphics.drawable.InsetDrawable(new Icon(Icon.CLOSE, Ui.D.TEXT), dp(13)), null));
+        FrameLayout cw = new FrameLayout(a);
+        cw.setBackground(Ui.round(Ui.D.SURFACE_2, dp(22)));
+        cw.addView(cancel, new FrameLayout.LayoutParams(dp(44), dp(44)));
         cancel.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { cancelTool(); } });
-        toolHead.addView(cancel, Ui.lp(dp(48), dp(48)));
-        toolTitle = Ui.text(a, 15, Ui.D.TEXT, true);
+        toolHead.addView(cw, Ui.lp(dp(44), dp(44)));
+        toolTitle = Ui.text(a, 16, Ui.D.TEXT, true);
         toolTitle.setGravity(Gravity.CENTER);
         toolHead.addView(toolTitle, Ui.weight(1));
-        View apply = Ui.iconButton(a, Icon.CHECK, Ui.D.MARKER, "Apply");
+        FrameLayout aw = new FrameLayout(a);
+        aw.setBackground(Ui.round(Ui.MARKER_FILL, dp(22)));
+        View apply = Ui.iconButton(a, Icon.CHECK, Ui.ON_MARKER, "Apply");
         apply.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { applyTool(); } });
-        toolHead.addView(apply, Ui.lp(dp(48), dp(48)));
+        aw.addView(apply, new FrameLayout.LayoutParams(dp(44), dp(44)));
+        toolHead.addView(aw, Ui.lp(dp(44), dp(44)));
         bottom.addView(toolHead, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-        root.addView(bottom, Ui.lp(Ui.MATCH, dp(68)));
+        deck.addView(bottom, Ui.lp(Ui.MATCH, dp(68)));
+        root.addView(deck, Ui.lp(Ui.MATCH, Ui.WRAP));
+        engine.canvas = Ui.D.BLACK;
 
         d.setContentView(root);
         d.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
@@ -545,7 +589,7 @@ final class Editor {
             LinearLayout r = Ui.row(a);
             r.setMinimumWidth(dp(220));
             r.setPadding(dp(14), dp(7), dp(14), dp(7));
-            if (on) r.setBackground(Ui.round(Ui.D.MARKER, dp(12)));
+            if (on) r.setBackground(Ui.round(Ui.MARKER_FILL, dp(12)));
             TextView n = Ui.text(a, 15, on ? Ui.D.ON_MARKER : Ui.D.TEXT, on);
             n.setText(k.name);
             r.addView(n, Ui.weight(1));
@@ -1252,9 +1296,27 @@ final class Editor {
         tab = t;
         if (wasMasks != t.equals("Masks") && !params.masks.isEmpty()) { repaintMasks(); push(); }
         boolean open = t.length() > 0;
+        boolean opening = open && panel.getVisibility() != View.VISIBLE;
+        // where the open panel was scrolled to, so a rebuild after a tap doesn't move things under the finger
+        if (panel.getChildCount() > 0 && panel.getChildAt(0) instanceof ScrollView)
+            panelScroll.put(panelFor, ((ScrollView) panel.getChildAt(0)).getScrollY());
+        if (!t.equals(panelFor)) { panelMin = 0; panelFor = t; }
+        if (opening) panelScroll.remove(t);
+        if (panel.getHeight() > panelMin && open && !opening) panelMin = panel.getHeight();
+        panel.setMinimumHeight(open ? panelMin : 0);
+        if (toolBar.getVisibility() == (open ? View.VISIBLE : View.GONE)) {
+            View in = open ? toolHead : toolBar;
+            in.setAlpha(0f);
+            in.animate().alpha(1f).setDuration(160).start();
+        }
         toolBar.setVisibility(open ? View.GONE : View.VISIBLE);
         toolHead.setVisibility(open ? View.VISIBLE : View.GONE);
         panel.setVisibility(open ? View.VISIBLE : View.GONE);
+        if (opening) { // the settings rise into the deck
+            panel.setAlpha(0f);
+            panel.setTranslationY(dp(24));
+            panel.animate().alpha(1f).translationY(0).setDuration(220).setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start();
+        }
         panel.removeAllViews();
         chipValues.clear();
         sliders.clear();
@@ -1288,11 +1350,15 @@ final class Editor {
         else if (t.equals("Auto")) autoPanel(col);
         else if (t.equals("Crop")) cropPanel(col);
         else if (t.equals("Masks")) masksPanel(col);
-        ScrollView sv = new ScrollView(a) {
+        final ScrollView sv = new ScrollView(a) {
             @Override protected void onMeasure(int w, int h) { super.onMeasure(w, MeasureSpec.makeMeasureSpec(dp(236), MeasureSpec.AT_MOST)); }
         };
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         sv.addView(col);
         panel.addView(sv, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+        final Integer was = panelScroll.get(t);
+        if (was != null && was > 0) sv.post(new Runnable() { public void run() { sv.scrollTo(0, was); } });
     }
 
     /** A setting as a chip: its value over its name, lit when it's the one the slider changes. */
@@ -1302,7 +1368,7 @@ final class Editor {
         c.setGravity(Gravity.CENTER);
         c.setPadding(dp(14), dp(5), dp(14), dp(6));
         c.setMinimumHeight(dp(48));
-        c.setBackground(Ui.round(on ? Ui.D.MARKER : Ui.D.SURFACE, dp(14)));
+        c.setBackground(Ui.round(on ? Ui.MARKER_FILL : Ui.D.SURFACE_2, dp(18)));
         TextView v = Ui.text(a, 14, Ui.D.TEXT, true);
         v.setTag(on);
         c.addView(v);
@@ -1327,7 +1393,7 @@ final class Editor {
         c.setGravity(Gravity.CENTER);
         c.setPadding(dp(14), dp(5), dp(14), dp(6));
         c.setMinimumHeight(dp(48));
-        c.setBackground(Ui.round(on ? Ui.D.MARKER : Ui.D.SURFACE, dp(14)));
+        c.setBackground(Ui.round(on ? Ui.MARKER_FILL : Ui.D.SURFACE_2, dp(18)));
         TextView v = Ui.text(a, 14, on ? Ui.D.ON_MARKER : Ui.D.TEXT, true);
         v.setText(part);
         c.addView(v);
@@ -1538,10 +1604,8 @@ final class Editor {
         LinearLayout row = Ui.row(a);
         hs.addView(row);
         for (final String asp : EditParams.ASPECTS) {
-            TextView c = Ui.D.chip(a, asp);
-            c.setMinHeight(dp(40));
             boolean on = asp.equals(params.aspect);
-            if (on) { c.setBackground(Ui.round(Ui.D.MARKER, dp(26))); c.setTextColor(Ui.D.ON_MARKER); }
+            TextView c = Ui.D.pill(a, asp, on);
             c.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { params.aspect = asp; params.panX = params.panY = 0; push(); remember(); refresh(); }
             });
@@ -1679,7 +1743,7 @@ final class Editor {
         final ImageView iv = new ImageView(a);
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         boolean on = l == null ? params.look == null : l.name.equals(params.look);
-        iv.setBackground(Ui.round(on ? Ui.D.MARKER : Ui.D.SURFACE, dp(12)));
+        iv.setBackground(Ui.round(on ? Ui.MARKER_FILL : Ui.D.SURFACE_2, dp(12)));
         iv.setPadding(dp(3), dp(3), dp(3), dp(3));
         iv.setClipToOutline(true);
         frame.addView(iv, new FrameLayout.LayoutParams(dp(76), dp(76)));
@@ -1691,7 +1755,7 @@ final class Editor {
         frame.addView(heart, hl);
         if (on && l != null) { // the one on the photo: tap it to set its strength
             View adj = new View(a);
-            adj.setBackground(new Icon(Icon.ADJUST, Ui.D.TEXT));
+            adj.setBackground(new Icon(Icon.ADJUST, 0xFFFFFFFF));
             FrameLayout.LayoutParams al = new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER);
             View dim = new View(a);
             dim.setBackground(Ui.round(0x66000000, dp(12)));
@@ -1892,10 +1956,7 @@ final class Editor {
     }
 
     private TextView chipIn(LinearLayout row, String label, boolean on, final Runnable r) {
-        TextView c = Ui.D.chip(a, label);
-        c.setMinHeight(dp(40));
-        c.setTextSize(13);
-        if (on) { c.setBackground(Ui.round(Ui.D.MARKER, dp(26))); c.setTextColor(Ui.D.ON_MARKER); }
+        TextView c = Ui.D.pill(a, label, on);
         c.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         Ui.haptic(c);
         LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.WRAP);
@@ -1951,7 +2012,7 @@ final class Editor {
             line.setStrokeWidth(dp(2));
             line.setStyle(Paint.Style.STROKE);
             dot.setColor(Ui.D.MARKER);
-            hist.setColor(0xFF26272A);
+            hist.setColor(Ui.D.SURFACE_2);
             if (small != null) {
                 for (int q : small) {
                     int r = q >> 16 & 0xFF, g = q >> 8 & 0xFF, b = q & 0xFF;
@@ -2418,7 +2479,9 @@ final class Editor {
         private final float min, max, def;
         private float value;
         private final Change cb;
-        private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG), val = new Paint(Paint.ANTI_ALIAS_FLAG), track = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG), val = new Paint(Paint.ANTI_ALIAS_FLAG), track = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(Paint.ANTI_ALIAS_FLAG),
+                knob = new Paint(Paint.ANTI_ALIAS_FLAG), ring = new Paint(Paint.ANTI_ALIAS_FLAG), pill = new Paint(Paint.ANTI_ALIAS_FLAG), tick = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF box = new android.graphics.RectF();
         private final android.view.GestureDetector taps;
         private boolean dragging, pen;
         private float downX, downValue;
@@ -2427,10 +2490,15 @@ final class Editor {
             super(c);
             this.label = label; this.min = min; this.max = max; this.def = def; this.unit = unit; this.value = value; this.cb = cb;
             float d = c.getResources().getDisplayMetrics().density;
-            text.setColor(Ui.D.TEXT); text.setTextSize(14 * d);
-            val.setTextSize(13 * d); val.setTextAlign(Paint.Align.RIGHT); val.setFakeBoldText(true);
-            track.setColor(Ui.D.LINE); track.setStrokeWidth(3 * d); track.setStrokeCap(Paint.Cap.ROUND);
-            fill.setColor(Ui.D.MARKER); fill.setStrokeWidth(3 * d); fill.setStrokeCap(Paint.Cap.ROUND);
+            text.setColor(Ui.D.TEXT); text.setTextSize(14 * d); text.setTypeface(Ui.MEDIUM);
+            val.setTextSize(13 * d); val.setTextAlign(Paint.Align.CENTER); val.setTypeface(Ui.MEDIUM);
+            track.setColor(Ui.D.TRACK); track.setStrokeWidth(6 * d); track.setStrokeCap(Paint.Cap.ROUND);
+            fill.setColor(Ui.MARKER_FILL); fill.setStrokeWidth(6 * d); fill.setStrokeCap(Paint.Cap.ROUND);
+            knob.setColor(0xFFFFFFFF);
+            knob.setShadowLayer(3 * d, 0, 1 * d, 0x55000000);
+            ring.setColor(Ui.MARKER_FILL); ring.setStyle(Paint.Style.STROKE); ring.setStrokeWidth(3 * d);
+            pill.setColor(Ui.D.SURFACE_2);
+            tick.setColor(Ui.D.SECONDARY);
             taps = new android.view.GestureDetector(c, new android.view.GestureDetector.SimpleOnGestureListener() {
                 @Override public boolean onDoubleTap(MotionEvent e) { set(Slider.this.def, true); return true; }
             });
@@ -2464,25 +2532,44 @@ final class Editor {
 
         private float pad() { return 10 * getResources().getDisplayMetrics().density; }
 
+        /**
+         * The name on the left and the value in a pill on the right; a thick track filled in yellow
+         * from the middle (or the start) to the knob. While dragging, the value rides above the knob.
+         */
         @Override
         protected void onDraw(Canvas c) {
             float d = getResources().getDisplayMetrics().density, w = getWidth(), p = pad();
-            c.drawText(label, p, 20 * d, text);
-            val.setColor(Math.abs(value - def) > 1e-3 ? Ui.D.MARKER : Ui.D.SECONDARY);
-            c.drawText(shown(), w - p, 20 * d, val);
-            float y = 42 * d, x0 = p, x1 = w - p;
+            boolean changed = Math.abs(value - def) > 1e-3;
+            float y = 44 * d, x0 = p + 4 * d, x1 = w - p - 4 * d;
+            float zero = x0 + (x1 - x0) * (def - min) / (max - min);
+            float at = x0 + (x1 - x0) * (value - min) / (max - min);
+            String v = shown();
+            float vw = val.measureText(v) + 18 * d, vx = dragging ? Math.max(p + vw / 2, Math.min(w - p - vw / 2, at)) : w - p - vw / 2;
+            if (!dragging || vx - vw / 2 > p + text.measureText(label) + 6 * d) c.drawText(label, p, 19 * d, text); // the riding value may cover the name
+            if (dragging || changed) {
+                pill.setColor(dragging ? Ui.MARKER_FILL : Ui.D.SURFACE_2);
+                box.set(vx - vw / 2, 4 * d, vx + vw / 2, 26 * d);
+                c.drawRoundRect(box, 11 * d, 11 * d, pill);
+            }
+            val.setColor(dragging ? Ui.ON_MARKER : changed ? Ui.D.MARKER : Ui.D.SECONDARY);
+            c.drawText(v, vx, 19.5f * d, val);
             if (unit.equals("hue")) {
                 int[] cols = new int[13];
                 for (int i = 0; i <= 12; i++) cols[i] = android.graphics.Color.HSVToColor(new float[] { i * 30f, 0.8f, 0.9f });
                 Paint rb = new Paint(track);
                 rb.setShader(new android.graphics.LinearGradient(x0, 0, x1, 0, cols, null, android.graphics.Shader.TileMode.CLAMP));
                 c.drawLine(x0, y, x1, y, rb);
-            } else c.drawLine(x0, y, x1, y, track);
-            float zero = x0 + (x1 - x0) * (def - min) / (max - min);
-            float at = x0 + (x1 - x0) * (value - min) / (max - min);
-            c.drawLine(zero, y - 6 * d, zero, y + 6 * d, track);
-            c.drawLine(zero, y, at, y, fill);
-            c.drawCircle(at, y, (dragging ? 11 : 9) * d, fill);
+            } else {
+                c.drawLine(x0, y, x1, y, track);
+                tick.setAlpha(90);
+                for (int i = 1; i < 10; i++) { float tx = x0 + (x1 - x0) * i / 10f; if (Math.abs(tx - zero) > 2 * d) c.drawCircle(tx, y, 1.2f * d, tick); }
+                c.drawLine(zero, y, at, y, fill);
+            }
+            tick.setAlpha(255);
+            c.drawCircle(zero, y, 2.5f * d, tick);
+            float r = (dragging ? 13 : 11) * d;
+            c.drawCircle(at, y, r, knob);
+            c.drawCircle(at, y, r - 1.5f * d, ring);
         }
 
         private void set(float v, boolean done) {

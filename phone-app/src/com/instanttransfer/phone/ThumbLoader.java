@@ -140,14 +140,14 @@ public class ThumbLoader {
         }
         if (thumb) {
             byte[] kept = Library.readThumb(p);
-            if (kept != null) return BitmapFactory.decodeByteArray(kept, 0, kept.length);
+            if (kept != null) return thumbBitmap(kept);
         }
         if (live(p)) {
             int[] orient = { 1 };
             byte[] data = get(p, "/" + kind + "/" + p.path(), 20000, orient);
             exifDeg.put(p.id, degrees(orient[0]));
             if (thumb) { Library.saveThumb(p, data); Library.saveOrient(p, orient[0]); }
-            return maxSide > 1 ? decode(data, maxSide, Bitmap.Config.ARGB_8888) : BitmapFactory.decodeByteArray(data, 0, data.length);
+            return maxSide > 1 ? decode(data, maxSide, Bitmap.Config.ARGB_8888) : thumbBitmap(data);
         }
         Uri local = p.hasJpg() ? localJpeg(p) : null;
         if (local != null) {
@@ -157,7 +157,7 @@ public class ThumbLoader {
         }
         if (!thumb) {
             byte[] kept = Library.readThumb(p);
-            if (kept != null) return BitmapFactory.decodeByteArray(kept, 0, kept.length);
+            if (kept != null) return thumbBitmap(kept);
         }
         return null;
     }
@@ -191,6 +191,55 @@ public class ThumbLoader {
                 }
             }
         });
+    }
+
+    /** The camera's 160 px thumbnail without the black bars it has above and below a 3:2 photo. */
+    static Bitmap thumbBitmap(byte[] data) {
+        Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length);
+        return b == null ? null : trimBars(b);
+    }
+
+    /**
+     * Cuts the black bars off a camera thumbnail: a 3:2 or 16:9 photo padded into 4:3 has them
+     * above and below, a 1:1 photo at the sides. Only cut when both edges are black and what's
+     * left has one of those shapes, so a dark photo keeps its edges.
+     */
+    static Bitmap trimBars(Bitmap b) {
+        int w = b.getWidth(), h = b.getHeight();
+        if (w < 16 || h < 16 || w > 640 || h > 640) return b;
+        int[] px = new int[w * h];
+        b.getPixels(px, 0, w, 0, 0, w, h);
+        int top = 0, bot = 0, left = 0, right = 0;
+        while (top < h / 4 && dark(px, w, 0, top, w, 1)) top++;
+        while (bot < h / 4 && dark(px, w, 0, h - 1 - bot, w, 1)) bot++;
+        while (left < w / 4 && dark(px, w, left, 0, 1, h)) left++;
+        while (right < w / 4 && dark(px, w, w - 1 - right, 0, 1, h)) right++;
+        int nw = w, nh = h;
+        if (Math.min(top, bot) >= 2) nh = fit(h - top - bot, new float[] { w * 2f / 3, w * 9f / 16, w * 3f / 2, w * 16f / 9 });
+        else if (Math.min(left, right) >= 2) nw = fit(w - left - right, new float[] { h, h * 2f / 3, h * 3f / 2 });
+        if (nw <= 0 || nh <= 0 || (nw == w && nh == h)) return b;
+        nw = Math.min(w, nw); nh = Math.min(h, nh);
+        Bitmap c = Bitmap.createBitmap(b, (w - nw) / 2, (h - nh) / 2, nw, nh);
+        if (c != b) b.recycle();
+        return c;
+    }
+
+    /** The picture size among the shapes that matches what's between the bars (a little inside it), or 0. */
+    private static int fit(int between, float[] shapes) {
+        for (float s : shapes) if (Math.abs(s - between) <= 3) return Math.max(1, Math.min(between, Math.round(s)) - 2);
+        return 0;
+    }
+
+    /** True when the strip is black: every pixel's brightest channel under 28 and the average under 10. */
+    private static boolean dark(int[] px, int w, int x0, int y0, int sw, int sh) {
+        long sum = 0;
+        for (int y = y0; y < y0 + sh; y++)
+            for (int x = x0; x < x0 + sw; x++) {
+                int c = px[y * w + x], m = Math.max((c >> 16) & 255, Math.max((c >> 8) & 255, c & 255));
+                if (m >= 28) return false;
+                sum += m;
+            }
+        return sum < 10L * sw * sh;
     }
 
     /** Any thumbnail of this shot already in memory (the large grid one first), for an instant placeholder. */
@@ -244,7 +293,7 @@ public class ThumbLoader {
                 }
                 if (b == null) { // not connected and not on the phone: the kept thumbnail is all there is
                     byte[] kept = Library.readThumb(p);
-                    if (kept != null) b = BitmapFactory.decodeByteArray(kept, 0, kept.length);
+                    if (kept != null) b = thumbBitmap(kept);
                     if (b == null) return;
                     final Bitmap small = b;
                     main.post(new Runnable() { public void run() { cb.onBitmap(small, 0); } });

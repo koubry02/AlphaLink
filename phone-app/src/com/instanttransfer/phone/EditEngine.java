@@ -341,7 +341,8 @@ final class EditEngine implements GLSurfaceView.Renderer {
     public void onDrawFrame(GL10 unused) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
         GLES30.glViewport(0, 0, viewW, viewH);
-        GLES30.glClearColor(0, 0, 0, 1);
+        int bg = canvas;
+        GLES30.glClearColor((bg >> 16 & 255) / 255f, (bg >> 8 & 255) / 255f, (bg & 255) / 255f, 1);
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT);
         if (srcW == 0 || !uploaded || prog == 0) return;
         EditParams p = params;
@@ -469,6 +470,9 @@ final class EditEngine implements GLSurfaceView.Renderer {
      * it back. GL thread. Null if the GPU can't hold it.
      */
     private boolean gainPass;
+    /** Around the photo on screen: the editor's canvas colour. */
+    volatile int canvas = 0xFF000000;
+
     /** Make an HDR gain map with the next export (RAW edits). */
     volatile boolean hdr;
     private Bitmap lastGain;

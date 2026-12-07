@@ -2,6 +2,15 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.54
+
+- **New look for the viewer and the editor, in both themes:** they follow Settings > Gallery > Theme now. Controls float over the photo as frosted buttons and capsules, the editor's tools sit in a rounded deck under the photo, and sliders are thicker, with the value riding above the knob while you drag. In the viewer, tap the photo to hide the bars and see it on black.
+- **Editor tools don't jump under your finger:** the settings panel keeps its height and its scroll position while you tap through it (masks especially), so a tap lands where you aimed.
+- **No more black bars on camera thumbnails:** the bars the camera adds above and below its small previews are cut off in the library, the viewer's strip and everywhere else.
+- **The library's top bar gets out of the way:** it slides away as you scroll down and comes back with the first move up. Once you're well down, an arrow in it takes you back to the top. The drag handle at the right edge is easier to see.
+- **Search closes properly:** the search box has its own X, and Back closes it instead of leaving the app.
+- In the light theme, shots on a camera that isn't connected are greyed rather than faded to white.
+
 ## 5.53
 
 - **HDR photos glow more:** the gain map now lifts the brightest parts of each photo (skies, clouds, lights, white walls) by up to two stops, whatever the exposure. Before, a photo edited from a RAW only got a boost in highlights it had rolled off, which most photos don't have, so it looked the same as a normal JPG. Mid-tones and faces stay as edited.

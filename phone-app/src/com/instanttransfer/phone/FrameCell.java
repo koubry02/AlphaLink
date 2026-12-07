@@ -18,6 +18,12 @@ import android.widget.TextView;
  */
 public class FrameCell extends FrameLayout {
     public final ImageView image;
+    private static final android.graphics.ColorMatrixColorFilter GREY;
+    static {
+        android.graphics.ColorMatrix m = new android.graphics.ColorMatrix();
+        m.setSaturation(0.15f);
+        GREY = new android.graphics.ColorMatrixColorFilter(m);
+    }
     private final TextView label;
     private final Paint loopPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tickBg = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -135,7 +141,14 @@ public class FrameCell extends FrameLayout {
      */
     public void bind(String id, String badge, boolean showBadge, boolean sel, boolean onPhone, boolean queued, int flag, boolean away) {
         this.flag = flag;
-        image.setAlpha(flag == -1 ? 0.3f : away ? 0.45f : 1f);
+        // dimmed: on black that's darker; on the light theme fading to white looks washed out, so
+        // there it's greyed and only a little faded
+        if (Ui.light) {
+            image.setAlpha(flag == -1 ? 0.45f : away ? 0.8f : 1f);
+            image.setColorFilter(flag == -1 || away ? GREY : null);
+        } else {
+            image.setAlpha(flag == -1 ? 0.3f : away ? 0.45f : 1f);
+        }
         boolean sameItem = id.equals(boundId);
         boundId = id;
         label.setText(badge);
@@ -276,7 +289,7 @@ public class FrameCell extends FrameLayout {
         if (gone) {
             float r = 9 * d, cx = 5 * d + r, cy = getHeight() - 5 * d - r;
             c.drawCircle(cx, cy, r, tickBg);
-            if (phone == null) phone = new Icon(Icon.PHONE, Ui.D.TEXT);
+            if (phone == null) phone = new Icon(Icon.PHONE, 0xFFF1F1F1);
             int h = Math.round(5.5f * d);
             phone.setBounds(Math.round(cx) - h, Math.round(cy) - h, Math.round(cx) + h, Math.round(cy) + h);
             phone.draw(c);

@@ -75,27 +75,34 @@ final class EditView implements ZoomImageView.Listener {
         root.addView(img, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
 
         LinearLayout t = Ui.row(a);
-        t.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[] { 0xCC000000, 0x66000000, 0x00000000 }));
-        View back = Ui.iconButton(a, Icon.BACK, Ui.D.TEXT, "Back");
-        back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { d.dismiss(); } });
-        t.addView(back, Ui.lp(dp(48), dp(48)));
+        View backWrap = Ui.D.roundButton(a, Icon.BACK, "Back");
+        ((android.view.ViewGroup) backWrap).getChildAt(0).setOnClickListener(new View.OnClickListener() { public void onClick(View v) { d.dismiss(); } });
+        t.addView(backWrap, Ui.lp(dp(44), dp(44)));
         LinearLayout nt = Ui.column(a);
-        nt.setPadding(dp(4), 0, 0, 0);
+        nt.setPadding(dp(14), dp(5), dp(16), dp(6));
+        Ui.D.floating(nt, dp(22));
         name = Ui.text(a, 16, Ui.D.TEXT, true);
         when = Ui.text(a, 12.5f, Ui.D.SECONDARY, false);
         when.setPadding(0, dp(3), 0, 0);
         nt.addView(name);
         nt.addView(when);
-        t.addView(nt, Ui.weight(1));
+        FrameLayout ntBox = new FrameLayout(a);
+        ntBox.setPadding(dp(8), 0, dp(8), 0);
+        ntBox.setClipToPadding(false);
+        ntBox.addView(nt, new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.START | Gravity.CENTER_VERTICAL));
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        when.setSingleLine(true);
+        when.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.addView(ntBox, Ui.weight(1));
         root.addView(t, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.TOP));
         top = t;
 
         LinearLayout b = Ui.column(a);
-        b.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
-                new int[] { 0xCC000000, 0x66000000, 0x00000000 }));
+        b.setClipToPadding(false);
         LinearLayout bar = Ui.row(a);
-        bar.setPadding(dp(8), dp(10), dp(8), 0);
+        bar.setPadding(dp(6), dp(4), dp(6), dp(4));
+        Ui.D.floating(bar, dp(30));
         action(bar, Icon.EDIT, "Edit", new Runnable() {
             public void run() { d.dismiss(); Editor.open(a, photo, false, saved.get(at)); }
         });
@@ -104,19 +111,22 @@ final class EditView implements ZoomImageView.Listener {
             public void run() { Uri u = uri(); if (u != null) a.openInGallery(u, mime(u)); }
         });
         action(bar, Icon.DELETE, "Delete", new Runnable() { public void run() { delete(); } });
-        b.addView(bar);
+        LinearLayout.LayoutParams barl = Ui.lp(Ui.MATCH, Ui.WRAP);
+        barl.setMargins(dp(14), 0, dp(14), 0);
+        b.addView(bar, barl);
         root.addView(b, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM));
         bottom = b;
 
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
-                top.setPadding(dp(4) + in.getSystemWindowInsetLeft(), dp(4) + in.getSystemWindowInsetTop(), dp(4) + in.getSystemWindowInsetRight(), dp(16));
-                bottom.setPadding(in.getSystemWindowInsetLeft(), dp(24), in.getSystemWindowInsetRight(), dp(8) + in.getSystemWindowInsetBottom());
+                top.setPadding(dp(10) + in.getSystemWindowInsetLeft(), dp(8) + in.getSystemWindowInsetTop(), dp(10) + in.getSystemWindowInsetRight(), dp(8));
+                bottom.setPadding(in.getSystemWindowInsetLeft(), dp(8), in.getSystemWindowInsetRight(), dp(12) + in.getSystemWindowInsetBottom());
                 return in;
             }
         });
         d.setContentView(root);
         d.show();
+        Ui.bars(d.getWindow(), Ui.light);
         load();
     }
 

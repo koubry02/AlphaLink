@@ -176,7 +176,7 @@ public class SettingsScreen extends Page {
                                 });
                     }
                 }));
-                note("The photo viewer and the editor stay dark in both themes, so photos look the same.");
+                note("The photo viewer and the editor follow it too. Tap a photo in the viewer to see it on black.");
                 switches(group("Options"), "Gallery");
             } else if (topic.equals("Connection")) {
                 g = group(null);

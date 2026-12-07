@@ -43,7 +43,9 @@ public class SheetList extends ListView {
         bubbleText.setFakeBoldText(true);
         setOnScrollListener(new OnScrollListener() {
             private int lastPos = -1, lastTop;
-            public void onScrollStateChanged(android.widget.AbsListView v, int state) {}
+            public void onScrollStateChanged(android.widget.AbsListView v, int state) {
+                if (state == SCROLL_STATE_IDLE) SheetList.this.a.sheetIdle();
+            }
             public void onScroll(android.widget.AbsListView v, int first, int visible, int total) {
                 View c = getChildAt(0);
                 if (c == null) return;
@@ -61,6 +63,11 @@ public class SheetList extends ListView {
     // ---------------------------------------------------------------- fast scroller
 
     private final android.graphics.Paint thumbInk = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+    private final android.graphics.Paint markInk = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+    {
+        markInk.setStyle(android.graphics.Paint.Style.STROKE);
+        markInk.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+    }
     private final android.graphics.Paint bubbleInk = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
     private final android.graphics.Paint bubbleText = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
     private boolean thumbShown, dragging;
@@ -79,7 +86,7 @@ public class SheetList extends ListView {
     }
 
     private float thumbH() { return Ui.dp(getContext(), 52); }
-    private float trackTop() { return Ui.dp(getContext(), 8); }
+    private float trackTop() { return getPaddingTop() + Ui.dp(getContext(), 8); }
     private float trackBottom() { return getHeight() - getPaddingBottom() - Ui.dp(getContext(), 8); }
 
     private float fraction() {
@@ -120,8 +127,15 @@ public class SheetList extends ListView {
     protected void dispatchDraw(android.graphics.Canvas c) {
         super.dispatchDraw(c);
         if (!thumbShown) return;
-        float d = Ui.dp(getContext(), 1), y = thumbY(), w = 6 * d, right = getWidth() - 4 * d;
+        // a handle to drag through the years: up and down marks on a pill at the edge
+        float d = Ui.dp(getContext(), 1), y = thumbY(), w = 24 * d, right = getWidth() - 4 * d;
+        thumbInk.setColor(dragging ? Ui.MARKER : Ui.SURFACE_2);
         c.drawRoundRect(new android.graphics.RectF(right - w, y, right, y + thumbH()), w / 2, w / 2, thumbInk);
+        markInk.setColor(dragging ? Ui.ON_MARKER : Ui.TEXT);
+        markInk.setStrokeWidth(2 * d);
+        float cx = right - w / 2, cy = y + thumbH() / 2, a = 4 * d;
+        c.drawLine(cx - a, cy - 4 * d, cx, cy - 8 * d, markInk); c.drawLine(cx, cy - 8 * d, cx + a, cy - 4 * d, markInk);
+        c.drawLine(cx - a, cy + 4 * d, cx, cy + 8 * d, markInk); c.drawLine(cx, cy + 8 * d, cx + a, cy + 4 * d, markInk);
         if (dragging) {
             String label = bubbleLabel();
             if (label != null && label.length() > 0) {

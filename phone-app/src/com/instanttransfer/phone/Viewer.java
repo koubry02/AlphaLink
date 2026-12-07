@@ -37,6 +37,7 @@ public class Viewer implements ZoomImageView.Listener {
     private int index;
     private final List<Photo> items;   // snapshot: the grid may re-filter while the viewer is open
     private boolean jpgOn, rawOn, barsShown = true;
+    private FrameLayout root;
     private boolean fullLoaded, fullLoading;
     /** Opened on a stack (a burst or similar shots): its shots, else null. */
     private final java.util.List<Photo> stack;
@@ -120,42 +121,60 @@ public class Viewer implements ZoomImageView.Listener {
             }
         };
         root.setBackgroundColor(Ui.D.BLACK);
+        this.root = root;
         img = new ZoomImageView(a);
         img.setListener(this);
         root.addView(img, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
 
         // top bar: back, when it was taken and which files, details and more
+        // floating over the photo: back in its own frosted circle, the when and what in a capsule,
+        // the actions in another
         top = Ui.row(a);
-        top.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[] { 0xCC000000, 0x66000000, 0x00000000 }));
-        top.setPadding(dp(4), dp(4), dp(4), dp(16));
-        back = Ui.iconButton(a, Icon.BACK, Ui.D.TEXT, "Back to the library");
+        top.setPadding(dp(10), dp(8), dp(10), dp(8));
+        View backWrap = Ui.D.roundButton(a, Icon.BACK, "Back to the library");
+        back = ((android.view.ViewGroup) backWrap).getChildAt(0);
         back.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { d.dismiss(); }
         });
-        top.addView(back, Ui.lp(dp(48), dp(48)));
+        top.addView(backWrap, Ui.lp(dp(44), dp(44)));
         LinearLayout nt = Ui.column(a);
-        nt.setPadding(dp(4), 0, 0, 0);
+        nt.setPadding(dp(14), dp(5), dp(16), dp(6));
+        Ui.D.floating(nt, dp(22));
         name = Ui.text(a, 16, Ui.D.TEXT, true);
         when = Ui.text(a, 12.5f, Ui.D.SECONDARY, false);
         when.setPadding(0, dp(3), 0, 0);
         nt.addView(name);
         nt.addView(when);
-        top.addView(nt, Ui.weight(1));
-        editedChip = Ui.D.chip(a, "Edited");
-        editedChip.setTextSize(13);
-        editedChip.setMinHeight(dp(36));
-        editedChip.setMinimumHeight(dp(36));
-        editedChip.setPadding(dp(14), 0, dp(14), 0);
+        FrameLayout ntBox = new FrameLayout(a); // takes the free width; the capsule hugs its text inside it
+        ntBox.setPadding(dp(8), 0, dp(8), 0);
+        ntBox.setClipToPadding(false);
+        ntBox.addView(nt, new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.START | Gravity.CENTER_VERTICAL));
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        when.setSingleLine(true);
+        when.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        top.addView(ntBox, Ui.weight(1));
+        editedChip = Ui.text(a, 13, Ui.D.TEXT, true);
+        editedChip.setGravity(Gravity.CENTER);
+        editedChip.setMinHeight(dp(44));
+        editedChip.setMinimumHeight(dp(44));
+        editedChip.setPadding(dp(16), 0, dp(16), 0);
+        Ui.D.floating(editedChip, dp(22));
+        Ui.haptic(editedChip);
         editedChip.setTooltipText("See the edited copy");
         editedChip.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { EditView.open(a, photo(), -1); } });
-        top.addView(editedChip, Ui.lp(Ui.WRAP, Ui.WRAP));
+        LinearLayout.LayoutParams ecl = Ui.lp(Ui.WRAP, Ui.WRAP);
+        ecl.rightMargin = dp(8);
+        top.addView(editedChip, ecl);
+        LinearLayout acts = Ui.row(a);
+        Ui.D.floating(acts, dp(22));
         View info = Ui.iconButton(a, Icon.INFO, Ui.D.TEXT, "Details");
         info.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { details(); } });
-        top.addView(info, Ui.lp(dp(48), dp(48)));
+        acts.addView(info, Ui.lp(dp(44), dp(44)));
         View more = Ui.iconButton(a, Icon.MORE, Ui.D.TEXT, "More actions");
         more.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { moreActions(); } });
-        top.addView(more, Ui.lp(dp(48), dp(48)));
+        acts.addView(more, Ui.lp(dp(44), dp(44)));
+        top.addView(acts, Ui.lp(Ui.WRAP, dp(44)));
         root.addView(top, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.TOP));
 
         // Shown while zoomed: current zoom as % of the original's pixels; tap to fit the whole photo
@@ -163,7 +182,7 @@ public class Viewer implements ZoomImageView.Listener {
         fitBtn.setGravity(Gravity.CENTER);
         fitBtn.setMinHeight(dp(48));
         fitBtn.setPadding(dp(16), 0, dp(16), 0);
-        fitBtn.setBackground(Ui.round(0xCC1B1C1E, dp(24)));
+        Ui.D.floating(fitBtn, dp(24));
         fitBtn.setVisibility(View.GONE);
         fitBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { img.reset(); }
@@ -173,7 +192,7 @@ public class Viewer implements ZoomImageView.Listener {
         root.addView(fitBtn, fitLp);
 
         zoomNote = Ui.text(a, 12.5f, Ui.D.TEXT, true);
-        zoomNote.setBackground(Ui.round(0xB3000000, dp(14)));
+        Ui.D.floating(zoomNote, dp(14));
         zoomNote.setPadding(dp(12), dp(6), dp(12), dp(6));
         zoomNote.setVisibility(View.GONE);
         FrameLayout.LayoutParams zlp = new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
@@ -182,13 +201,13 @@ public class Viewer implements ZoomImageView.Listener {
 
         // bottom: what to get, the filmstrip, then five actions in the thumb zone
         bottom = Ui.column(a);
-        bottom.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
-                new int[] { 0xE6000000, 0x99000000, 0x00000000 }));
-        bottom.setPadding(0, dp(24), 0, dp(8));
+        bottom.setClipChildren(false);
+        bottom.setClipToPadding(false);
         getPill = Ui.text(a, 14, Ui.D.ON_MARKER, true);
         getPill.setGravity(Gravity.CENTER);
         getPill.setMinHeight(dp(44));
-        getPill.setPadding(dp(18), 0, dp(18), 0);
+        getPill.setPadding(dp(20), 0, dp(20), 0);
+        getPill.setElevation(dp(4));
         getPill.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { primaryClicked(); } });
         LinearLayout.LayoutParams gl = Ui.lp(Ui.WRAP, Ui.WRAP);
         gl.gravity = Gravity.CENTER_HORIZONTAL;
@@ -196,12 +215,16 @@ public class Viewer implements ZoomImageView.Listener {
         bottom.addView(getPill, gl);
         stripScroll = new HorizontalScrollView(a);
         stripScroll.setHorizontalScrollBarEnabled(false);
+        stripScroll.setClipToPadding(false);
         strip = Ui.row(a);
-        strip.setPadding(dp(12), 0, dp(12), 0);
+        strip.setPadding(dp(16), dp(6), dp(16), dp(6));
+        strip.setGravity(Gravity.CENTER_VERTICAL);
         stripScroll.addView(strip);
         bottom.addView(stripScroll);
+        // the actions: a frosted dock floating clear of the edges
         LinearLayout bar = Ui.row(a);
-        bar.setPadding(dp(8), dp(10), dp(8), 0);
+        bar.setPadding(dp(6), dp(4), dp(6), dp(4));
+        Ui.D.floating(bar, dp(30));
         barAction(bar, Icon.EDIT, "Edit", Ui.D.TEXT, new Runnable() {
             public void run() { // with edits already: their own gallery, to pick one or start a new one
                 if (Edits.count(a.store, photo().id) > 0) new EditsPage(a, photo()).show();
@@ -212,14 +235,16 @@ public class Viewer implements ZoomImageView.Listener {
         rejectAct = barAction(bar, Icon.REJECT, "Reject", Ui.D.TEXT, new Runnable() { public void run() { setFlag(a.store.flag(photo().id) == -1 ? 0 : -1); } });
         barAction(bar, Icon.SHARE, "Share", Ui.D.TEXT, new Runnable() { public void run() { a.shareShot(photo()); } });
         barAction(bar, Icon.DELETE, "Delete", Ui.D.TEXT, new Runnable() { public void run() { delete(); } });
-        bottom.addView(bar);
+        LinearLayout.LayoutParams barl = Ui.lp(Ui.MATCH, Ui.WRAP);
+        barl.setMargins(dp(14), dp(8), dp(14), 0);
+        bottom.addView(bar, barl);
         root.addView(bottom, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM));
 
         // bars sit clear of the status and navigation bars; the photo stays full-bleed
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
-                top.setPadding(dp(4) + in.getSystemWindowInsetLeft(), dp(4) + in.getSystemWindowInsetTop(), dp(4) + in.getSystemWindowInsetRight(), dp(16));
-                bottom.setPadding(in.getSystemWindowInsetLeft(), dp(24), in.getSystemWindowInsetRight(), dp(8) + in.getSystemWindowInsetBottom());
+                top.setPadding(dp(10) + in.getSystemWindowInsetLeft(), dp(8) + in.getSystemWindowInsetTop(), dp(10) + in.getSystemWindowInsetRight(), dp(8));
+                bottom.setPadding(in.getSystemWindowInsetLeft(), dp(8), in.getSystemWindowInsetRight(), dp(12) + in.getSystemWindowInsetBottom());
                 return in;
             }
         });
@@ -240,6 +265,7 @@ public class Viewer implements ZoomImageView.Listener {
         a.viewer = this;
         load();
         d.show();
+        Ui.bars(d.getWindow(), Ui.light);
     }
 
     private int dp(float v) {
@@ -342,9 +368,11 @@ public class Viewer implements ZoomImageView.Listener {
             final int k = i;
             ImageView t = new ImageView(a);
             t.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            t.setAlpha(i == index ? 1f : 0.6f);
-            if (i == index) t.setBackground(Ui.outline(0, Ui.D.MARKER, dp(2), dp(4)));
-            t.setPadding(i == index ? dp(3) : 0, i == index ? dp(3) : 0, i == index ? dp(3) : 0, i == index ? dp(3) : 0);
+            boolean cur = i == index;
+            t.setAlpha(cur ? 1f : 0.75f);
+            t.setBackground(cur ? Ui.outline(Ui.D.SURFACE_2, Ui.MARKER_FILL, dp(2), dp(10)) : Ui.round(Ui.D.SURFACE_2, dp(8)));
+            t.setClipToOutline(true);
+            t.setPadding(cur ? dp(3) : 0, cur ? dp(3) : 0, cur ? dp(3) : 0, cur ? dp(3) : 0);
             a.thumbs.thumb(list.get(i), t, false);
             t.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -352,14 +380,14 @@ public class Viewer implements ZoomImageView.Listener {
                     load();
                 }
             });
-            LinearLayout.LayoutParams lp = Ui.lp(i == index ? dp(44) : dp(26), dp(44));
-            lp.rightMargin = dp(3);
+            LinearLayout.LayoutParams lp = Ui.lp(cur ? dp(48) : dp(30), cur ? dp(48) : dp(40));
+            lp.rightMargin = dp(4);
             strip.addView(t, lp);
         }
         final int centre = index - from;
         stripScroll.post(new Runnable() {
             public void run() {
-                stripScroll.scrollTo(Math.max(0, centre * dp(29) - stripScroll.getWidth() / 2 + dp(34)), 0);
+                stripScroll.smoothScrollTo(Math.max(0, centre * dp(34) - stripScroll.getWidth() / 2 + dp(40)), 0);
             }
         });
     }
@@ -390,14 +418,14 @@ public class Viewer implements ZoomImageView.Listener {
         if (queued) {
             getPill.setText("Getting…");
             getPill.setTextColor(Ui.D.TEXT);
-            getPill.setBackground(Ui.round(0xCC1B1C1E, dp(22)));
+            getPill.setBackground(Ui.D.glass(a, dp(22)));
             getPill.setEnabled(false);
             getPill.setVisibility(View.VISIBLE);
         } else if ((needJ || needR) && a.thumbs.live(p)) {
             long size = (needJ ? p.jpg : 0) + (needR ? p.raw : 0);
             getPill.setText((needJ && needR ? "Get both" : needJ ? "Get JPG" : "Get RAW") + " · " + MainActivity.mb(size));
             getPill.setTextColor(Ui.D.ON_MARKER);
-            getPill.setBackground(Ui.round(Ui.D.MARKER, dp(22)));
+            getPill.setBackground(Ui.round(Ui.MARKER_FILL, dp(22)));
             getPill.setEnabled(true);
             getPill.setVisibility(View.VISIBLE);
         } else {
@@ -525,11 +553,35 @@ public class Viewer implements ZoomImageView.Listener {
         details();
     }
 
+    /** A tap hides the bars and dims the canvas to black, for the photo alone; another brings them back. */
     public void onTap() {
         barsShown = !barsShown;
-        top.setVisibility(barsShown ? View.VISIBLE : View.GONE);
-        bottom.setVisibility(barsShown ? View.VISIBLE : View.GONE);
+        fade(top, barsShown);
+        fade(bottom, barsShown);
+        int from = barsShown ? 0xFF000000 : Ui.D.BLACK, to = barsShown ? Ui.D.BLACK : 0xFF000000;
+        if (from != to) {
+            android.animation.ValueAnimator va = android.animation.ValueAnimator.ofArgb(from, to);
+            va.setDuration(220);
+            va.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
+                public void onAnimationUpdate(android.animation.ValueAnimator v) { root.setBackgroundColor((Integer) v.getAnimatedValue()); }
+            });
+            va.start();
+            Ui.bars(d.getWindow(), Ui.light && barsShown);
+        }
         placeFit();
+    }
+
+    private void fade(final View v, final boolean in) {
+        v.animate().cancel();
+        if (in) {
+            v.setVisibility(View.VISIBLE);
+            v.setAlpha(0f);
+            v.animate().alpha(1f).setDuration(180).setListener(null).start();
+        } else {
+            v.animate().alpha(0f).setDuration(150).withEndAction(new Runnable() {
+                public void run() { if (!barsShown) v.setVisibility(View.GONE); }
+            }).start();
+        }
     }
 
     private void placeFit() {
