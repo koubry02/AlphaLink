@@ -80,9 +80,10 @@ public class ZoomImageView extends ImageView {
                     if (a == null || b == null || listener == null || scaler.isInProgress() || b.getPointerCount() > 1) return false;
                     float tx = b.getX() - a.getX(), ty = b.getY() - a.getY();
                     if (axis == 0) axis = Math.abs(tx) > Math.abs(ty) ? 1 : 2;
-                    if (axis == 1) setTranslationX(listener.canSwipe(tx < 0 ? 1 : -1) ? tx : tx * 0.25f); // the last one resists
+                    // whole pixels: at a fraction the photo is resampled every frame and goes soft
+                    if (axis == 1) setTranslationX(Math.round(listener.canSwipe(tx < 0 ? 1 : -1) ? tx : tx * 0.25f)); // the last one resists
                     else {
-                        setTranslationY(ty > 0 ? ty : ty * 0.35f);
+                        setTranslationY(Math.round(ty > 0 ? ty : ty * 0.35f));
                         float f = ty > 0 ? Math.min(1f, ty / (getHeight() * 0.6f)) : 0;
                         setScaleX(1 - f * 0.15f); setScaleY(1 - f * 0.15f);
                     }
@@ -103,6 +104,7 @@ public class ZoomImageView extends ImageView {
                 return flung;
             }
         });
+        gestures.setIsLongpressEnabled(false); // a slow drag that pauses first still moves the photo
     }
 
     public void setListener(Listener l) {
@@ -208,9 +210,10 @@ public class ZoomImageView extends ImageView {
         Drawable d = getDrawable();
         if (d == null) return;
         float screenPerBitmapPx = fitScale() * zoom();
-        // Past 2 screen pixels per photo pixel, stop smoothing: show the real pixels, sharp.
+        // Zoomed in past 2 screen pixels per photo pixel, stop smoothing: show the real pixels, sharp.
+        // At fit it always smooths: a small stand-in (the grid's thumbnail) stays soft, never blocky.
         if (d instanceof android.graphics.drawable.BitmapDrawable)
-            ((android.graphics.drawable.BitmapDrawable) d).setFilterBitmap(screenPerBitmapPx < 2f);
+            ((android.graphics.drawable.BitmapDrawable) d).setFilterBitmap(zoom() <= 1.01f || screenPerBitmapPx < 2f);
         if (listener != null) {
             float full = fullWidth > 0 ? fullWidth : d.getIntrinsicWidth();
             float pct = d.getIntrinsicWidth() * fitScale() * zoom() / full * 100f;
@@ -238,19 +241,22 @@ public class ZoomImageView extends ImageView {
 
     private int axis;        // a drag at fit: 0 not yet, 1 sideways, 2 up or down
     private boolean flung;   // the drag already ended in a flick
+    private boolean touching;
 
     /** Ends a drag: pages (dx), closes or opens details (dy), or springs back. True when it went somewhere. */
     private boolean settle(int dx, int dy) {
         if (dx != 0 && listener.canSwipe(dx)) {
             final int dir = dx;
             final float w = getWidth();
-            animate().translationX(-dir * w).setDuration(120).withEndAction(new Runnable() {
+            slide(-dir * w, 0, 1, 120, new Runnable() {
                 public void run() {
                     listener.onSwipe(dir);
-                    setTranslationX(dir * w * 0.35f); // the next one slides in from the side it came from
-                    animate().translationX(0).setDuration(170).start();
+                    setTranslationX(Math.round(dir * w * 0.35f)); // the next one slides in from the side it came from
+                    // a frame for the new photo to reach the screen first, so the slide starts smoothly
+                    Runnable in = new Runnable() { public void run() { if (touching) setTranslationX(0); else slide(0, 0, 1, 170, null); } };
+                    if (isAttachedToWindow()) postOnAnimation(in); else in.run();
                 }
-            }).start();
+            });
             return true;
         }
         if (dy > 0) { listener.onSwipeDown(); return true; }
@@ -259,14 +265,50 @@ public class ZoomImageView extends ImageView {
         return dy < 0;
     }
 
-    private void springBack() {
-        animate().translationX(0).translationY(0).scaleX(1).scaleY(1).setDuration(180).start();
+    private void springBack() { slide(0, 0, 1, 180, null); }
+
+    private ValueAnimator sliding;
+
+    /** Moves to a place and size in whole pixels, easing out, then runs then. */
+    private void slide(final float toX, final float toY, final float toS, long ms, final Runnable then) {
+        stopSliding();
+        final float x0 = getTranslationX(), y0 = getTranslationY(), s0 = getScaleX();
+        final ValueAnimator va = ValueAnimator.ofFloat(0f, 1f);
+        va.setDuration(ms);
+        va.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
+        va.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            public void onAnimationUpdate(ValueAnimator v) {
+                float f = (Float) v.getAnimatedValue();
+                setTranslationX(Math.round(x0 + (toX - x0) * f));
+                setTranslationY(Math.round(y0 + (toY - y0) * f));
+                float sc = s0 + (toS - s0) * f;
+                setScaleX(sc); setScaleY(sc);
+            }
+        });
+        va.addListener(new android.animation.AnimatorListenerAdapter() {
+            boolean cancelled;
+            @Override public void onAnimationCancel(android.animation.Animator a) { cancelled = true; }
+            @Override public void onAnimationEnd(android.animation.Animator a) {
+                if (sliding == va) sliding = null;
+                if (!cancelled && then != null) then.run();
+            }
+        });
+        sliding = va;
+        va.start();
+    }
+
+    private void stopSliding() {
+        if (sliding != null) { ValueAnimator v = sliding; sliding = null; v.cancel(); }
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         int act = e.getActionMasked();
-        if (act == MotionEvent.ACTION_DOWN) { axis = 0; flung = false; animate().cancel(); }
+        if (act == MotionEvent.ACTION_DOWN) {
+            axis = 0; flung = false; touching = true;
+            if (sliding != null) { sliding.end(); setTranslationX(0); setTranslationY(0); setScaleX(1); setScaleY(1); } // caught mid-slide: settle now
+        }
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) touching = false;
         if (act == MotionEvent.ACTION_POINTER_DOWN && axis != 0) { axis = 0; springBack(); } // a second finger: zooming
         scaler.onTouchEvent(e);
         if (!scaler.isInProgress())
