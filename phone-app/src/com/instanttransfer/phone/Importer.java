@@ -45,6 +45,7 @@ public class Importer {
         public final String id, cam, folder, base, ext;
         public final long size, time;
         public final boolean hasJpg, hasRaw;
+        volatile boolean cancelled; // Stop was tapped while it moved: this attempt ends, even if the file is asked for again
 
         public Job(Photo p, String ext) {
             this.id = p.id;
@@ -192,6 +193,7 @@ public class Importer {
     public synchronized void cancelAll() {
         queue.clear();
         pending.clear();
+        for (Job j : active.keySet()) j.cancelled = true;
         queuedBytes = 0;
         for (final Object o : inFlight.values()) {
             if (o instanceof FastReceiver) ((FastReceiver) o).cancelled = true;
@@ -201,7 +203,13 @@ public class Importer {
         }
     }
 
-    private synchronized boolean wanted(Job j) { return pending.contains(j.key()); }
+    private synchronized boolean wanted(Job j) { return !j.cancelled && pending.contains(j.key()); }
+
+    /** Another worker still has this file (a stopped one, finishing): they'd write the same part file. */
+    private boolean moving(String key) {
+        for (Job a : active.keySet()) if (a.key().equals(key)) return true;
+        return false;
+    }
 
     /** The job's own camera is connected, over the cable or Wi-Fi. */
     private boolean reachable(Job j) {
@@ -237,6 +245,7 @@ public class Importer {
                 return;
             }
             synchronized (this) {
+                try { while (moving(job.key()) && running) wait(200); } catch (InterruptedException e) { return; }
                 active.put(job, new long[] {0});
             }
             String error = null;
@@ -268,7 +277,10 @@ public class Importer {
             boolean idle;
             synchronized (this) {
                 active.remove(job);
-                boolean cancelled = !pending.remove(job.key());
+                notifyAll();
+                // saved means imported, even if Stop came just after; else stopped is stopped
+                boolean cancelled = uri == null && (job.cancelled || !pending.contains(job.key()));
+                if (!job.cancelled || uri != null) pending.remove(job.key());
                 if (!cancelled)
                     queuedBytes = Math.max(0, queuedBytes - job.size);
                 idle = pending.isEmpty() && active.isEmpty();
@@ -287,7 +299,7 @@ public class Importer {
             final Uri u = uri;
             final String err = error;
             if (u != null) {
-                store.markImported(j.key(), u);
+                store.markImported(j.key(), u, j.size, j.time);
                 main.post(new Runnable() { public void run() { listener.onImported(j, u); } });
             } else {
                 main.post(new Runnable() { public void run() { listener.onFailed(j, err); } });

@@ -34,7 +34,15 @@ final class Library {
             org.json.JSONArray arr = now.optJSONArray("photos");
             if (arr == null) { arr = new org.json.JSONArray(); now.put("photos", arr); }
             java.util.Set<String> ids = new java.util.HashSet<String>();
-            for (int i = 0; i < arr.length(); i++) ids.add(arr.optJSONObject(i).optString("id"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                ids.add(o.optString("id"));
+                if (Hub.store != null) { // a name used again for another shot: not "on the phone" any more
+                    String id = cam + "/" + o.optString("id");
+                    Hub.store.checkSameShot(id + ".JPG", o.optLong("jpg", 0), o.optLong("time"));
+                    Hub.store.checkSameShot(id + ".ARW", o.optLong("raw", 0), o.optLong("time"));
+                }
+            }
             byte[] old = read(new File(dir(cam), "photos.json"));
             if (old != null && Hub.store != null) {
                 org.json.JSONArray was = new JSONObject(new String(old, "UTF-8")).optJSONArray("photos");

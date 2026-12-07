@@ -213,15 +213,33 @@ final class UsbPage extends Page {
     }
 
     private void freeCard(final UsbCamera c) {
-        final List<Integer> hs = new ArrayList<Integer>();
-        int shots = 0;
-        for (Photo p : c.photos) {
-            boolean any = false;
-            int j = c.handle(p.folder, p.base, "JPG"), r = c.handle(p.folder, p.base, "ARW");
-            if (j != 0 && onPhone(p.id + ".JPG")) { hs.add(j); any = true; }
-            if (r != 0 && onPhone(p.id + ".ARW")) { hs.add(r); any = true; }
-            if (any) shots++;
-        }
+        busy = "Checking what's on this phone";
+        refresh();
+        // a gallery lookup per file: thousands on a full card, so not on the main thread
+        new Thread(new Runnable() {
+            public void run() {
+                final List<Integer> hs = new ArrayList<Integer>();
+                int sh = 0;
+                for (Photo p : new ArrayList<Photo>(c.photos)) {
+                    boolean any = false;
+                    int j = c.handle(p.folder, p.base, "JPG"), r = c.handle(p.folder, p.base, "ARW");
+                    if (j != 0 && onPhone(p.id + ".JPG")) { hs.add(j); any = true; }
+                    if (r != 0 && onPhone(p.id + ".ARW")) { hs.add(r); any = true; }
+                    if (any) sh++;
+                }
+                final int shots = sh;
+                a.runOnUiThread(new Runnable() {
+                    public void run() {
+                        busy = null;
+                        refresh();
+                        askFree(c, hs, shots);
+                    }
+                });
+            }
+        }, "free-card").start();
+    }
+
+    private void askFree(final UsbCamera c, final List<Integer> hs, int shots) {
         if (hs.isEmpty()) { a.toast("Nothing on the card is on this phone yet"); return; }
         Page.ask(a, "Delete " + hs.size() + (hs.size() == 1 ? " file" : " files") + " from the card?",
                 "From " + shots + (shots == 1 ? " shot" : " shots") + ". This phone keeps its copies. Files the phone doesn't have stay on the card.",

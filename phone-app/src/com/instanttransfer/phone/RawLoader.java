@@ -206,17 +206,25 @@ public class RawLoader {
         return fetch(a, p, main, cb);
     }
 
+    /**
+     * The kept copy's name: the camera, folder, name and time of the shot, since two cameras (or
+     * one whose numbering started again) can have the same file name, and RAWs of one size.
+     */
+    static String cacheName(Photo p) {
+        return (p.cam + "_" + p.folder + "_" + p.base + "_" + Long.toHexString(p.time)).replaceAll("[^A-Za-z0-9_.-]", "_") + ".ARW";
+    }
+
     /** The RAW can be opened now: cached, on the phone, or on the connected camera. */
     static boolean reachable(MainActivity a, Photo p) {
         if (!p.hasRaw()) return false;
-        File f = new File(new File(a.getCacheDir(), "raw"), p.folder + "_" + p.base + ".ARW");
+        File f = new File(new File(a.getCacheDir(), "raw"), RawLoader.cacheName(p));
         return (f.exists() && f.length() == p.raw) || a.thumbs.localRaw(p) != null || a.thumbs.live(p);
     }
 
     private static File fetch(MainActivity a, Photo p, Handler main, Callback cb) throws IOException {
         File dir = new File(a.getCacheDir(), "raw");
         dir.mkdirs();
-        File f = new File(dir, p.folder + "_" + p.base + ".ARW");
+        File f = new File(dir, RawLoader.cacheName(p));
         if (f.exists() && f.length() == p.raw) {
             f.setLastModified(System.currentTimeMillis());
             return f;

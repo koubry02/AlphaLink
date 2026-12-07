@@ -211,6 +211,29 @@ public class Store {
         imported.edit().putString(key, uri.toString()).apply();
     }
 
+    /** The same, noting which shot it was (size and time on the card), so a file name used again is told apart. */
+    public void markImported(String key, Uri uri, long size, long time) {
+        imported.edit().putString(key, uri.toString()).apply();
+        p.edit().putString("fp:" + key, size + "/" + time).apply();
+    }
+
+    /**
+     * A file on the card has the name of one already on the phone but is another shot (the
+     * camera's numbering started again, or a new card): the phone's copy no longer stands for it.
+     */
+    public void checkSameShot(String key, long size, long time) {
+        String fp = p.getString("fp:" + key, null);
+        if (fp == null || size <= 0 || !imported.contains(key)) return;
+        try {
+            String[] v = fp.split("/");
+            long s0 = Long.parseLong(v[0]), t0 = Long.parseLong(v[1]);
+            if (s0 != size || Math.abs(t0 - time) > 2000) {
+                imported.edit().remove(key).apply();
+                p.edit().remove("fp:" + key).apply();
+            }
+        } catch (Exception ignored) {}
+    }
+
     /** Turn the user added to a shot in the viewer: 0, 90, 180 or 270 degrees clockwise. */
     public int rotation(String id) { return p.getInt("rot:" + id, 0); }
     public void setRotation(String id, int deg) {

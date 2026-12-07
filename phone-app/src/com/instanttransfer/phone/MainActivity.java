@@ -701,6 +701,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                                     if (polling) { onPhotos(list); checkClock(); }
                                 }
                             });
+                        } else if (!visible && importer.queued() == 0 && !importer.busy()) {
+                            // out of sight with nothing moving: no heartbeat, so the camera's idle
+                            // close and power-off still work; it picks up again when AlphaLink is back
+                            Thread.sleep(2000);
+                            continue;
                         } else {
                             readStatus(new String(link.get("/api/info", 8000), "UTF-8"));
                         }
@@ -974,6 +979,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                         how = "usb";
                         continue;
                     }
+                    if (!p.cam.equals(Hub.liveCam)) continue; // over Wi-Fi only on the camera connected: another can have the same name
                     try {
                         JSONObject r = new JSONObject(new String(link.get("/api/delete?shot=" + p.path(), 15000), "UTF-8"));
                         if (r.optBoolean("deleted")) done++;

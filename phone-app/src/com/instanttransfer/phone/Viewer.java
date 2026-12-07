@@ -709,7 +709,7 @@ public class Viewer implements ZoomImageView.Listener {
     private java.io.File localArw(Photo p) {
         Uri u = a.store.importedUri(p.id + ".ARW");
         if (u == null || !a.thumbs.exists(u)) return null;
-        java.io.File f = new java.io.File(a.getCacheDir(), "local_" + p.base + ".ARW");
+        java.io.File f = new java.io.File(a.getCacheDir(), "local_" + RawLoader.cacheName(p)); // not only the name: another camera can have it too
         if (f.exists() && f.length() == p.raw) return f;
         try {
             java.io.InputStream in = a.getContentResolver().openInputStream(u);

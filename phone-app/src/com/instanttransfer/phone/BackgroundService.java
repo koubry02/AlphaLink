@@ -379,6 +379,10 @@ public class BackgroundService extends Service implements Importer.Listener {
         Set<String> known = new HashSet<String>();
         long gen;
         String cam = Hub.store.cameraId();
+        try { // the camera says who it is: with several, its shots go to its own library
+            String id = new JSONObject(new String(Hub.link.get("/api/info", 8000), "UTF-8")).optString("id", null);
+            if (id != null && id.length() > 0 && Cameras.get(Hub.store, id) != null) cam = id;
+        } catch (Exception ignored) {}
         Hub.bgCam = cam; // the importer fetches this camera's files only
         try {
             byte[] b = Hub.link.get("/api/photos", 20000);

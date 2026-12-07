@@ -125,7 +125,7 @@ final class Hub {
         boolean otherExists = other.equals("ARW") ? job.hasRaw : job.hasJpg;
         String f = store.format();
         boolean formatTakesOther = f.equals(Store.FORMAT_BOTH) || (other.equals("ARW") ? f.equals(Store.FORMAT_RAW) : f.equals(Store.FORMAT_JPG));
-        if (!otherExists || store.isImported(job.id + "." + other)) {
+        if (!otherExists || (store.isImported(job.id + "." + other) && thumbs.exists(store.importedUri(job.id + "." + other)))) {
             deleteOnCamera(job.cam, "shot=" + job.folder + "/" + job.base);
         } else if (!formatTakesOther) {
             deleteOnCamera(job.cam, "file=" + job.folder + "/" + job.fileName());
@@ -136,7 +136,7 @@ final class Hub {
      * Deletes one file on the camera. Runs only after the importer has saved a checked copy
      * (checksum for fast transfer, full length for HTTP).
      */
-    static void deleteOnCamera(String cam, final String file) {
+    static void deleteOnCamera(final String cam, final String file) {
         final UsbCamera u = usbServes(cam) ? usb : null;
         new Thread(new Runnable() {
             public void run() {
@@ -146,6 +146,11 @@ final class Hub {
                             if (u.deleteSpec(file)) { Runnable r = usbCardChanged; if (r != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(r); }
                         }
                     });
+                    return;
+                }
+                // over Wi-Fi only to the camera the shot is from: another can have a file of the same name
+                if (!cam.equals(liveCam) && !cam.equals(bgCam)) {
+                    android.util.Log.w("AlphaLink", "not deleting " + file + ": " + cam + " isn't the camera connected");
                     return;
                 }
                 try {

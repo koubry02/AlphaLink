@@ -56,7 +56,7 @@ final class PhoneShots {
                 a.getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
             } catch (Exception ignored) {} // some pickers only lend it: still fine until the phone restarts
             String key = Integer.toHexString(u.toString().hashCode()) + Long.toHexString(u.toString().length());
-            if (a.store.isImported(CAM + "/" + key + ".JPG")) continue; // already in the library
+            if (a.store.isImported(CAM + "/Phone/" + key + ".JPG")) continue; // already in the library (ids are cam/Phone/key)
             String name = null;
             long size = 0, modified = 0;
             try {

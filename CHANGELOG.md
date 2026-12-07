@@ -2,6 +2,21 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.58
+
+From a review of the whole app:
+- **Getting shots:** stopping and tapping Get again straight away can no longer have two transfers write the same file (which could save a damaged copy). A file saved just as you tap Stop counts as on the phone.
+- **A file name used again** (the camera's numbering started over, or a new card) is a new shot: it's no longer taken as already on the phone, so Get fetches it and Free the card or Delete after saving never erase it uncopied. Delete after saving also checks the other file of the shot is still in the gallery.
+- **Deleting over Wi-Fi** only goes to the camera the shot is from; another camera with the same file name is never touched.
+- **Send as you shoot** files shots under the camera that sent them when you have more than one.
+- **RAWs of two cameras** (or two shots with the same name) no longer get mixed up in the viewer, editor or Save as DNG.
+- **The camera can rest:** with AlphaLink out of sight and nothing moving, the phone stops checking on it, so it closes and powers off on its own as set.
+- **Record location and Send as you shoot** keep their own notifications.
+- **Adding the same phone picture again** doesn't make a second copy in the library.
+- **Free the card** works out what's on the phone without freezing the screen.
+- **Larger** reads the copy in bands instead of whole: about a third less memory, and its tiles are reused.
+- **Battery saver** keeps the editor's AI on one thread and off the graphics chip on the battery; Larger then waits for the charger.
+
 ## 5.57
 
 Fixes from a code review of the AI work:

@@ -52,9 +52,9 @@ public class TrackService extends Service {
                 .build();
         try {
             // FOREGROUND_SERVICE_TYPE_LOCATION = 8 (API 29)
-            Service.class.getMethod("startForeground", int.class, Notification.class, int.class).invoke(this, 7, n, 8);
+            Service.class.getMethod("startForeground", int.class, Notification.class, int.class).invoke(this, 14, n, 8); // its own id: Send as you shoot uses 7
         } catch (Throwable t) {
-            startForeground(7, n);
+            startForeground(14, n);
         }
         startedAt = System.currentTimeMillis();
         Geo.start(this, Hub.store != null && Hub.store.opt("batterySaver"));
