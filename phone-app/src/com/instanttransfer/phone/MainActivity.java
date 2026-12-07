@@ -221,17 +221,57 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     }
 
     @Override
-    public void onBackPressed() {
+    public void onBackPressed() { // Android 12 and 13-15 without predictive back
+        if (!backInApp()) super.onBackPressed();
+    }
+
+    /** Back closes what's open here first: the selection, then the transfer panel. */
+    private boolean backInApp() {
         if (!selected.isEmpty()) {
             selected.clear();
             refreshGrid();
-            return;
+            return true;
         }
-        if (sheet.isShown()) {
-            sheet.hide();
-            return;
+        if (sheet != null && sheet.isShown()) {
+            sheet.userHide();
+            return true;
         }
-        super.onBackPressed();
+        return false;
+    }
+
+    // From Android 16, apps on a new target get predictive back and onBackPressed is no longer
+    // called: a back callback takes back while there's something to close. API 33 is reached by
+    // reflection (the build compiles against an older android.jar).
+    private Object backCallback;
+
+    void syncBack() {
+        boolean want = !selected.isEmpty() || (sheet != null && sheet.isShown());
+        if (android.os.Build.VERSION.SDK_INT < 33 || want == (backCallback != null)) return;
+        try {
+            Class<?> ci = Class.forName("android.window.OnBackInvokedCallback");
+            Class<?> di = Class.forName("android.window.OnBackInvokedDispatcher");
+            Object d = Activity.class.getMethod("getOnBackInvokedDispatcher").invoke(this);
+            if (want) {
+                Object cb = java.lang.reflect.Proxy.newProxyInstance(ci.getClassLoader(), new Class<?>[] { ci },
+                        new java.lang.reflect.InvocationHandler() {
+                            public Object invoke(Object proxy, java.lang.reflect.Method m, Object[] args) {
+                                String n = m.getName();
+                                if (n.equals("onBackInvoked")) { backInApp(); syncBack(); return null; }
+                                if (n.equals("equals")) return proxy == args[0];
+                                if (n.equals("hashCode")) return System.identityHashCode(proxy);
+                                if (n.equals("toString")) return "AlphaLink back";
+                                return null;
+                            }
+                        });
+                di.getMethod("registerOnBackInvokedCallback", int.class, ci).invoke(d, 0, cb);
+                backCallback = cb;
+            } else {
+                di.getMethod("unregisterOnBackInvokedCallback", ci).invoke(d, backCallback);
+                backCallback = null;
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("AlphaLink", "back callback", t);
+        }
     }
 
     // ---------------------------------------------------------------- NFC
@@ -284,7 +324,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         show(gallery);
         setConn(Ui.SECONDARY, "Working offline");
         refreshGrid();
-        toast("Working offline: AlphaLink won't look for the camera. Tap Connect when you want it");
+        toast("Working offline. Tap Connect when you want the camera");
     }
 
     void connect() {
@@ -1042,9 +1082,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         }
         sheet.finished(job, false);
         if (viewer != null) viewer.refresh();
-        toast("Couldn't get " + job.fileName() + ": " + reason);
+        lastFailure = job.fileName() + ": " + reason; // the panel counts failures; the end of the batch says why
         refreshGrid();
     }
+
+    private String lastFailure;
 
     public void onIdle() {
         Culling.auto(this, all, stacks.values()); // new shots get their score
@@ -1058,6 +1100,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             showSnack(shots + (shots == 1 ? " shot" : " shots") + " saved to " + Importer.FOLDER.replaceAll("/$", "")
                     + (failed > 0 ? ", " + failed + " failed" : "")
                     + (mbps > 0 ? String.format(Locale.US, " · %.1f MB/s over %s", mbps, importer.lastBatchVia()) : ""));
+        else if (failed > 0 && lastFailure != null)
+            showSnack("Couldn't get " + (failed == 1 ? lastFailure : failed + " files. Last: " + lastFailure), null, null);
+        lastFailure = null;
     }
 
     // ---------------------------------------------------------------- opening files
@@ -1231,15 +1276,16 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         snack.setPadding(dp(18), dp(4), dp(8), dp(4));
         snackText = Ui.text(this, 14, 0xFF1A1B1D, false);
         snack.addView(snackText, Ui.weight(1));
-        TextView open = Ui.link(this, "Open", 0xFF8A5A00);
-        open.setPadding(dp(12), 0, dp(12), 0);
-        open.setOnClickListener(new View.OnClickListener() {
+        snackAction = Ui.link(this, "Open", 0xFF8A5A00);
+        snackAction.setPadding(dp(12), 0, dp(12), 0);
+        snackAction.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                if (lastSaved != null) openInGallery(lastSaved, lastSavedMime);
+                Runnable r = snackRun;
                 hideSnack();
+                if (r != null) r.run();
             }
         });
-        snack.addView(open);
+        snack.addView(snackAction);
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM);
         slp.setMargins(dp(14), 0, dp(14), dp(72));
         snack.setVisibility(View.GONE);
@@ -1357,11 +1403,31 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         retry.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 attempts = 0;
+                quiet = false;
                 link.disconnect();
+                show(joining); // so the tap shows: joining, with Cancel
                 connect();
+                if (!link.joining() && !link.isUp()) show(error); // Wi-Fi off, details missing: connect said why
             }
         });
         act.addView(retry, Ui.lp(Ui.MATCH, Ui.WRAP));
+        TextView lib = Ui.link(this, "Back to the library", Ui.TEXT);
+        lib.setGravity(Gravity.CENTER);
+        lib.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                userDisconnected = true;
+                link.disconnect();
+                show(gallery);
+                setConn(Ui.SECONDARY, "Not connected");
+            }
+        });
+        LinearLayout.LayoutParams llp = Ui.lp(Ui.MATCH, Ui.WRAP);
+        llp.topMargin = dp(6);
+        act.addView(lib, llp);
+        TextView off = Ui.link(this, "Work offline: stop trying to connect", Ui.SECONDARY);
+        off.setGravity(Gravity.CENTER);
+        off.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { goOffline(); } });
+        act.addView(off, Ui.lp(Ui.MATCH, Ui.WRAP));
         col.addView(act);
         return col;
     }
@@ -1409,6 +1475,8 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 }
             });
         }
+        if (getPackageManager().hasSystemFeature("android.hardware.usb.host"))
+            addCheck("Or use a USB cable", "Plug the camera into this phone: shots come over the cable, no Wi-Fi needed.", null, null);
         show(error);
     }
 
@@ -1539,12 +1607,18 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         colStrip.addView(colSwitch);
         colStrip.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                Collections.Col c = Collections.active(store);
-                if (c != null) { Collections.setOn(store, c.id, false); toast("Stopped collecting into " + c.name); }
+                final Collections.Col c = Collections.active(store);
+                if (c != null) {
+                    Collections.setOn(store, c.id, false);
+                    showSnack("Stopped collecting into " + c.name, "Undo", new Runnable() {
+                        public void run() { Collections.setOn(store, c.id, true); refreshGrid(); }
+                    });
+                }
                 refreshGrid();
             }
         });
         Ui.haptic(colStrip);
+        Ui.switchRow(colStrip, colSwitch);
         LinearLayout.LayoutParams csl = Ui.lp(Ui.MATCH, Ui.WRAP);
         csl.setMargins(dp(16), 0, dp(16), dp(8));
         listHead.addView(colStrip, csl);
@@ -1624,8 +1698,24 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 editMany(list);
             }
         });
-        selAction(Icon.AUTO, "Check", Ui.TEXT, new Runnable() {
+        selAction(Icon.SHARE, "Share", Ui.TEXT, new Runnable() { public void run() { shareSelected(); } });
+        selAction(Icon.DELETE, "Delete", Ui.ALERT, new Runnable() { public void run() { confirmDelete(); } });
+        selAction(Icon.MORE, "More", Ui.TEXT, new Runnable() { public void run() { selectionMore(); } });
+        selBar.setVisibility(View.GONE);
+        FrameLayout.LayoutParams sbp = new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM);
+        sbp.setMargins(dp(10), 0, dp(10), dp(10));
+        frame.addView(selBar, sbp);
+        return frame;
+    }
+
+    /** The selection's less frequent actions, so the bar fits narrow phones and big fonts. */
+    private void selectionMore() {
+        final Sheet s = new Sheet(this);
+        int n = selected.size();
+        s.title(n + (n == 1 ? " shot" : " shots"), null, null);
+        s.action(Icon.AUTO, "Check", "Sharpness, closed eyes and a score for each", Ui.TEXT, new Runnable() {
             public void run() {
+                s.dismiss();
                 List<Photo> list = new ArrayList<Photo>();
                 for (Photo p : all) if (selected.contains(p.id)) {
                     List<Photo> st = stacks.get(p.id);
@@ -1634,14 +1724,8 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
                 checkShots(list);
             }
         });
-        selAction(Icon.FOLDER, "Move", Ui.TEXT, new Runnable() { public void run() { moveSelected(); } });
-        selAction(Icon.SHARE, "Share", Ui.TEXT, new Runnable() { public void run() { shareSelected(); } });
-        selAction(Icon.DELETE, "Delete", Ui.ALERT, new Runnable() { public void run() { confirmDelete(); } });
-        selBar.setVisibility(View.GONE);
-        FrameLayout.LayoutParams sbp = new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM);
-        sbp.setMargins(dp(10), 0, dp(10), dp(10));
-        frame.addView(selBar, sbp);
-        return frame;
+        s.action(Icon.FOLDER, "Move to a collection", null, Ui.TEXT, new Runnable() { public void run() { s.dismiss(); moveSelected(); } });
+        s.show();
     }
 
     private LinearLayout selAction(String icon, String label, int color, final Runnable r) {
@@ -2713,6 +2797,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     private void updateDock() {
         if (primaryBtn == null) return;
+        syncBack();
         boolean selecting = !selected.isEmpty();
         dock.setVisibility(selecting ? View.GONE : View.VISIBLE);
         if (selecting && dockHidden) { dockHidden = false; dock.setTranslationY(0); }
@@ -2983,6 +3068,12 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         c.setHdr(store.str("versions:" + p.id) != null && Edits.latestHdr(store, p.id));
         c.setCull(Culling.blurry(store, p.id) ? "Blurry" : Culling.eyes(store, p.id) ? "Eyes closed" : null);
         c.setGone(p.gone);
+        int flag = store.flag(p.id);
+        c.setContentDescription(new java.text.SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(new java.util.Date(p.time))
+                + ", " + p.base + (stack != null ? ", burst of " + stack.size() : "")
+                + (flag == 1 ? ", pick" : flag == -1 ? ", reject" : "")
+                + (onPhone ? ", on phone" : queued ? ", getting it" : away ? ", camera not connected" : ", new")
+                + (sel ? ", selected" : ""));
         c.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { cellTapped(c.position); } });
         c.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { cellLongPressed(c.position); return true; } });
     }
@@ -3184,11 +3275,17 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     // ---------------------------------------------------------------- filter and sort sheet
 
     private static final String[] FILE_KEYS = { null, "RAW+JPG", "JPG only", "RAW only" };
-    private static final String[][] SHOW_ONLY = { { "Picks", "Picks" }, { "On phone", "On phone" }, { "New", "Not on phone" }, { "Edited", "Edited" },
+    private static final String[][] SHOW_ONLY = { { "Picks", "Picks" }, { "On phone", "On phone" }, { "New", "New" }, { "Edited", "Edited" },
             { "Bursts", "Bursts" }, { "With a place", "With a place" }, { "Turned by you", "Turned" } };
 
     Sheet showFilters() {
-        final Sheet s = new Sheet(this);
+        Sheet s = new Sheet(this);
+        fillFilters(s);
+        s.show();
+        return s;
+    }
+
+    private void fillFilters(final Sheet s) {
         final Set<String> f = filters();
         final TextView[] show = new TextView[1];
         final Runnable apply = new Runnable() {
@@ -3200,7 +3297,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             }
         };
         s.title("Filter and sort", "Reset", new Runnable() {
-            public void run() { f.clear(); store.setSort(Store.SORTS[0]); saveFilters(f); s.dismiss(); showFilters(); }
+            public void run() { f.clear(); store.setSort(Store.SORTS[0]); saveFilters(f); s.clear(); fillFilters(s); }
         });
         s.heading("Sort");
         int sorted = java.util.Arrays.asList(Store.SORTS).indexOf(store.sort());
@@ -3263,8 +3360,6 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         });
         show[0] = s.primary("Show", new Runnable() { public void run() { s.dismiss(); } });
         apply.run();
-        s.show();
-        return s;
     }
 
 
@@ -3314,7 +3409,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             return;
         }
         TrackService.start(this);
-        toast("Recording location for 6 hours. Shots you take now get their place when you import them");
+        toast("Recording location for 6 hours, for the shots you take now");
     }
 
     /** Closes AlphaLink on the camera (its Wi-Fi goes off) and lets the phone go back to its own network. */
@@ -3411,7 +3506,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm != null && !nm.areNotificationsEnabled()) { // works without, but shows nothing: ask, and say where
             requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 5);
-            toast("Allow notifications to see Send as you shoot and each new shot (Settings > Apps > AlphaLink > Notifications)");
+            toast("Allow AlphaLink notifications to see each new shot");
         }
         if (link.isUp() && !link.isLan() && !store.opt("background")) handOver();
     }
@@ -3897,7 +3992,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     void updateCamera(final boolean asked) {
         final java.io.File apk = Updates.cameraApk(this);
         if (apk == null) {
-            toast("No camera update on this phone yet. Connect the phone to the internet and check for updates");
+            toast("No camera update yet. Go online and check for updates");
             if (asked) checkForUpdates(true);
             return;
         }
@@ -3916,7 +4011,21 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
 
     // ---------------------------------------------------------------- snackbar, dialogs
 
+    private TextView snackAction;
+    private Runnable snackRun;
+
+    /** The saved-shots note, with Open for the last one saved. */
     private void showSnack(String s) {
+        showSnack(s, "Open", new Runnable() {
+            public void run() { if (lastSaved != null) openInGallery(lastSaved, lastSavedMime); }
+        });
+    }
+
+    /** A note over the dock with one action (none when action is null). */
+    void showSnack(String s, String action, Runnable r) {
+        snackRun = r;
+        snackAction.setText(action == null ? "" : action);
+        snackAction.setVisibility(action == null ? View.GONE : View.VISIBLE);
         snackText.setText(s);
         snack.setVisibility(View.VISIBLE);
         ui.removeCallbacks(hideSnackRunnable);

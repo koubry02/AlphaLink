@@ -31,7 +31,71 @@ class Sheet {
         this.c = c;
         d = new Dialog(c);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        FrameLayout outer = new FrameLayout(c);
+        FrameLayout outer = new FrameLayout(c) {
+            // drag down from the top of the list (or the handle) to put the sheet away, as the handle suggests
+            private float y0, x0;
+            private boolean dragging;
+            private android.view.VelocityTracker vt;
+
+            @Override
+            public boolean onInterceptTouchEvent(android.view.MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case android.view.MotionEvent.ACTION_DOWN:
+                        y0 = e.getRawY(); x0 = e.getRawX(); dragging = false;
+                        vt = android.view.VelocityTracker.obtain();
+                        vt.addMovement(e);
+                        return false;
+                    case android.view.MotionEvent.ACTION_MOVE:
+                        if (vt != null) vt.addMovement(e);
+                        float dy = e.getRawY() - y0, dx = Math.abs(e.getRawX() - x0);
+                        int slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                        if (dy > slop && dy > 2 * dx && scroll.getScrollY() == 0) { dragging = true; return true; }
+                        return false;
+                    default:
+                        return false;
+                }
+            }
+
+            @Override
+            public boolean onTouchEvent(android.view.MotionEvent e) {
+                int act = e.getActionMasked();
+                if (act == android.view.MotionEvent.ACTION_DOWN) { // a press on the title, a note or the handle
+                    y0 = e.getRawY(); x0 = e.getRawX(); dragging = false;
+                    if (vt != null) vt.recycle();
+                    vt = android.view.VelocityTracker.obtain();
+                    vt.addMovement(e);
+                    return true;
+                }
+                if (vt != null) vt.addMovement(e);
+                float dy = Math.max(0, e.getRawY() - y0);
+                if (!dragging) {
+                    int slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                    if (act == android.view.MotionEvent.ACTION_MOVE && dy > slop && dy > 2 * Math.abs(e.getRawX() - x0)) dragging = true;
+                    else return true;
+                }
+                switch (act) {
+                    case android.view.MotionEvent.ACTION_MOVE:
+                        card.setTranslationY(dy);
+                        return true;
+                    case android.view.MotionEvent.ACTION_UP:
+                    case android.view.MotionEvent.ACTION_CANCEL:
+                        dragging = false;
+                        float v = 0;
+                        if (vt != null) { vt.computeCurrentVelocity(1000); v = vt.getYVelocity(); vt.recycle(); vt = null; }
+                        boolean away = e.getActionMasked() == android.view.MotionEvent.ACTION_UP
+                                && (dy > card.getHeight() / 4f || v > dp(1000));
+                        if (away) {
+                            card.animate().translationY(card.getHeight()).setDuration(160).withEndAction(new Runnable() {
+                                public void run() { d.dismiss(); }
+                            }).start();
+                        } else {
+                            card.animate().translationY(0).setDuration(160).start();
+                        }
+                        return true;
+                }
+                return true;
+            }
+        };
         card = Ui.column(c);
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
         bg.setColor(BG);
@@ -87,10 +151,10 @@ class Sheet {
 
     int dp(float v) { return Ui.dp(c, v); }
 
-    void show() { d.show(); }
+    void show() { card.setTranslationY(0); d.show(); }
 
     /** Shows it and returns its window, for the screen capture. */
-    Dialog showing() { d.show(); return d; }
+    Dialog showing() { show(); return d; }
 
     void dismiss() { d.dismiss(); }
 
@@ -135,6 +199,13 @@ class Sheet {
         return t;
     }
 
+    /** Empties the sheet, to fill it again in place. */
+    void clear() {
+        body.removeAllViews();
+        footer.removeAllViews();
+        footer.setVisibility(View.GONE);
+    }
+
     void add(View v) {
         body.addView(v, Ui.lp(Ui.MATCH, Ui.WRAP));
     }
@@ -166,6 +237,9 @@ class Sheet {
         row.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { sw.setOn(!sw.isOn()); f.set(sw.isOn()); }
         });
+        row.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, Ui.round(0xFFFFFFFF, dp(14))));
+        Ui.switchRow(row, sw);
         Ui.haptic(row);
         add(row);
         return row;

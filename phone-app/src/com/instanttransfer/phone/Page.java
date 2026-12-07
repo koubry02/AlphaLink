@@ -223,6 +223,7 @@ class Page {
                 f.set(sw.isOn());
             }
         });
+        Ui.switchRow(row, sw);
         return row;
     }
 

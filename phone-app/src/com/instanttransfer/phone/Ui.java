@@ -273,13 +273,26 @@ public final class Ui {
         return v;
     }
 
-    /** A filter chip, 36 dp tall: white when on, outlined when off. */
+    /** A row holding a Switch: TalkBack reads it as a switch, on or off. */
+    public static void switchRow(View row, final Switch sw) {
+        row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName("android.widget.Switch");
+                info.setCheckable(true);
+                info.setChecked(sw.isOn());
+            }
+        });
+    }
+
+    /** A filter chip, 40 dp tall: white when on, outlined when off. */
     public static TextView toggleChip(Context c, String label, boolean on) {
         TextView b = text(c, 14, on ? BLACK : TEXT, on);
         b.setText(label);
         b.setGravity(Gravity.CENTER);
         b.setSingleLine(true);
-        b.setMinHeight(dp(c, 36));
+        b.setMinHeight(dp(c, 40));
         b.setPadding(dp(c, 14), 0, dp(c, 14), 0);
         setChipOn(b, on);
         b.setClickable(true);
@@ -290,6 +303,7 @@ public final class Ui {
         Context c = b.getContext();
         b.setTextColor(on ? BLACK : TEXT);
         b.setTypeface(on ? MEDIUM : REGULAR);
+        b.setSelected(on); // read out as selected
         press(b, on ? round(TEXT, dp(c, 18)) : outline(0x00000000, LINE, dp(c, 1), dp(c, 18)), on ? 0x33000000 : 0x22FFFFFF);
     }
 
@@ -369,6 +383,8 @@ public final class Ui {
             t.setSingleLine(true);
             t.setMinHeight(dp(c, 40));
             t.setBackground(i == chosen ? round(LINE, dp(c, 20)) : null);
+            t.setSelected(i == chosen);
+            haptic(t);
             t.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     for (int j = 0; j < seg.getChildCount(); j++) {
@@ -376,6 +392,7 @@ public final class Ui {
                         o.setBackground(j == k ? round(LINE, dp(c, 20)) : null);
                         o.setTextColor(j == k ? TEXT : SECONDARY);
                         o.setTypeface(j == k ? MEDIUM : REGULAR);
+                        o.setSelected(j == k);
                     }
                     p.picked(k);
                 }

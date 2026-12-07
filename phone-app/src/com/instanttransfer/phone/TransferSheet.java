@@ -89,14 +89,25 @@ public class TransferSheet {
         nextRow.setPadding(0, dp(8), 0, dp(8));
         root.addView(nextRow);
 
-        TextView stop = Ui.ghost(a, "Stop");
+        final TextView stop = Ui.ghost(a, "Stop");
         stop.setBackground(Ui.round(Ui.SURFACE_2, dp(26)));
+        final Runnable unarm = new Runnable() {
+            public void run() { stop.setText("Stop"); stop.setTextColor(Ui.TEXT); }
+        };
         stop.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                a.importer.cancelAll();
-                reset();
-                hide();
-                a.refreshGrid();
+            public void onClick(View v) { // two taps: one stray tap doesn't drop the whole batch
+                if (!"Stop".contentEquals(stop.getText())) {
+                    stop.removeCallbacks(unarm);
+                    unarm.run();
+                    a.importer.cancelAll();
+                    reset();
+                    hide();
+                    a.refreshGrid();
+                    return;
+                }
+                stop.setText("Tap again to stop getting them");
+                stop.setTextColor(Ui.ALERT);
+                stop.postDelayed(unarm, 3000);
             }
         });
         LinearLayout.LayoutParams slp = Ui.lp(Ui.MATCH, Ui.WRAP);
@@ -112,8 +123,7 @@ public class TransferSheet {
             @Override
             public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
                 if (e1 != null && e2 != null && e2.getY() - e1.getY() > dp(40)) {
-                    hiddenByUser = true;
-                    hide();
+                    userHide();
                     return true;
                 }
                 return false;
@@ -252,10 +262,18 @@ public class TransferSheet {
     public void show() {
         root.setVisibility(View.VISIBLE);
         hiddenByUser = false;
+        a.syncBack();
     }
 
     public void hide() {
         root.setVisibility(View.GONE);
+        a.syncBack();
+    }
+
+    /** Put away by a swipe or back: Get carries on, the dock shows how far. */
+    public void userHide() {
+        hiddenByUser = true;
+        hide();
     }
 
     public boolean isShown() {

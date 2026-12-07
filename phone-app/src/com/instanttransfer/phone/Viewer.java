@@ -61,7 +61,7 @@ public class Viewer implements ZoomImageView.Listener {
 
         d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         FrameLayout root = new FrameLayout(a) {
-            private boolean penDown, edge;
+            private boolean penDown, edge, edgeMaybe;
             private float px, py, ex, ey;
 
             /** S Pen button held and tapped anywhere on the photo: pick or un-pick it. */
@@ -80,11 +80,14 @@ public class Viewer implements ZoomImageView.Listener {
                     }
                     return true;
                 }
-                // right edge, swipe up: pick and go to the next; swipe down: reject and go to the next
-                if (act == android.view.MotionEvent.ACTION_DOWN && e.getX() > getWidth() - dp(28) && img.zoom() <= 1.01f
-                        && e.getY() > top.getBottom() && (!barsShown || e.getY() < bottom.getTop())) {
-                    edge = true; ex = e.getX(); ey = e.getY();
-                    return true;
+                // right edge, swipe up: pick and go to the next; swipe down: reject and go to the next.
+                // The edge only takes a touch once it moves straight up or down: taps and sideways
+                // swipes (to the next photo) that start there still reach the photo.
+                if (act == android.view.MotionEvent.ACTION_DOWN) {
+                    edge = false;
+                    edgeMaybe = e.getX() > getWidth() - dp(28) && img.zoom() <= 1.01f
+                            && e.getY() > top.getBottom() && (!barsShown || e.getY() < bottom.getTop());
+                    ex = e.getX(); ey = e.getY();
                 }
                 if (edge) {
                     if (act == android.view.MotionEvent.ACTION_UP) {
@@ -92,12 +95,27 @@ public class Viewer implements ZoomImageView.Listener {
                         float dy = e.getY() - ey;
                         if (dy < -dp(48)) markAndNext(1);
                         else if (dy > dp(48)) markAndNext(-1);
-                        else onTap();
                     } else if (act == android.view.MotionEvent.ACTION_CANCEL) {
                         edge = false;
                     }
                     return true;
                 }
+                if (edgeMaybe && act == android.view.MotionEvent.ACTION_MOVE) {
+                    float dx = Math.abs(e.getX() - ex), dy = Math.abs(e.getY() - ey);
+                    int slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                    if (dx > slop && dx >= dy) {
+                        edgeMaybe = false; // sideways: the photo's swipe
+                    } else if (dy > slop && dy > 2 * dx) {
+                        edgeMaybe = false;
+                        edge = true;
+                        android.view.MotionEvent c = android.view.MotionEvent.obtain(e);
+                        c.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                        super.dispatchTouchEvent(c); // the photo lets go: no flick to close or to details
+                        c.recycle();
+                        return true;
+                    }
+                }
+                if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) edgeMaybe = false;
                 return super.dispatchTouchEvent(e);
             }
         };

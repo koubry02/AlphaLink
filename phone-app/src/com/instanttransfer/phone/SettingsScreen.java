@@ -16,7 +16,7 @@ public class SettingsScreen extends Page {
         add(g, action("Editing", "Default file: " + Editor.sourceSetting(a).toLowerCase(java.util.Locale.ROOT), open("Editing")));
         add(g, action("Gallery", a.store.columns() + " columns, " + a.store.sort().toLowerCase(java.util.Locale.ROOT), open("Gallery")));
         int n = Cameras.all(a.store).size();
-        add(g, action("Cameras", n + (n == 1 ? " camera" : " cameras") + (a.store.ssid() == null ? "" : ", Wi-Fi set"), open("Connection")));
+        add(g, action("Connection", n + (n == 1 ? " camera" : " cameras") + (a.store.ssid() == null ? "" : ", Wi-Fi set"), open("Connection")));
         add(g, action("Location", a.store.opt("location") ? (a.store.opt("stripLocation") ? "On, removed when sharing" : "On") : "Off", open("Location")));
         add(g, action("Battery", a.store.opt("batterySaver") ? "Battery saver on" : "Battery saver off", open("Battery")));
         add(g, action("Updates", "AlphaLink " + Updates.installedVersion(a) + (a.store.opt("autoUpdate") ? ", checks daily" : ""), open("Updates")));
@@ -41,7 +41,7 @@ public class SettingsScreen extends Page {
         private final Page parent;
 
         Topic(MainActivity a, String topic, Page parent) {
-            super(a, topic.equals("Connection") ? "Cameras" : topic.equals("Google Photos") ? "Backup" : topic);
+            super(a, topic.equals("Google Photos") ? "Backup" : topic);
             this.topic = topic;
             this.parent = parent;
         }
@@ -178,7 +178,7 @@ public class SettingsScreen extends Page {
                 switches(group(null), "Updates");
                 g = group(null);
                 add(g, command("Check now", "This phone has AlphaLink " + Updates.installedVersion(a), new Runnable() { public void run() { a.checkForUpdates(true); } }));
-                note("Updates come from the project's GitHub releases. The camera app is kept on the phone and sent to the camera over its Wi-Fi, where the camera's own installer puts it in.");
+                note("Updates come from the project's GitHub releases. The camera app is kept on the phone and sent to the camera over its Wi-Fi or a USB cable, where the camera's own installer puts it in.");
             } else if (topic.equals("Google Photos")) {
                 g = group(null);
                 add(g, command("Back up with Google Photos", "Opens Photos. Turn on your AlphaLink folders there; RAW is optional", new Runnable() { public void run() { a.openGooglePhotos(); } }));
@@ -238,7 +238,7 @@ public class SettingsScreen extends Page {
         @Override
         protected void build() {
             LinearLayout g = group(null);
-            add(g, info("AlphaLink " + Updates.installedVersion(a), "Photos from a Sony α5100 to this phone over Wi-Fi. An independent project, not made or endorsed by Sony."));
+            add(g, info("AlphaLink " + Updates.installedVersion(a), "Photos from a Sony α5100 to this phone over Wi-Fi or USB. An independent project, not made or endorsed by Sony."));
             add(g, command("Project page", "github.com/" + Updates.REPO, new Runnable() {
                 public void run() {
                     try { a.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/" + Updates.REPO))); } catch (Exception ignored) {}

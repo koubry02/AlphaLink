@@ -2,6 +2,23 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.50
+
+Fixes from a review of the phone app's screens:
+
+- **Back works in the library on Android 16:** back clears a selection or puts away the progress panel, instead of leaving AlphaLink.
+- **"Can't reach the camera" is no longer a dead end:** Back to the library and Work offline are on it. Try again shows the joining screen, so the tap shows. It also suggests the USB cable.
+- **The selection bar fits narrow phones and big fonts:** Get, Pick, Edit, Share, Delete and More; Check and Move are under More.
+- **Swiping to the next photo from the right edge works:** the edge only picks or rejects when you swipe straight up or down.
+- **No toast for every failed file:** the progress panel counts them, and the end of the batch says what went wrong.
+- **Shorter messages** where Android cut them off after two lines.
+- **Turning off a collection can be undone** from the note that says so.
+- **Bottom sheets can be dragged down** to put them away, as their handle suggests.
+- **Settings:** Cameras is now Connection, so it no longer opens a page with Cameras inside; texts mention USB where it applies.
+- **Filters:** "New" has one name everywhere; Reset clears the sheet in place.
+- **Stop in the progress panel asks for a second tap**, so a stray tap doesn't drop the whole batch.
+- **TalkBack:** photos in the grid are read out (date, file, pick, on phone or new), switches say on or off, and chosen options say selected. Filter chips are a little taller.
+
 ## 5.49
 
 Fixes from a review of the rest of the app:
