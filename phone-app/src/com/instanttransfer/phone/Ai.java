@@ -403,8 +403,11 @@ final class Ai {
      * Where the sky is: a 512 x 512 map over the picture (squeezed to a square, as the model was
      * trained), 1 for sky and clouds, else 0.
      */
-    static synchronized float[] sky(Context c, Bitmap pic) {
-        byte[] k = scene(c, pic);
+    static synchronized float[] sky(Context c, Bitmap pic) { return sky(c, pic, 0); }
+
+    /** The same, for a picture q quarter turns (clockwise) from upright: the model sees it upright. */
+    static synchronized float[] sky(Context c, Bitmap pic, int q) {
+        byte[] k = scene(c, pic, q);
         float[] m = new float[k.length];
         for (int i = 0; i < k.length; i++) m[i] = k[i] == 3 ? 1f : 0f;
         return m;
@@ -431,6 +434,106 @@ final class Ai {
      * What each pixel is: a 512 x 512 map over the picture (squeezed to a square, as the model
      * was trained) of the scene model's kinds, 0 for none of them.
      */
+    // ---------------------------------------------------------------- upright
+    //
+    // The models learned from upright pictures: a person lying on their side is mostly missed.
+    // A photo kept sideways (its Exif or the rotation chosen in AlphaLink turns it) is turned
+    // upright for them, and what they find turned back.
+
+    /** The picture turned q quarter turns clockwise (q 0: the same bitmap). */
+    static Bitmap upright(Bitmap pic, int q) {
+        q = ((q % 4) + 4) % 4;
+        return q == 0 ? pic : ThumbLoader.turn(pic, q * 90);
+    }
+
+    /** An n x n map over the upright picture, back over the picture as kept (q quarter turns from upright). */
+    static float[] back(float[] m, int n, int q) {
+        q = ((q % 4) + 4) % 4;
+        for (int t = 0; t < (4 - q) % 4; t++) m = turnOnce(m, n);
+        return m;
+    }
+
+    static byte[] back(byte[] m, int n, int q) {
+        q = ((q % 4) + 4) % 4;
+        for (int t = 0; t < (4 - q) % 4; t++) {
+            byte[] o = new byte[n * n];
+            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) o[y * n + x] = m[(n - 1 - x) * n + y];
+            m = o;
+        }
+        return m;
+    }
+
+    private static float[] turnOnce(float[] m, int n) { // a quarter turn clockwise
+        float[] o = new float[n * n];
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) o[y * n + x] = m[(n - 1 - x) * n + y];
+        return o;
+    }
+
+    /** A point (0..1) of the picture as kept, where it is once turned q quarter turns clockwise. */
+    static float[] turnPoint(float x, float y, int q) {
+        q = ((q % 4) + 4) % 4;
+        for (int t = 0; t < q; t++) { float nx = 1 - y; y = x; x = nx; }
+        return new float[] { x, y };
+    }
+
+    /** A point in pixels of the upright picture, back in pixels of the picture as kept (w x h). */
+    static float[] unturn(float x, float y, int w, int h, int q) {
+        q = ((q % 4) + 4) % 4;
+        int cw = q % 2 == 0 ? w : h, ch = q % 2 == 0 ? h : w;
+        for (int t = 0; t < q; t++) { // undo one clockwise turn: the earlier picture was ch wide, cw high
+            float px = y, py = cw - x;
+            x = px; y = py;
+            int k = cw; cw = ch; ch = k;
+        }
+        return new float[] { x, y };
+    }
+
+    static byte[] scene(Context c, Bitmap pic, int q) {
+        Bitmap u = upright(pic, q);
+        try { return back(scene(c, u), 512, q); } finally { if (u != pic) u.recycle(); }
+    }
+
+    static float[] subject(Context c, Bitmap pic, float x, float y, int q) {
+        Bitmap u = upright(pic, q);
+        try {
+            float[] t = turnPoint(x, y, q);
+            return back(subject(c, u, t[0], t[1]), 512, q);
+        } finally { if (u != pic) u.recycle(); }
+    }
+
+    static float[][] parts(Context c, Bitmap pic256, int q) {
+        Bitmap u = upright(pic256, q);
+        try {
+            float[][] p = parts(c, u);
+            for (int k = 0; k < p.length; k++) p[k] = back(p[k], 256, q);
+            return p;
+        } finally { if (u != pic256) u.recycle(); }
+    }
+
+    static float[] depth(Context c, Bitmap pic, int q) {
+        Bitmap u = upright(pic, q);
+        try { return back(depth(c, u), 518, q); } finally { if (u != pic) u.recycle(); }
+    }
+
+    /** Faces in a picture q quarter turns from upright, found upright, in the picture's own pixels. */
+    static List<Face> faces(Context c, Bitmap pic, int q) {
+        Bitmap u = upright(pic, q);
+        try {
+            List<Face> fs = faces(c, u);
+            if (u == pic) return fs;
+            int w = pic.getWidth(), h = pic.getHeight();
+            for (Face f : fs) {
+                float[] p = unturn(f.cx, f.cy, w, h, q);
+                f.cx = p[0]; f.cy = p[1];
+                for (float[] e : new float[][] { f.eyeL, f.eyeR }) {
+                    if (e == null) continue;
+                    for (int i = 0; i + 1 < e.length; i += 2) { float[] r = unturn(e[i], e[i + 1], w, h, q); e[i] = r[0]; e[i + 1] = r[1]; }
+                }
+            }
+            return fs;
+        } finally { if (u != pic) u.recycle(); }
+    }
+
     static byte[] scene(Context c, Bitmap pic) {
         int pr = lower();
         try { return scene0(c, pic); } finally { restore(pr); }

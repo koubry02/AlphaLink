@@ -26,13 +26,15 @@ final class Finder {
     private final Bitmap big;     // ~2400 px, the same, for people and faces far away
     final int w, h;
     private final String depthKey; // where the depth map is kept between visits, or null
+    final int quarter;             // quarter turns clockwise from the copies to upright: the models see it upright
     private byte[] scene;
     private float[][] parts;
     private float[] eyes, depth;
     private int[] smallPx;
 
-    Finder(Context c, Bitmap small, Bitmap big, String depthKey) {
+    Finder(Context c, Bitmap small, Bitmap big, String depthKey, int quarter) {
         this.c = c;
+        this.quarter = quarter;
         this.small = small;
         this.big = big == null ? small : big;
         this.w = small.getWidth();
@@ -83,7 +85,7 @@ final class Finder {
 
     /** The scene model's kinds over the photo (512 x 512, squeezed). */
     synchronized byte[] scene() {
-        if (scene == null) scene = Ai.scene(c, small);
+        if (scene == null) scene = Ai.scene(c, small, quarter);
         return scene;
     }
 
@@ -91,7 +93,7 @@ final class Finder {
     float[] faces() {
         float k = Math.min(1f, 1280f / Math.max(big.getWidth(), big.getHeight()));
         Bitmap s = k < 1 ? Bitmap.createScaledBitmap(big, Math.round(big.getWidth() * k), Math.round(big.getHeight() * k), true) : big;
-        List<Ai.Face> fs = Ai.faces(c, s);
+        List<Ai.Face> fs = Ai.faces(c, s, quarter);
         float sx = w / (float) s.getWidth();
         if (s != big) s.recycle();
         float[] o = new float[fs.size() * 3];
@@ -102,7 +104,7 @@ final class Finder {
     /** The map for a found mask (w x h, 0..1), or null if there's nothing of that kind. */
     synchronized float[] map(String type) {
         if (isScene(type)) {
-            if (scene == null) scene = Ai.scene(c, small);
+            if (scene == null) scene = Ai.scene(c, small, quarter);
             int[] cls = Ai.classesOf(type);
             float[] m = new float[512 * 512];
             boolean any = false;
@@ -142,7 +144,7 @@ final class Finder {
         int sx = Math.max(0, Math.min(w - 1, (int) (x * w))), sy = Math.max(0, Math.min(h - 1, (int) (y * h)));
         int seed = sy * w + sx;
         if (Ai.have(c, Ai.SUBJECT)) try {
-            float[] m = MaskPainter.snapSubject(Ai.subject(c, small, x, y), px(), w, h);
+            float[] m = MaskPainter.snapSubject(Ai.subject(c, small, x, y, quarter), px(), w, h);
             if (m[seed] > 0.4f) out.add(m);
         } catch (Throwable t) { android.util.Log.w("AlphaLink", "tap subject", t); }
         if (Ai.have(c, Ai.SKY) && Ai.have(c, Ai.PARTS)) try {
@@ -173,7 +175,7 @@ final class Finder {
     /** What the subject model finds under (x, y) (w x h, edges snapped), or null without the model. */
     float[] subjectAt(float x, float y) {
         if (!Ai.have(c, Ai.SUBJECT)) return null;
-        try { return MaskPainter.snapSubject(Ai.subject(c, small, x, y), px(), w, h); }
+        try { return MaskPainter.snapSubject(Ai.subject(c, small, x, y, quarter), px(), w, h); }
         catch (Throwable t) { android.util.Log.w("AlphaLink", "subject at", t); return null; }
     }
 
@@ -244,7 +246,7 @@ final class Finder {
      * cut out of the large copy and done on its own; with nobody found, the whole photo.
      */
     private float[][] findParts() {
-        if (scene == null) scene = Ai.scene(c, small);
+        if (scene == null) scene = Ai.scene(c, small, quarter);
         List<int[]> boxes = people(scene, 512);
         float[][] out = new float[5][w * h];
         int bw = big.getWidth(), bh = big.getHeight();
@@ -261,7 +263,7 @@ final class Finder {
             m.postTranslate(-(cx - side / 2), -(cy - side / 2));
             m.postScale(k, k);
             cv.drawBitmap(big, m, new Paint(Paint.FILTER_BITMAP_FLAG));
-            float[][] p = Ai.parts(c, sq);
+            float[][] p = Ai.parts(c, sq, quarter);
             sq.recycle();
             // back over the small copy: each pixel of it that falls in the square
             float sx = bw / (float) w, sy = bh / (float) h;
@@ -330,7 +332,7 @@ final class Finder {
     private float[] findEyes() {
         float k = Math.min(1f, 1280f / Math.max(big.getWidth(), big.getHeight()));
         Bitmap s = k < 1 ? Bitmap.createScaledBitmap(big, Math.round(big.getWidth() * k), Math.round(big.getHeight() * k), true) : big;
-        List<Ai.Face> faces = Ai.faces(c, s);
+        List<Ai.Face> faces = Ai.faces(c, s, quarter);
         float sx = w / (float) s.getWidth(), sy = h / (float) s.getHeight();
         if (s != big) s.recycle();
         // drawn four times larger than the map, then made smaller: smooth outlines on small eyes
@@ -373,7 +375,7 @@ final class Finder {
     /** How near each part of the photo is (518 x 518 over it, squeezed; 1 nearest), kept between visits. */
     synchronized float[] depth() {
         if (depth != null) return depth;
-        File f = depthKey == null ? null : new File(new File(c.getCacheDir(), "depth"), depthKey + ".bin");
+        File f = depthKey == null ? null : new File(new File(c.getCacheDir(), "depth"), depthKey + (quarter == 0 ? "" : "_q" + quarter) + ".bin");
         if (f != null && f.length() == 518 * 518 * 4) {
             try {
                 java.io.DataInputStream in = new java.io.DataInputStream(new java.io.BufferedInputStream(new java.io.FileInputStream(f), 65536));
@@ -384,7 +386,7 @@ final class Finder {
                 } finally { in.close(); }
             } catch (Exception ignored) {}
         }
-        depth = Ai.depth(c, big);
+        depth = Ai.depth(c, big, quarter);
         if (f != null) try {
             f.getParentFile().mkdirs();
             java.io.DataOutputStream o = new java.io.DataOutputStream(new java.io.BufferedOutputStream(new java.io.FileOutputStream(f), 65536));

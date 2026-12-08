@@ -108,6 +108,7 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [x] Tap to add or take away parts of a layer (subject, person's parts, scene, like colour); brush that follows edges; brush the same size on screen at any zoom
 - [x] HDR intensity and reach in Light, with what glows shown over the photo
 - [x] Show the HDR photo itself in the editor on HDR screens (Light, HDR), as it will be saved
+- [x] Models see a sideways-kept photo upright (layers, sky, depth, faces)
 - [x] HDR copies in HDR on the Edits page (tiles too) and in the edit view; originals stay as they are
 - [x] Photo-first editor: tool bar always there, no title bar, tabs + sliding chip strip + ruler, hints over the photo, curve drawn on the photo, zoom out to 50%
 - [ ] Layers: blend modes and pasted pictures (true compositing), healing/clone brush, perspective (upright) correction

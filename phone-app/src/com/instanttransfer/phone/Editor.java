@@ -2874,7 +2874,7 @@ final class Editor {
     private synchronized Finder finder() {
         if (finder == null) {
             Bitmap s = linear ? display(segSource) : segSource, b = linear ? display(aiBig) : aiBig;
-            finder = new Finder(a, s, b, p.id.replaceAll("[^A-Za-z0-9_.-]", "_") + (linear ? "_raw" : "_jpg"));
+            finder = new Finder(a, s, b, p.id.replaceAll("[^A-Za-z0-9_.-]", "_") + (linear ? "_raw" : "_jpg"), baseQuarter);
         }
         return finder;
     }
@@ -3077,7 +3077,7 @@ final class Editor {
                 try {
                     Bitmap pic = lin ? display(src) : src;
                     float[] model = null;
-                    if (Ai.fetch(a, Ai.SKY) == null) try { model = Ai.sky(a, pic); } catch (Throwable t) { android.util.Log.w("AlphaLink", "sky model", t); }
+                    if (Ai.fetch(a, Ai.SKY) == null) try { model = Ai.sky(a, pic, baseQuarter); } catch (Throwable t) { android.util.Log.w("AlphaLink", "sky model", t); }
                     got = MaskPainter.combineSky(guess, gw, gh, model, segPixels(pic), w, h);
                     if (pic != src) pic.recycle();
                 } catch (Throwable t) {
@@ -3117,7 +3117,7 @@ final class Editor {
                 if (err == null) try {
                     Bitmap pic = src;
                     if (lin) pic = display(src);
-                    map = MaskPainter.snapSubject(Ai.subject(a, pic, x, y), segPixels(pic), pic.getWidth(), pic.getHeight()); // edges follow the photo's
+                    map = MaskPainter.snapSubject(Ai.subject(a, pic, x, y, baseQuarter), segPixels(pic), pic.getWidth(), pic.getHeight()); // edges follow the photo's
                     if (pic != src) pic.recycle();
                 } catch (Throwable t) { err = "Couldn't find it: " + t.getMessage(); }
                 final float[] got = map;
@@ -3442,7 +3442,7 @@ final class Editor {
         final java.util.Set<String> have = new java.util.HashSet<String>();
         for (EditParams.Mask q : params.masks) have.add(layerName(q));
         final int room = EditParams.MAX_LAYERS - params.masks.size();
-        withModels(new String[] { Ai.SKY }, "Finding the parts of the photo", new Runnable() {
+        withModels(new String[] { Ai.SKY, Ai.SUBJECT }, "Finding the parts of the photo", new Runnable() {
             public void run() {
                 final List<EditParams.Mask> found = new ArrayList<EditParams.Mask>();
                 try {

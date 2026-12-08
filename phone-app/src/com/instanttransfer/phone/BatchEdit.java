@@ -178,7 +178,7 @@ final class BatchEdit {
                         for (EditParams.Mask m : e.masks) wantsSky |= m.type.equals("Sky");
                         if (wantsSky) { // with the sky model on the phone: clouds too, edges snapped (no download from here)
                             float[] model = null;
-                            if (Ai.have(a, Ai.SKY)) try { model = Ai.sky(a, s); } catch (Throwable t) { android.util.Log.w("AlphaLink", "sky model", t); }
+                            if (Ai.have(a, Ai.SKY)) try { model = Ai.sky(a, s, Math.round(a.thumbs.rotation(p) / 90f) % 4); } catch (Throwable t) { android.util.Log.w("AlphaLink", "sky model", t); }
                             sky = MaskPainter.combineSky(sky, s.getWidth(), s.getHeight(), model, px, s.getWidth(), s.getHeight());
                         }
                         MaskPainter.Inputs in = MaskPainter.inputs(sky, s.getWidth(), s.getHeight(), depth, ms[0], ms[1]);
@@ -227,7 +227,7 @@ final class BatchEdit {
         Bitmap big = linear ? Editor.display(analysis) : analysis;
         float k = Math.min(1f, 640f / Math.max(big.getWidth(), big.getHeight()));
         Bitmap small = Bitmap.createScaledBitmap(big, Math.max(1, Math.round(big.getWidth() * k)), Math.max(1, Math.round(big.getHeight() * k)), true);
-        return new Finder(a, small, big, p.id.replaceAll("[^A-Za-z0-9_.-]", "_") + (linear ? "_raw" : "_jpg"));
+        return new Finder(a, small, big, p.id.replaceAll("[^A-Za-z0-9_.-]", "_") + (linear ? "_raw" : "_jpg"), Math.round(a.thumbs.rotation(p) / 90f) % 4);
     }
 
     private static Bitmap jpegNow(MainActivity a, Photo p) throws Exception {

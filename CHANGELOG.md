@@ -2,6 +2,12 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.65
+
+- Find layers, layer masks, sky, depth and faces now work on photos kept sideways (phone photos turned by their Exif, or ones you rotated): the models see the photo upright. Before, they looked at it on its side, so a person was found as half a body plus whatever was next to them.
+- Find layers also uses the subject model, for clean edges around each person.
+- Layers found before this update on a turned photo: delete them and tap Find layers again.
+
 ## 5.64
 
 - The HDR part of Light now shows the photo in HDR on HDR screens (Android 14+), exactly as it will be saved, so HDR intensity and reach visibly change the glow. Before, the editor only showed the normal picture and the glow appeared in the saved copy.
