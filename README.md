@@ -13,6 +13,26 @@ There are two apps: one runs on the camera, the other on the phone.
   <br><sub>Design mockups.</sub>
 </p>
 
+## AlphaLink or Imaging Edge Mobile?
+
+Imaging Edge Mobile is Sony's own app. On the α5100 it's limited by what the camera's built-in Send to Smartphone can do.
+
+| | AlphaLink | Imaging Edge Mobile |
+| --- | --- | --- |
+| RAW files | Yes, and they can be edited on the phone | No, JPG only |
+| Browse the card from the phone | Yes, with filters, picks and burst stacks | Yes, thumbnails by date |
+| Get only what's new | One tap | Pick by hand or by date |
+| Location on photos | Added from the phone as shots arrive | No (the α5100 has no Bluetooth for it) |
+| Library with the camera off | Yes | No |
+| Over a USB cable | Yes | No |
+| Photo editor | Yes, RAW and AI tools included | No |
+| Remote shooting from the phone | No | Yes |
+| Videos | No | MP4 only |
+| iPhone | No, Android only | Yes |
+| Installing | Needs a one-time sideload on the camera | Built in, nothing to install on the camera |
+
+AlphaLink takes Imaging Edge Mobile's package name so the camera's NFC tag opens it, which means the two can't be installed side by side.
+
 ## What you need
 
 - **Camera:** Sony α5100. Other Sony cameras that run PlayMemories Camera Apps might work, but none have been tried.
