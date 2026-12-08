@@ -105,7 +105,6 @@ final class BatchEdit {
         int saved = 0;
         try {
             EditEngine eng = new EditEngine();
-            eng.hdr = a.store.opt("ultraHdr") && UltraHdr.supported();
             if (!eng.initGl()) return 0;
             int i = 0;
             for (Photo p : shots) {
@@ -197,17 +196,18 @@ final class BatchEdit {
                         eng.setMask(null, 1, 1, -1);
                     }
                     full = Eraser.applyForExport(a, p, full, e, linear);
+                    eng.hdr = Editor.hdrOn(a.store, e); // as chosen in its edit
                     Bitmap out = eng.export(full, e), gain = eng.takeGain();
                     if (e.larger != 0 && out != null && UpscaleService.factor(e.larger, out.getWidth(), out.getHeight(), fw, fh) >= 1.05f) {
                         // made larger afterwards, in the background, one at a time (minutes each with Real-ESRGAN)
                         java.io.File[] kept = UpscaleService.keep(a, out, gain);
                         String name;
-                        try { name = Editor.saveCopy(a, p, out, gain); }
+                        try { name = Editor.saveCopy(a, p, out, gain, Editor.hdrOn(a.store, e)); }
                         catch (Throwable t) { for (java.io.File f : kept) if (f != null) f.delete(); throw t; }
                         String u = a.store.str("edited:" + p.id);
                         if (u != null && !u.equals("1")) UpscaleService.queue(a, a.store, u, name, kept, e.larger, fw, fh);
                         else for (java.io.File f : kept) if (f != null) f.delete();
-                    } else Editor.saveCopy(a, p, out, gain);
+                    } else Editor.saveCopy(a, p, out, gain, Editor.hdrOn(a.store, e));
                     saved++;
                 } catch (Throwable t) {
                     pr.at(i, shots.size(), p.base + ": " + t.getMessage());

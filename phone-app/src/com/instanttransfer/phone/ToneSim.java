@@ -111,6 +111,13 @@ final class ToneSim {
         return c / (float) n;
     }
 
+    /** Share of the photo's own pixels (before any edit) with a channel at th or above. */
+    float brightShare(float th) {
+        int c = 0;
+        for (int i = 0; i < n; i++) if (srcMax[i] >= th) c++;
+        return c / (float) n;
+    }
+
     /** Share of pixels that are white in the rendered photo, whatever the cause. */
     float blown() {
         int c = 0;

@@ -20,6 +20,8 @@ final class EditParams {
     // HDR photo: how many stops brighter the brightest parts may go (0.5..3) and how far down
     // the brightness the glow reaches (0 only the brightest .. 1 down into the mid-tones)
     float hdrStops = 2, hdrReach = 0.5f;
+    /** Saved as an HDR photo: 1 yes, 0 no, -1 not chosen (edits from before it was chosen per edit). */
+    int hdr = -1;
     // geometry: straighten in degrees, quarter turns clockwise, mirror, crop zoom and pan (-1..1)
     float angle, zoom = 1, panX, panY;
     int quarter;
@@ -198,6 +200,7 @@ final class EditParams {
         o.put("temp", temp); o.put("tint", tint); o.put("vibrance", vibrance); o.put("saturation", saturation);
         o.put("clarity", clarity); o.put("sharpen", sharpen); o.put("vignette", vignette); o.put("grain", grain);
         if (dehaze != 0) o.put("dehaze", dehaze);
+        if (hdr >= 0) o.put("hdr", hdr);
         if (hdrStops != 2) o.put("hdrStops", hdrStops);
         if (hdrReach != 0.5f) o.put("hdrReach", hdrReach);
         o.put("angle", angle); o.put("zoom", zoom); o.put("panX", panX); o.put("panY", panY);
@@ -232,6 +235,7 @@ final class EditParams {
         p.temp = f(o, "temp"); p.tint = f(o, "tint"); p.vibrance = f(o, "vibrance"); p.saturation = f(o, "saturation");
         p.clarity = f(o, "clarity"); p.sharpen = f(o, "sharpen"); p.vignette = f(o, "vignette"); p.grain = f(o, "grain");
         p.dehaze = f(o, "dehaze");
+        p.hdr = o.optInt("hdr", -1);
         p.hdrStops = (float) o.optDouble("hdrStops", 2);
         p.hdrReach = (float) o.optDouble("hdrReach", 0.5);
         p.angle = f(o, "angle"); p.zoom = (float) o.optDouble("zoom", 1); p.panX = f(o, "panX"); p.panY = f(o, "panY");

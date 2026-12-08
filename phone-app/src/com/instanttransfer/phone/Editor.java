@@ -145,7 +145,9 @@ final class Editor {
         if (params == null) {
             params = new EditParams();
             params.quarter = baseQuarter;
+            params.hdr = a.store.opt("ultraHdr") ? 1 : 0; // Settings: start new edits with HDR on
         }
+        if (params.hdr < 0) params.hdr = a.store.opt("ultraHdr") ? 1 : 0; // an older edit: as it was saved
         opened = params.copy();
     }
 
@@ -380,16 +382,10 @@ final class Editor {
             hdrChip.setPadding(dp(10), 0, dp(10), 0);
             Ui.D.floating(hdrChip, dp(22));
             Ui.haptic(hdrChip);
-            hdrChip.setTooltipText("Save as an HDR photo");
+            hdrChip.setTooltipText("Save this edit as an HDR photo");
             hdrChip.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
-                    a.store.setOpt("ultraHdr", !a.store.opt("ultraHdr")); // remembered for the next edits
-                    showHdr();
-                    push();
-                    if (mode.equals("HDR")) refresh();
-                    a.toast(a.store.opt("ultraHdr")
-                            ? "HDR photo on: skies and lights glow on HDR screens. Best from a RAW" + (params != null && params.raw ? "" : "; with a JPG it's worked out from the bright parts")
-                            : "HDR photo off: a normal JPG");
+                    setHdr(!hdrOn());
                 }
             });
             LinearLayout.LayoutParams hl = Ui.lp(Ui.WRAP, Ui.WRAP);
@@ -834,7 +830,7 @@ final class Editor {
     /** Sends the current numbers to the engine and redraws. */
     /** In Light's HDR part: what will glow. On an HDR screen the glow itself, else orange over the photo. */
     private void showGlow() {
-        boolean glow = tab.equals("Light") && mode.equals("HDR") && a.store.opt("ultraHdr");
+        boolean glow = tab.equals("Light") && mode.equals("HDR") && hdrOn();
         engine.showHdr(glow && (glowAreas || !hdrScreen()), UltraHdr.lowFor(0.92f, params.hdrReach), 0.92f);
         hdrLater();
     }
@@ -849,7 +845,7 @@ final class Editor {
 
     /** Showing the real HDR photo now: in Light's HDR part, on an HDR screen. */
     private boolean realHdr() {
-        return tab.equals("Light") && mode.equals("HDR") && a.store.opt("ultraHdr") && !glowAreas && hdrScreen();
+        return tab.equals("Light") && mode.equals("HDR") && hdrOn() && !glowAreas && hdrScreen();
     }
 
     /**
@@ -961,9 +957,11 @@ final class Editor {
         Page.ask(a, "Start over from the original?", "Every change on this photo is cleared. Copies you already saved stay. Undo brings the edit back.", "Start over", true, new Runnable() {
             public void run() {
                 boolean raw = params.raw;
+                int hdr = params.hdr;
                 params = new EditParams();
                 params.quarter = baseQuarter;
                 params.raw = raw; // stay on the file you chose
+                params.hdr = hdr; // and on how it's saved
                 activeMask = -1;
                 applyLook();
                 applyCurve();
@@ -1046,6 +1044,7 @@ final class Editor {
             EditParams neutral = new EditParams();
             neutral.quarter = baseQuarter;
             neutral.raw = params.raw;
+            neutral.hdr = params.hdr; // how it's saved isn't an edit by itself
             org.json.JSONArray vs = Edits.all(a.store, p.id);
             boolean empty = same(params, neutral);
             if (ver < vs.length()) {
@@ -1130,6 +1129,7 @@ final class Editor {
         EditParams neutral = new EditParams();
         neutral.quarter = baseQuarter;
         neutral.raw = params.raw;
+        neutral.hdr = params.hdr;
         boolean savedNow = savedAs != null && same(params, savedAs);
         // ask whenever there's an edit with no copy saved of it: new changes, or an earlier edit never saved
         org.json.JSONArray vsNow = Edits.all(a.store, p.id);
@@ -1169,9 +1169,28 @@ final class Editor {
 
     private TextView hdrChip;
 
+    /** This edit is saved as an HDR photo (chosen per edit; off unless Settings starts new edits with it). */
+    static boolean hdrOn(Store s, EditParams e) {
+        return UltraHdr.supported() && (e.hdr >= 0 ? e.hdr == 1 : s.opt("ultraHdr"));
+    }
+
+    private boolean hdrOn() { return params != null && hdrOn(a.store, params); }
+
+    /** HDR on or off for this edit: an undoable change, said in plain words. */
+    private void setHdr(boolean on) {
+        params.hdr = on ? 1 : 0;
+        remember();
+        showHdr();
+        push();
+        if (tab.equals("Light")) refresh();
+        a.toast(!on ? "HDR off: saved as a normal JPG"
+                : linear ? "HDR from RAW: the RAW's highlight detail glows on HDR screens"
+                : "HDR glow: this JPG's brightest parts glow on HDR screens. No detail is added: for real HDR, edit the RAW");
+    }
+
     private void showHdr() {
         if (hdrChip == null) return;
-        boolean on = a.store.opt("ultraHdr");
+        boolean on = hdrOn();
         hdrChip.setText("HDR"); // yellow when on: the top bar has no room for more
         hdrChip.setTextColor(on ? Ui.D.MARKER : Ui.D.SECONDARY);
     }
@@ -1185,7 +1204,7 @@ final class Editor {
         if (savingNow) return; // a second tap while the first copy is being made
         savingNow = true;
         keep();
-        engine.hdr = a.store.opt("ultraHdr") && UltraHdr.supported();
+        engine.hdr = hdrOn();
         savedAs = params.copy();
         status.setText("Saving a copy");
         status.setVisibility(View.VISIBLE);
@@ -1235,7 +1254,7 @@ final class Editor {
             if (later) {
                 File[] kept = UpscaleService.keep(a, out, gain);
                 String name;
-                try { name = saveCopy(a, p, out, gain); }
+                try { name = saveCopy(a, p, out, gain, hdrOn(a.store, savedAs)); }
                 catch (Throwable t) { for (File f : kept) if (f != null) f.delete(); throw t; }
                 String u = a.store.str("edited:" + p.id);
                 if (u != null && !u.equals("1")) {
@@ -1256,8 +1275,8 @@ final class Editor {
                     }
                 });
             }
-            msg = "Saved " + saveCopy(a, p, out, gain) + " to " + FOLDER.replaceAll("/$", "");
-            if (a.store.opt("ultraHdr") && UltraHdr.supported())
+            msg = "Saved " + saveCopy(a, p, out, gain, hdrOn(a.store, savedAs)) + " to " + FOLDER.replaceAll("/$", "");
+            if (hdrOn(a.store, savedAs))
                 msg += Edits.hdr(a.store, a.store.str("edited:" + p.id))
                         ? " as an HDR photo. See it in HDR: Edits, then tap it"
                         : ". This phone couldn't make it an HDR photo, so it's a normal JPG";
@@ -1284,13 +1303,13 @@ final class Editor {
     }
 
     /** Writes an edited picture as a new JPG in Pictures/AlphaLink/Edited. Returns its name. */
-    static String saveCopy(MainActivity a, Photo p, Bitmap out, Bitmap gain) throws Exception {
+    static String saveCopy(MainActivity a, Photo p, Bitmap out, Bitmap gain, boolean asHdr) throws Exception {
         {
             if (out == null) throw new Exception("The phone's graphics couldn't render it at full size");
             int n = 1;
             try { n = Integer.parseInt(a.store.str("editCount:" + p.id)) + 1; } catch (Exception ignored) {}
             // HEIC when asked for and the phone can (half the size; HDR photos stay JPG, which carries the gain map)
-            boolean heic = a.store.opt("saveHeic") && !a.store.opt("ultraHdr") && Heic.supported();
+            boolean heic = a.store.opt("saveHeic") && !asHdr && Heic.supported();
             boolean hdr = false;
             String base = p.base + (n == 1 ? "_edit" : "_edit" + n);
             String name = base + (heic ? ".HEIC" : ".JPG");
@@ -1303,7 +1322,7 @@ final class Editor {
                 FileOutputStream fo = new FileOutputStream(f);
                 try { out.compress(Bitmap.CompressFormat.JPEG, 95, fo); } finally { fo.close(); }
                 copyExif(a, p, f);
-                if (a.store.opt("ultraHdr")) hdr = UltraHdr.write(out, gain, f); // from the RAW's own highlights when there's a map; a normal JPG where it can't
+                if (asHdr) hdr = UltraHdr.write(out, gain, f); // from the RAW's own highlights when there's a map; a normal JPG where it can't
             }
             out.recycle();
             Cameras.Cam c = Cameras.get(a.store, p.cam);
@@ -1549,6 +1568,10 @@ final class Editor {
                 a.store.setOpt("editDragTold", true);
                 note(col, "Tip: drag sideways on the photo to change the setting, up or down to pick another. Hold to see the original.");
             }
+            else if (t.equals("Light") && rawLight && !rawLightSaid && !hdrOn() && UltraHdr.supported()) { // once, where light is set
+                rawLightSaid = true;
+                note(col, "This RAW has more light in its sky and lights than a normal JPG shows. To keep it: HDR, then HDR from RAW.");
+            }
             if (mode.equals("Sharpening") || mode.startsWith("Noise") || mode.equals("Colour noise"))
                 note(col, "Shows best at full size: Save applies it to every pixel.");
         } else if (mode.equals("Curve")) curvePanel(col);
@@ -1658,6 +1681,8 @@ final class Editor {
     // ---------------------------------------------------------------- tips
 
     /** One suggestion for this photo, with what it would change. */
+    private boolean rawLight, rawLightSaid; // a RAW with bright parts worth HDR; said once
+
     private static final class Tip {
         final String text, action;
         final Runnable apply;
@@ -1676,6 +1701,10 @@ final class Editor {
         now.render(params);
         float med = now.pct(0.5f), p10 = now.pct(0.1f), spread = now.pct(0.95f) - now.pct(0.05f);
         float blown = linear ? now.blown() : now.blownByEdit();
+        rawLight = linear && now.brightShare(0.9f) >= 0.02f; // skies, lights: what HDR from RAW keeps
+        if (rawLight && !hdrOn() && UltraHdr.supported())
+            out.add(new Tip("This RAW holds more light in its bright parts than a normal JPG can show. HDR from RAW keeps it for HDR screens.", "HDR from RAW",
+                    new Runnable() { public void run() { params.hdr = 1; showHdr(); } }));
         final EditParams auto = autoBase;
         if (blown > 0.02f && auto.highlights < params.highlights - 0.1f)
             out.add(new Tip("Bright parts are losing detail (" + Math.round(blown * 100) + "% of the photo). Pull the highlights down.",
@@ -2716,15 +2745,17 @@ final class Editor {
 
     /** How the HDR photo glows: how much brighter its lights get, and how far down the glow reaches. */
     private void hdrPanel(LinearLayout col) {
-        final boolean on = a.store.opt("ultraHdr");
+        final boolean on = hdrOn();
+        // named for where the light comes from: a RAW's own highlights, or a JPG's bright parts made to glow
         More sw = new More() {
             public void add(LinearLayout row) {
-                toggle(row, on ? "HDR photo on" : "HDR photo off", on, new Runnable() { public void run() { a.store.setOpt("ultraHdr", !on); showHdr(); push(); refresh(); } });
+                toggle(row, linear ? "HDR from RAW" : "HDR glow", on, new Runnable() { public void run() { setHdr(!on); } });
             }
         };
         if (!on) {
             knobs(col, new ArrayList<Knob>(), "", null, sw, null);
-            note(col, "Saved as a normal JPG. Turn HDR photo on to make lights and skies glow on HDR screens; then set how much.");
+            note(col, linear ? "Off: saved as a normal JPG. HDR from RAW keeps the RAW's highlight detail and shows it brighter on HDR screens."
+                    : "Off: saved as a normal JPG. HDR glow makes this JPG's brightest parts glow on HDR screens, without adding detail. For real HDR, edit the RAW.");
             return;
         }
         final boolean real = hdrScreen();
