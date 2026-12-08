@@ -35,6 +35,9 @@ final class EditsPage extends Page {
         grid.setPadding(dp(4), dp(12), dp(4), dp(8));
         list.addView(grid, Ui.lp(Ui.MATCH, Ui.WRAP));
         int size = (a.getResources().getDisplayMetrics().widthPixels - dp(48) - dp(8)) / 2;
+        boolean anyHdr = false;
+        for (int i = 0; i < vs.length(); i++) anyHdr |= Edits.hdr(a.store, Edits.uri(vs, i));
+        if (anyHdr && android.os.Build.VERSION.SDK_INT >= 34) try { d.getWindow().setColorMode(2); } catch (Throwable ignored) {} // HDR copies glow here too
         grid.addView(tile(size, null, null, "New edit", "From the original", new Runnable() {
             public void run() { close(); Editor.open(a, photo, true, Editor.NEW); }
         }, null));
@@ -83,7 +86,7 @@ final class EditsPage extends Page {
         super.close();
     }
 
-    private View tile(int s, final String uri, Photo original, String label, String sub, final Runnable tap, final Runnable hold) {
+    private View tile(final int s, final String uri, Photo original, String label, String sub, final Runnable tap, final Runnable hold) {
         LinearLayout c = Ui.column(a);
         FrameLayout f = new FrameLayout(a);
         f.setBackground(Ui.round(Ui.SURFACE, dp(16)));
@@ -99,7 +102,11 @@ final class EditsPage extends Page {
             new Thread(new Runnable() {
                 public void run() {
                     try {
-                        final Bitmap b = a.getContentResolver().loadThumbnail(Uri.parse(uri), new android.util.Size(480, 480), null);
+                        // an HDR copy is decoded with its gain map, so its tile glows like the photo; the
+                        // gallery's own thumbnails are normal pictures
+                        final Bitmap b = Edits.hdr(a.store, uri) && android.os.Build.VERSION.SDK_INT >= 34
+                                ? EditView.decode(a, Uri.parse(uri), Math.max(480, s), null)
+                                : a.getContentResolver().loadThumbnail(Uri.parse(uri), new android.util.Size(480, 480), null);
                         a.runOnUiThread(new Runnable() { public void run() { iv.setImageBitmap(b); } });
                     } catch (Throwable ignored) {}
                 }

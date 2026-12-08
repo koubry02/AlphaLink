@@ -136,6 +136,21 @@ final class EditView implements ZoomImageView.Listener {
         bar.addView(v, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
     }
 
+    /**
+     * A saved copy decoded to about max on its long side, its HDR gain map kept (Android 14+
+     * decodes it along), so it shows in HDR in a window in HDR mode. full[0]: its own width.
+     */
+    static Bitmap decode(android.content.Context c, Uri u, final int max, final float[] full) throws java.io.IOException {
+        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(c.getContentResolver(), u), new ImageDecoder.OnHeaderDecodedListener() {
+            public void onHeaderDecoded(ImageDecoder dec, ImageDecoder.ImageInfo info, ImageDecoder.Source src) {
+                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                if (full != null) full[0] = w;
+                float s = Math.min(1f, max / (float) Math.max(w, h));
+                if (s < 1f) dec.setTargetSize(Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s)));
+            }
+        });
+    }
+
     private void load() {
         final Uri u = uri();
         name.setText(photo.base + " · Edit " + (saved.get(at) + 1));
@@ -149,14 +164,7 @@ final class EditView implements ZoomImageView.Listener {
                 final float[] full = new float[1];
                 Bitmap bm = null;
                 try {
-                    bm = ImageDecoder.decodeBitmap(ImageDecoder.createSource(a.getContentResolver(), u), new ImageDecoder.OnHeaderDecodedListener() {
-                        public void onHeaderDecoded(ImageDecoder dec, ImageDecoder.ImageInfo info, ImageDecoder.Source src) {
-                            int w = info.getSize().getWidth(), h = info.getSize().getHeight();
-                            full[0] = w;
-                            float s = Math.min(1f, max / (float) Math.max(w, h));
-                            if (s < 1f) dec.setTargetSize(Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s)));
-                        }
-                    });
+                    bm = decode(a, u, max, full);
                 } catch (Throwable e) {
                     android.util.Log.w("AlphaLink", "edit view: " + e);
                 }
@@ -169,7 +177,19 @@ final class EditView implements ZoomImageView.Listener {
                     public void run() {
                         if (token != loadToken || d == null || !d.isShowing()) return;
                         if (shown == null) { a.toast("That copy is gone from the gallery. Delete the edit or save it again"); return; }
-                        if (isHdr) when.setText("HDR photo · " + when.getText());
+                        if (isHdr) {
+                            when.setText("HDR photo · " + when.getText());
+                            // the screen shows the extra light only when it has room for it now
+                            // (brightness, power saving): say so, so a flat look isn't a mystery
+                            img.postDelayed(new Runnable() {
+                                public void run() {
+                                    if (token != loadToken || d == null || !d.isShowing()) return;
+                                    android.view.Display dp = d.getWindow().getDecorView().getDisplay();
+                                    if (!UltraHdr.hdrScreen(dp)) when.setText(when.getText() + ". This screen can't show HDR");
+                                    else if (UltraHdr.headroom(dp) < 1.15f) when.setText(when.getText() + ". The screen has no room for HDR right now: try more brightness");
+                                }
+                            }, 900);
+                        }
                         img.setFullWidth(full[0]);
                         img.show(shown);
                     }

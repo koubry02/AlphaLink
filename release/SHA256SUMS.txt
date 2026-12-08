@@ -1,2 +1,2 @@
-5dc1f4f7ce2ab51f451f409fe1fd7426dcbee08ae0222dc6c8414e2b01b4a827  AlphaLink-phone.apk
+d7aeaac3d651b8ca3a5798149e3d24e4bb6183f02dfc8503edff2de343f76140  AlphaLink-phone.apk
 8e9d9e46b8fcdaeb9bd02bfeb6b82e6009f81c9da75dd1a098d37740ec667658  AlphaLink-camera.apk
