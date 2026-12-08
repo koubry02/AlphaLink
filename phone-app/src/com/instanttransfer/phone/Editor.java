@@ -320,7 +320,6 @@ final class Editor {
     private TextView hint;
     private FrameLayout panel;
     private LinearLayout deck;
-    private int panelMin;         // the panel only grows while a tool is open: nothing jumps under a finger
     private String panelFor = "";
     private final java.util.Map<String, Integer> panelScroll = new java.util.HashMap<String, Integer>();
     private final View[] dots = new View[TOOLS.length];
@@ -428,6 +427,10 @@ final class Editor {
             }
         });
         stage.addView(gl, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        hdrView = new ImageView(a); // the HDR photo as it will be saved, laid exactly over the photo
+        hdrView.setScaleType(ImageView.ScaleType.FIT_XY);
+        hdrView.setVisibility(View.GONE);
+        stage.addView(hdrView, new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.LEFT));
         grid = new GridOverlay(a, engine);
         stage.addView(grid, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         strokeView = new View(a) { // the Erase stroke as it's painted, and the brush's ring under the finger
@@ -598,6 +601,7 @@ final class Editor {
         original = on;
         engine.setOriginal(on);
         compare.setVisibility(on ? View.VISIBLE : View.GONE);
+        hdrLater();
         gl.requestRender();
     }
 
@@ -793,6 +797,7 @@ final class Editor {
         engine.setView(zoom, 2 * panX / Math.max(1, gl.getWidth()), -2 * panY / Math.max(1, gl.getHeight()));
         gl.requestRender();
         if (strokeView != null) strokeView.invalidate(); // the erase marks follow the photo
+        hdrLater();
     }
 
     /** Zooms so the point under (fx, fy) at (z0, p0) lands under (x, y) at z. */
@@ -827,11 +832,80 @@ final class Editor {
     // ---------------------------------------------------------------- state
 
     /** Sends the current numbers to the engine and redraws. */
-    /** In Light's HDR part: what will glow, shown over the photo. */
+    /** In Light's HDR part: what will glow. On an HDR screen the glow itself, else orange over the photo. */
     private void showGlow() {
         boolean glow = tab.equals("Light") && mode.equals("HDR") && a.store.opt("ultraHdr");
-        engine.showHdr(glow, UltraHdr.lowFor(0.92f, params.hdrReach), 0.92f);
+        engine.showHdr(glow && (glowAreas || !hdrScreen()), UltraHdr.lowFor(0.92f, params.hdrReach), 0.92f);
+        hdrLater();
     }
+
+    private ImageView hdrView;
+    private boolean glowAreas; // the HDR part shows orange areas, not the glow itself
+    private int hdrGen, colorMode;
+
+    private android.view.Display display() { return d.getWindow() == null ? null : d.getWindow().getDecorView().getDisplay(); }
+
+    private boolean hdrScreen() { return UltraHdr.supported() && UltraHdr.hdrScreen(display()); }
+
+    /** Showing the real HDR photo now: in Light's HDR part, on an HDR screen. */
+    private boolean realHdr() {
+        return tab.equals("Light") && mode.equals("HDR") && a.store.opt("ultraHdr") && !glowAreas && hdrScreen();
+    }
+
+    /**
+     * The editor draws the photo as a normal (SDR) picture: an HDR photo's extra light is only
+     * in its gain map. So in the HDR part, a moment after each change, the edit is made into an
+     * HDR picture as it will be saved and shown over the photo, with the window in HDR.
+     */
+    private void hdrLater() {
+        if (hdrView == null) return;
+        ui.removeCallbacks(renderHdr);
+        hdrGen++;
+        hdrView.setVisibility(View.GONE);
+        boolean on = realHdr();
+        int want = on ? 2 : 0; // ActivityInfo.COLOR_MODE_HDR, or the default
+        if (want != colorMode && android.os.Build.VERSION.SDK_INT >= 34) {
+            colorMode = want;
+            try { d.getWindow().setColorMode(want); } catch (Throwable ignored) {}
+        }
+        if (on && zoom == 1 && !original) ui.postDelayed(renderHdr, 220);
+    }
+
+    private final Runnable renderHdr = new Runnable() {
+        public void run() {
+            if (gl == null || !realHdr()) return;
+            final int gen = hdrGen;
+            final EditParams p = params.copy();
+            final int side = Math.max(gl.getWidth(), gl.getHeight());
+            gl.queueEvent(new Runnable() {
+                public void run() {
+                    Bitmap[] r = null;
+                    try { r = engine.previewHdr(p, side); } catch (Throwable t) { android.util.Log.w("AlphaLink", "HDR preview", t); }
+                    if (r == null || gen != hdrGen) return;
+                    final Bitmap pic = UltraHdr.forScreen(r[0], r[1]);
+                    r[1].recycle();
+                    if (pic == null) return;
+                    ui.post(new Runnable() {
+                        public void run() {
+                            float[] at = engine.shown;
+                            if (gen != hdrGen || !realHdr() || at == null || zoom != 1 || original) return;
+                            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) hdrView.getLayoutParams();
+                            lp.leftMargin = Math.round(at[0]);
+                            lp.topMargin = Math.round(at[1]);
+                            lp.width = Math.max(1, Math.round(at[2] - at[0]));
+                            lp.height = Math.max(1, Math.round(at[3] - at[1]));
+                            hdrView.setLayoutParams(lp);
+                            hdrView.setImageBitmap(pic);
+                            hdrView.setVisibility(View.VISIBLE);
+                            float room = UltraHdr.headroom(display()), want = (float) Math.pow(2, p.hdrStops);
+                            if (room > 1 && room < want * 0.9f)
+                                showHint(String.format(Locale.US, "This screen shows up to %.1f stops brighter right now: more glows on brighter HDR screens", Math.log(room) / Math.log(2)));
+                        }
+                    });
+                }
+            });
+        }
+    };
 
     private void push() {
         syncErase();
@@ -1082,6 +1156,7 @@ final class Editor {
         // learn only from light and colour you set yourself, not from a crop or a look alone
         if (small != null && history.size() > 1 && AutoEdit.toneChanged(opened, params)) AutoEdit.learn(a.store, small, autoBase, params);
         if (small != null && history.size() > 1 && AutoEdit.hasFinish(params) && !same(opened, params)) AutoEdit.learnFinish(a.store, small, params);
+        ui.removeCallbacks(renderHdr);
         d.dismiss();
         a.refreshGrid();
         Ai.releaseLater(); // the models' memory back to the phone
@@ -1432,10 +1507,6 @@ final class Editor {
         if (wasMasks != t.equals("Masks") && !params.masks.isEmpty()) { repaintMasks(); push(); }
         boolean open = t.length() > 0;
         boolean opening = open && panel.getVisibility() != View.VISIBLE;
-        // the panel only grows while tools are open, so the photo doesn't jump as you go between them
-        if (!open) panelMin = 0;
-        else if (!opening && panel.getHeight() > panelMin) panelMin = panel.getHeight();
-        panel.setMinimumHeight(open ? panelMin : 0);
         panel.setVisibility(open ? View.VISIBLE : View.GONE);
         if (opening) { // the controls rise into the deck
             panel.setAlpha(0f);
@@ -2656,8 +2727,15 @@ final class Editor {
             note(col, "Saved as a normal JPG. Turn HDR photo on to make lights and skies glow on HDR screens; then set how much.");
             return;
         }
-        note(col, "Orange: what glows on HDR screens. Intensity: how much brighter the brightest parts get. Reach: how far into the midtones.");
-        knobs(col, hdrKnobs(), sub, new PickKnob() { public void pick(Knob k) { sub = k.name; push(); } }, sw, null);
+        final boolean real = hdrScreen();
+        note(col, !real ? "This screen can't show HDR: orange is what will glow on HDR screens. Intensity: how much brighter the brightest parts get. Reach: how far into the midtones."
+                : glowAreas ? "Orange: what glows. Intensity: how much brighter the brightest parts get. Reach: how far into the midtones."
+                : "Shown as it will glow when saved. Intensity: how much brighter the brightest parts get. Reach: how far into the midtones.");
+        knobs(col, hdrKnobs(), sub, new PickKnob() { public void pick(Knob k) { sub = k.name; push(); } }, sw, !real ? null : new More() {
+            public void add(LinearLayout row) {
+                toggle(row, "Glow areas", glowAreas, new Runnable() { public void run() { glowAreas = !glowAreas; push(); refresh(); } });
+            }
+        });
     }
 
     private List<Knob> depthKnobs() {

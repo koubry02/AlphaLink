@@ -60,20 +60,11 @@ final class UltraHdr {
             float stops = stopsOf(b), reach = reachOf(b), ratio = (float) Math.pow(2, stops);
             Bitmap map = gainMap(picture, gain, stops, reach);
             if (gain != null) gain.recycle();
-            Class<?> gm = Class.forName("android.graphics.Gainmap");
-            Object g = gm.getConstructor(Bitmap.class).newInstance(map);
-            gm.getMethod("setRatioMin", float.class, float.class, float.class).invoke(g, 1f, 1f, 1f);
-            gm.getMethod("setRatioMax", float.class, float.class, float.class).invoke(g, ratio, ratio, ratio);
-            gm.getMethod("setGamma", float.class, float.class, float.class).invoke(g, 1f, 1f, 1f);
-            gm.getMethod("setEpsilonSdr", float.class, float.class, float.class).invoke(g, EPS, EPS, EPS);
-            gm.getMethod("setEpsilonHdr", float.class, float.class, float.class).invoke(g, EPS, EPS, EPS);
-            gm.getMethod("setMinDisplayRatioForHdrTransition", float.class).invoke(g, 1f);
-            gm.getMethod("setDisplayRatioForFullHdr", float.class).invoke(g, ratio);
-            Bitmap.class.getMethod("setGainmap", gm).invoke(picture, g);
+            attach(picture, map, ratio);
 
             ByteArrayOutputStream hdr = new ByteArrayOutputStream();
             picture.compress(Bitmap.CompressFormat.JPEG, 95, hdr);
-            Bitmap.class.getMethod("setGainmap", gm).invoke(picture, (Object) null);
+            Bitmap.class.getMethod("setGainmap", Class.forName("android.graphics.Gainmap")).invoke(picture, (Object) null);
             map.recycle();
             byte[] out = hdr.toByteArray();
             byte[] exif = exifSegment(plain);
@@ -100,6 +91,52 @@ final class UltraHdr {
     }
 
     static final float EPS = 1f / 64; // keeps near-black pixels from turning into noise
+
+    /** Gives picture the gain map (Android 14+), up to ratio times brighter: how it's saved, and shown. */
+    static void attach(Bitmap picture, Bitmap map, float ratio) throws Exception {
+        Class<?> gm = Class.forName("android.graphics.Gainmap");
+        Object g = gm.getConstructor(Bitmap.class).newInstance(map);
+        gm.getMethod("setRatioMin", float.class, float.class, float.class).invoke(g, 1f, 1f, 1f);
+        gm.getMethod("setRatioMax", float.class, float.class, float.class).invoke(g, ratio, ratio, ratio);
+        gm.getMethod("setGamma", float.class, float.class, float.class).invoke(g, 1f, 1f, 1f);
+        gm.getMethod("setEpsilonSdr", float.class, float.class, float.class).invoke(g, EPS, EPS, EPS);
+        gm.getMethod("setEpsilonHdr", float.class, float.class, float.class).invoke(g, EPS, EPS, EPS);
+        gm.getMethod("setMinDisplayRatioForHdrTransition", float.class).invoke(g, 1f);
+        gm.getMethod("setDisplayRatioForFullHdr", float.class).invoke(g, ratio);
+        Bitmap.class.getMethod("setGainmap", gm).invoke(picture, g);
+    }
+
+    /**
+     * The edit as an HDR picture to show (Android 14+): sdr with its gain map from the editor's
+     * gain pass (stops and reach in its first pixel), as write() would save it. Null if it can't.
+     */
+    static Bitmap forScreen(Bitmap sdr, Bitmap scene) {
+        if (!supported()) return null;
+        try {
+            int b = scene == null ? 0 : scene.getPixel(0, 0) & 255;
+            float stops = stopsOf(b), reach = reachOf(b);
+            attach(sdr, gainMap(sdr, scene, stops, reach), (float) Math.pow(2, stops));
+            return sdr;
+        } catch (Throwable t) {
+            android.util.Log.w("AlphaLink", "HDR preview: " + t);
+            return null;
+        }
+    }
+
+    /** Whether this screen can show HDR (Android 14+ tells): the editor then shows the glow itself. */
+    static boolean hdrScreen(android.view.Display d) {
+        if (d == null || android.os.Build.VERSION.SDK_INT < 34) return false;
+        try { return (Boolean) d.getClass().getMethod("isHdrSdrRatioAvailable").invoke(d); } catch (Throwable t) { return false; }
+    }
+
+    /** How much brighter than white this screen can show now (1: not an HDR screen, or not now). */
+    static float headroom(android.view.Display d) {
+        if (d == null || android.os.Build.VERSION.SDK_INT < 34) return 1;
+        try {
+            if (!(Boolean) d.getClass().getMethod("isHdrSdrRatioAvailable").invoke(d)) return 1;
+            return (Float) d.getClass().getMethod("getHdrSdrRatio").invoke(d);
+        } catch (Throwable t) { return 1; }
+    }
 
     /** Reads the file back as the gallery will, small: true when the phone finds the gain map. */
     private static boolean hasGainmap(File f) throws Exception {

@@ -2,6 +2,13 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.64
+
+- The HDR part of Light now shows the photo in HDR on HDR screens (Android 14+), exactly as it will be saved, so HDR intensity and reach visibly change the glow. Before, the editor only showed the normal picture and the glow appeared in the saved copy.
+- Glow areas switches back to the orange overlay of what will glow; screens without HDR keep the orange overlay.
+- When the screen can't go as bright as the intensity asks right now, a hint says how far it can.
+- The editor's bottom panel fits each tool again: it no longer stays at the tallest tool's height, so the photo gets the room back.
+
 ## 5.63
 
 - **The editor is redesigned around the photo.** The photo now gets most of the screen, as in Google Photos, Snapseed and Lightroom: the title bar with Cancel and Apply is gone, the row of tools always shows (tap a tool to switch, tap it again to put its controls away), and each tool's controls take a couple of slim rows.

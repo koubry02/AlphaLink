@@ -734,6 +734,52 @@ final class EditEngine implements GLSurfaceView.Renderer {
     }
 
     /**
+     * The edit at screen size, and its HDR gain map (red: the RAW's light, green: the layers'
+     * glow, as export makes it), from the screen copy already on the GPU: for showing the HDR
+     * photo in the editor as it will be saved. GL thread only; null before the photo is up.
+     */
+    Bitmap[] previewHdr(EditParams p, int maxSide) {
+        if (srcW == 0 || !uploaded || prog == 0 || preview == null) return null;
+        float[] g = p.geometry(srcW, srcH);
+        float k = Math.min(1f, maxSide / Math.max(g[0], g[1]));
+        int w = Math.max(1, Math.round(g[0] * k)), h = Math.max(1, Math.round(g[1] * k));
+        int gw = Math.max(1, w / 4), gh = Math.max(1, h / 4);
+        int[] fbo = new int[1], tex = new int[1];
+        GLES30.glGenFramebuffers(1, fbo, 0);
+        GLES30.glGenTextures(1, tex, 0);
+        try {
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0]);
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, w, h, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null);
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo[0]);
+            GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, tex[0], 0);
+            if (GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) != GLES30.GL_FRAMEBUFFER_COMPLETE) return null;
+            GLES30.glViewport(0, 0, w, h);
+            float pixel = Math.max(1f, (g[0] * preview.getWidth() / (float) srcW) / w);
+            draw(p, g, 1, 1, -1, pixel, preview.getWidth(), preview.getHeight(), -1);
+            ByteBuffer bb = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder());
+            GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bb);
+            bb.position(0);
+            Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            out.copyPixelsFromBuffer(bb);
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, gw, gh, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null);
+            GLES30.glViewport(0, 0, gw, gh);
+            gainPass = true;
+            try { draw(p, g, 1, 1, -1, Math.max(1f, pixel * 4), preview.getWidth(), preview.getHeight(), -1); } finally { gainPass = false; }
+            ByteBuffer gb = ByteBuffer.allocateDirect(gw * gh * 4).order(ByteOrder.nativeOrder());
+            GLES30.glReadPixels(0, 0, gw, gh, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, gb);
+            gb.position(0);
+            Bitmap gain = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888);
+            gain.copyPixelsFromBuffer(gb);
+            return new Bitmap[] { out, gain };
+        } finally {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
+            GLES30.glDeleteFramebuffers(1, fbo, 0);
+            GLES30.glDeleteTextures(1, tex, 0);
+            GLES30.glViewport(0, 0, viewW, viewH);
+        }
+    }
+
+    /**
      * A full-size draw in bands of rows, each finished before the next: one draw over 24 MP with
      * lens blur can keep the graphics chip busy for seconds, which stutters the whole phone and
      * on some phones gets the graphics reset. Between bands the screen gets drawn.
