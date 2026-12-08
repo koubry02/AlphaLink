@@ -312,8 +312,12 @@ final class Editor {
     private EditParams toolStart; // as it was when the tool opened, for Cancel
     private final List<EditParams> redo = new ArrayList<EditParams>();
     private View undoBtn, redoBtn;
-    private TextView badge, tipsChip, status, compare, toolTitle, hud;
-    private LinearLayout toolBar, toolHead, picker;
+    private TextView badge, tipsChip, status, compare, hud;
+    private LinearLayout toolBar, picker;
+    private final View[] toolIcons = new View[TOOLS.length];
+    private final TextView[] toolLabels = new TextView[TOOLS.length];
+    private FrameLayout curveHost;
+    private TextView hint;
     private FrameLayout panel;
     private LinearLayout deck;
     private int panelMin;         // the panel only grows while a tool is open: nothing jumps under a finger
@@ -338,7 +342,7 @@ final class Editor {
         // top: close, which file, undo, redo, Save
         // floating over the canvas: close on its own, the file, then history and Save together
         LinearLayout top = Ui.row(a);
-        top.setPadding(dp(8), dp(6), dp(8), dp(6));
+        top.setPadding(dp(8), dp(4), dp(8), dp(4));
         top.setGravity(Gravity.CENTER_VERTICAL);
         View x = Ui.D.roundButton(a, Icon.CLOSE, "Close");
         ((android.view.ViewGroup) x).getChildAt(0).setOnClickListener(new View.OnClickListener() { public void onClick(View v) { leave(); } });
@@ -405,7 +409,7 @@ final class Editor {
         LinearLayout.LayoutParams sl = Ui.lp(Ui.WRAP, Ui.WRAP);
         sl.leftMargin = dp(6);
         top.addView(save, sl);
-        root.addView(top, Ui.lp(Ui.MATCH, dp(58)));
+        root.addView(top, Ui.lp(Ui.MATCH, dp(54)));
 
         // the photo, as big as it can be
         FrameLayout stage = new FrameLayout(a);
@@ -498,95 +502,78 @@ final class Editor {
             }
         });
         cmpWrap.addView(cmp, new FrameLayout.LayoutParams(dp(48), dp(48)));
-        FrameLayout.LayoutParams ml = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.END);
-        ml.setMargins(0, 0, dp(12), dp(12));
+        FrameLayout.LayoutParams ml = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.BOTTOM | Gravity.END);
+        ml.setMargins(0, 0, dp(10), dp(10));
         stage.addView(cmpWrap, ml);
-        FrameLayout gridWrap = new FrameLayout(a); // beside compare: the top bar is full
-        Ui.D.floating(gridWrap, dp(24));
-        View gridBtn = Ui.iconButton(a, Icon.GRID, Ui.D.TEXT, "Grid to line things up");
-        gridBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { chooseGrid(); } });
-        gridWrap.addView(gridBtn, new FrameLayout.LayoutParams(dp(48), dp(48)));
-        FrameLayout.LayoutParams gwl = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.END);
-        gwl.setMargins(0, 0, dp(68), dp(12));
-        stage.addView(gridWrap, gwl);
+        curveHost = new FrameLayout(a); // Light's curve, drawn over the photo itself
+        curveHost.setVisibility(View.GONE);
+        stage.addView(curveHost, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        hint = Ui.text(a, 13, Ui.D.TEXT, false); // what to do now, over the photo; fades by itself
+        hint.setPadding(dp(14), dp(8), dp(14), dp(8));
+        hint.setGravity(Gravity.CENTER);
+        hint.setLineSpacing(0, 1.2f);
+        hint.setMaxWidth(a.getResources().getDisplayMetrics().widthPixels - dp(48));
+        Ui.D.floating(hint, dp(16));
+        hint.setVisibility(View.GONE);
+        hint.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { fadeHint.run(); } });
+        FrameLayout.LayoutParams hil = new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        hil.topMargin = dp(10);
+        stage.addView(hint, hil);
         status = Ui.text(a, 14, Ui.D.SECONDARY, false);
         status.setGravity(Gravity.CENTER);
         stage.addView(status, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         root.addView(stage, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
 
-        // the deck: one surface with rounded top corners holding the open tool's settings over
-        // the row of tools (or Cancel / the tool / Apply while one is open)
+        // the deck: the open tool's controls over the row of tools, which always shows (tap a tool
+        // to switch, tap it again to put its controls away and see more of the photo)
         deck = Ui.column(a);
         android.graphics.drawable.GradientDrawable deckBg = new android.graphics.drawable.GradientDrawable();
         deckBg.setColor(Ui.D.PANEL);
-        deckBg.setCornerRadii(new float[] { dp(28), dp(28), dp(28), dp(28), 0, 0, 0, 0 });
+        deckBg.setCornerRadii(new float[] { dp(20), dp(20), dp(20), dp(20), 0, 0, 0, 0 });
         deck.setBackground(deckBg);
         deck.setElevation(dp(Ui.light ? 12 : 0));
         deck.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
-        deck.setPadding(0, dp(8), 0, 0);
+        deck.setPadding(0, dp(4), 0, 0);
         panel = new FrameLayout(a);
         panel.setVisibility(View.GONE);
         deck.addView(panel, Ui.lp(Ui.MATCH, Ui.WRAP));
-
-        FrameLayout bottom = new FrameLayout(a);
         toolBar = Ui.row(a);
         toolBar.setPadding(dp(4), 0, dp(4), 0);
         for (int i = 0; i < TOOLS.length; i++) {
             final String t = TOOLS[i];
             LinearLayout b = Ui.column(a);
             b.setGravity(Gravity.CENTER);
-            FrameLayout iconWrap = new FrameLayout(a); // the pill behind the icon lights when the tool has changes
+            FrameLayout iconWrap = new FrameLayout(a);
             View ic = new View(a);
             ic.setBackground(new Icon(TOOL_ICONS[i], Ui.D.TEXT));
+            toolIcons[i] = ic;
             FrameLayout.LayoutParams il = new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER);
             iconWrap.addView(ic, il);
-            View dot = new View(a);
+            View dot = new View(a); // the tool has changes
             dot.setBackground(Ui.round(Ui.MARKER_FILL, dp(3)));
             dot.setVisibility(View.GONE);
             FrameLayout.LayoutParams dl = new FrameLayout.LayoutParams(dp(6), dp(6), Gravity.TOP | Gravity.END);
-            dl.setMargins(0, dp(3), dp(8), 0);
+            dl.setMargins(0, dp(2), dp(8), 0);
             iconWrap.addView(dot, dl);
             dots[i] = dot;
-            b.addView(iconWrap, Ui.lp(Ui.MATCH, dp(30)));
+            b.addView(iconWrap, Ui.lp(Ui.MATCH, dp(26)));
             TextView lab = Ui.text(a, 11f, Ui.D.SECONDARY, true);
             lab.setText(toolLabel(t));
             lab.setSingleLine(true);
             lab.setGravity(Gravity.CENTER);
-            lab.setPadding(0, dp(4), 0, 0);
-            b.addView(lab, Ui.lp(Ui.MATCH, Ui.WRAP)); // centred under its icon
+            lab.setPadding(0, dp(2), 0, 0);
+            toolLabels[i] = lab;
+            b.addView(lab, Ui.lp(Ui.MATCH, Ui.WRAP));
             b.setContentDescription(toolLabel(t));
             b.setTooltipText(toolLabel(t));
             b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Ui.alpha(Ui.D.TEXT, 0.12f)), null,
-                    Ui.round(0xFFFFFFFF, dp(18))));
+                    Ui.round(0xFFFFFFFF, dp(16))));
             b.setClickable(true);
             Ui.haptic(b);
-            b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openTool(t); } });
+            b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toolTapped(t); } });
             toolBar.addView(b, new LinearLayout.LayoutParams(0, Ui.MATCH, 1));
         }
-        bottom.addView(toolBar, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-        toolHead = Ui.row(a);
-        toolHead.setGravity(Gravity.CENTER_VERTICAL);
-        toolHead.setPadding(dp(12), 0, dp(12), 0);
-        toolHead.setVisibility(View.GONE);
-        View cancel = Ui.iconButton(a, Icon.CLOSE, Ui.D.TEXT, "Cancel: back to before this tool");
-        cancel.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Ui.alpha(Ui.D.TEXT, 0.14f)),
-                new android.graphics.drawable.InsetDrawable(new Icon(Icon.CLOSE, Ui.D.TEXT), dp(13)), null));
-        FrameLayout cw = new FrameLayout(a);
-        cw.setBackground(Ui.round(Ui.D.SURFACE_2, dp(22)));
-        cw.addView(cancel, new FrameLayout.LayoutParams(dp(44), dp(44)));
-        cancel.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { cancelTool(); } });
-        toolHead.addView(cw, Ui.lp(dp(44), dp(44)));
-        toolTitle = Ui.text(a, 16, Ui.D.TEXT, true);
-        toolTitle.setGravity(Gravity.CENTER);
-        toolHead.addView(toolTitle, Ui.weight(1));
-        FrameLayout aw = new FrameLayout(a);
-        aw.setBackground(Ui.round(Ui.MARKER_FILL, dp(22)));
-        View apply = Ui.iconButton(a, Icon.CHECK, Ui.ON_MARKER, "Apply");
-        apply.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { applyTool(); } });
-        aw.addView(apply, new FrameLayout.LayoutParams(dp(44), dp(44)));
-        toolHead.addView(aw, Ui.lp(dp(44), dp(44)));
-        bottom.addView(toolHead, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-        deck.addView(bottom, Ui.lp(Ui.MATCH, dp(68)));
+        deck.addView(toolBar, Ui.lp(Ui.MATCH, dp(56)));
         root.addView(deck, Ui.lp(Ui.MATCH, Ui.WRAP));
         engine.canvas = Ui.D.BLACK;
 
@@ -715,7 +702,7 @@ final class Editor {
                             showHud(k);
                             ui.postDelayed(hideHud, 900);
                         } else { // no setting here: double-tap zooms in on that spot, or back out
-                            if (zoom > 1) setZoom(1, 0, 0); else zoomAround(3, 1, 0, 0, sx, sy, sx, sy);
+                            if (zoom != 1) setZoom(1, 0, 0); else zoomAround(3, 1, 0, 0, sx, sy, sx, sy);
                             showZoom();
                         }
                         return true;
@@ -792,13 +779,17 @@ final class Editor {
     // ---------------------------------------------------------------- zoom (on screen only, never saved)
 
     private float zoom = 1, panX, panY; // pan in screen pixels
+    private static final float MIN_ZOOM = 0.5f;
 
     private void setZoom(float z, float px, float py) {
-        z = clamp(z, 1, 8);
-        float mx = (z - 1) * gl.getWidth() / 2f, my = (z - 1) * gl.getHeight() / 2f;
+        z = clamp(z, MIN_ZOOM, 8);
+        if (Math.abs(z - 1) < 0.04f) z = 1; // a soft stop at the whole photo
+        // zoomed in: look around, no further than the photo's edges; zoomed out (to see and paint
+        // the edges with room around): it stays in the middle
+        float mx = Math.max(0, z - 1) * gl.getWidth() / 2f, my = Math.max(0, z - 1) * gl.getHeight() / 2f;
         zoom = z;
-        panX = z == 1 ? 0 : clamp(px, -mx, mx);
-        panY = z == 1 ? 0 : clamp(py, -my, my);
+        panX = z <= 1 ? 0 : clamp(px, -mx, mx);
+        panY = z <= 1 ? 0 : clamp(py, -my, my);
         engine.setView(zoom, 2 * panX / Math.max(1, gl.getWidth()), -2 * panY / Math.max(1, gl.getHeight()));
         gl.requestRender();
         if (strokeView != null) strokeView.invalidate(); // the erase marks follow the photo
@@ -808,7 +799,7 @@ final class Editor {
     private void zoomAround(float z, float z0, float p0x, float p0y, float fx, float fy, float x, float y) {
         float cx = gl.getWidth() / 2f, cy = gl.getHeight() / 2f;
         float bx = cx + (fx - cx - p0x) / z0, by = cy + (fy - cy - p0y) / z0;
-        z = clamp(z, 1, 8);
+        z = clamp(z, MIN_ZOOM, 8);
         setZoom(z, x - cx - (bx - cx) * z, y - cy - (by - cy) * z);
     }
 
@@ -1332,18 +1323,17 @@ final class Editor {
         final int b = band;
         String n = EditParams.BANDS[b];
         List<Knob> k = new ArrayList<Knob>();
-        k.add(new Knob(n + " hue", -1, 1, 0, "%", new Get() { public float get() { return params.hsl[b * 3]; } public void set(float v) { params.hsl[b * 3] = v; } }));
-        k.add(new Knob(n + " saturation", -1, 1, 0, "%", new Get() { public float get() { return params.hsl[b * 3 + 1]; } public void set(float v) { params.hsl[b * 3 + 1] = v; } }));
-        k.add(new Knob(n + " luminance", -1, 1, 0, "%", new Get() { public float get() { return params.hsl[b * 3 + 2]; } public void set(float v) { params.hsl[b * 3 + 2] = v; } }));
+        k.add(new Knob("Hue", -1, 1, 0, "%", new Get() { public float get() { return params.hsl[b * 3]; } public void set(float v) { params.hsl[b * 3] = v; } }));
+        k.add(new Knob("Saturation", -1, 1, 0, "%", new Get() { public float get() { return params.hsl[b * 3 + 1]; } public void set(float v) { params.hsl[b * 3 + 1] = v; } }));
+        k.add(new Knob("Luminance", -1, 1, 0, "%", new Get() { public float get() { return params.hsl[b * 3 + 2]; } public void set(float v) { params.hsl[b * 3 + 2] = v; } }));
         return k;
     }
 
     private List<Knob> gradingKnobs() {
         final int z = zone;
-        String n = new String[] { "Shadows", "Midtones", "Highlights" }[z];
         List<Knob> k = new ArrayList<Knob>();
-        k.add(new Knob(n + " hue", 0, 360, 0, "hue", new Get() { public float get() { return params.grade[z * 2]; } public void set(float v) { params.grade[z * 2] = v; } }));
-        k.add(new Knob(n + " amount", 0, 1, 0, "%", new Get() { public float get() { return params.grade[z * 2 + 1]; } public void set(float v) { params.grade[z * 2 + 1] = v; } }));
+        k.add(new Knob("Hue", 0, 360, 0, "hue", new Get() { public float get() { return params.grade[z * 2]; } public void set(float v) { params.grade[z * 2] = v; } }));
+        k.add(new Knob("Amount", 0, 1, 0, "%", new Get() { public float get() { return params.grade[z * 2 + 1]; } public void set(float v) { params.grade[z * 2 + 1] = v; } }));
         k.add(new Knob("Balance", -1, 1, 0, "%", new Get() { public float get() { return params.balance; } public void set(float v) { params.balance = v; } }));
         return k;
     }
@@ -1361,7 +1351,7 @@ final class Editor {
             return k;
         }
         if (mode.equals("Curve")) return new ArrayList<Knob>();
-        if (tab.equals("Masks") && activeMask >= 0 && activeMask < params.masks.size() && !maskGroup.equals("Layer"))
+        if (tab.equals("Masks") && activeMask >= 0 && activeMask < params.masks.size() && !maskGroup.equals("Area"))
             return maskKnobs(params.masks.get(activeMask), maskGroup);
         return knobs(tab);
     }
@@ -1389,8 +1379,15 @@ final class Editor {
         return false;
     }
 
+    /** A tool in the bar: opens it, or, when it's the open one, puts its controls away. */
+    private void toolTapped(String t) {
+        if (t.equals(tab)) { applyTool(); return; }
+        if (tab.length() > 0) remember();
+        openTool(t);
+    }
+
     private void openTool(String t) {
-        if (t.equals("Crop") && zoom > 1) setZoom(1, 0, 0);
+        if (t.equals("Crop") && zoom != 1) setZoom(1, 0, 0);
         toolStart = params.copy();
         mode = t.equals("Looks") ? "Looks" : "";
         List<Knob> ks = knobs(t);
@@ -1435,25 +1432,20 @@ final class Editor {
         if (wasMasks != t.equals("Masks") && !params.masks.isEmpty()) { repaintMasks(); push(); }
         boolean open = t.length() > 0;
         boolean opening = open && panel.getVisibility() != View.VISIBLE;
-        // where the open panel was scrolled to, so a rebuild after a tap doesn't move things under the finger
-        if (panel.getChildCount() > 0 && panel.getChildAt(0) instanceof ScrollView)
-            panelScroll.put(panelFor, ((ScrollView) panel.getChildAt(0)).getScrollY());
-        if (!t.equals(panelFor)) { panelMin = 0; panelFor = t; }
-        if (opening) panelScroll.remove(t);
-        if (panel.getHeight() > panelMin && open && !opening) panelMin = panel.getHeight();
+        // the panel only grows while tools are open, so the photo doesn't jump as you go between them
+        if (!open) panelMin = 0;
+        else if (!opening && panel.getHeight() > panelMin) panelMin = panel.getHeight();
         panel.setMinimumHeight(open ? panelMin : 0);
-        if (toolBar.getVisibility() == (open ? View.VISIBLE : View.GONE)) {
-            View in = open ? toolHead : toolBar;
-            in.setAlpha(0f);
-            in.animate().alpha(1f).setDuration(160).start();
-        }
-        toolBar.setVisibility(open ? View.GONE : View.VISIBLE);
-        toolHead.setVisibility(open ? View.VISIBLE : View.GONE);
         panel.setVisibility(open ? View.VISIBLE : View.GONE);
-        if (opening) { // the settings rise into the deck
+        if (opening) { // the controls rise into the deck
             panel.setAlpha(0f);
-            panel.setTranslationY(dp(24));
-            panel.animate().alpha(1f).translationY(0).setDuration(220).setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start();
+            panel.setTranslationY(dp(16));
+            panel.animate().alpha(1f).translationY(0).setDuration(200).setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start();
+        }
+        for (int i = 0; i < TOOLS.length; i++) { // the open tool lit in the bar
+            boolean on = TOOLS[i].equals(t);
+            toolIcons[i].setBackground(new Icon(TOOL_ICONS[i], on ? Ui.D.MARKER : Ui.D.TEXT));
+            toolLabels[i].setTextColor(on ? Ui.D.MARKER : Ui.D.SECONDARY);
         }
         panel.removeAllViews();
         chipValues.clear();
@@ -1462,27 +1454,33 @@ final class Editor {
         hideHud.run();
         refreshTips();
         refreshDots();
-        if (!open) return;
-        toolTitle.setText(toolLabel(t));
+        hintSaid = false;
+        curveHost.setVisibility(View.GONE);
+        if (!open) { endHint(); return; }
         LinearLayout col = Ui.column(a);
-        col.setPadding(dp(16), dp(6), dp(16), dp(4));
+        col.setPadding(0, dp(4), 0, 0);
         List<Knob> ks = knobs(t);
-        String[] parts = parts(t);
-        if (ks.size() + parts.length > 1) {
-            android.view.ViewGroup row = chipRow(col);
-            for (Knob k : ks) knobChip(row, k);
-            for (final String part : parts) partChip(row, part);
+        final String[] parts = parts(t);
+        boolean inPart = false;
+        for (String q : parts) inPart |= q.equals(mode);
+        if (parts.length > 0) { // the tool's sections as tabs: Basic, then its parts
+            String[] names = new String[parts.length + 1];
+            names[0] = "Basic";
+            System.arraycopy(parts, 0, names, 1, parts.length);
+            final List<Knob> basic = ks;
+            tabs(col, names, inPart ? mode : "Basic", new PickName() {
+                public void pick(String n) { mode = n.equals("Basic") ? (basic.isEmpty() ? "" : basic.get(0).name) : n; sub = ""; refresh(); }
+            });
         }
-        Knob cur = null;
-        for (Knob k : ks) if (k.name.equals(mode)) cur = k;
-        if (cur != null) {
-            slider(col, cur);
-            if (cur.name.equals("Sharpening") || cur.name.startsWith("Noise") || cur.name.equals("Colour noise"))
+        if (!inPart && !ks.isEmpty() && !t.equals("Looks")) {
+            knobs(col, ks, mode, new PickKnob() { public void pick(Knob k) { mode = k.name; } });
+            if (!a.store.opt("editDragTold")) { // once: the photo itself is a slider, as in Snapseed
+                a.store.setOpt("editDragTold", true);
+                note(col, "Tip: drag sideways on the photo to change the setting, up or down to pick another. Hold to see the original.");
+            }
+            if (mode.equals("Sharpening") || mode.startsWith("Noise") || mode.equals("Colour noise"))
                 note(col, "Shows best at full size: Save applies it to every pixel.");
-            panel.addView(col, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
-            return;
-        }
-        if (mode.equals("Curve")) curvePanel(col);
+        } else if (mode.equals("Curve")) curvePanel(col);
         else if (mode.equals("Mix")) mixPanel(col);
         else if (mode.equals("Grading")) gradingPanel(col);
         else if (mode.equals("Depth")) depthPanel(col);
@@ -1493,7 +1491,8 @@ final class Editor {
         else if (t.equals("Crop")) cropPanel(col);
         else if (t.equals("Masks")) masksPanel(col);
         else if (t.equals("Erase")) erasePanel(col);
-        panel.addView(col, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP)); // never scrolls: every panel fits
+        panel.addView(col, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+        if (!hintSaid) endHint();
     }
 
     /** A setting as a chip: its value over its name, lit when it's the one the slider changes. */
@@ -1501,75 +1500,53 @@ final class Editor {
     private PickKnob onPick; // inside a part: a chip picks the slider's setting there, not the tool's
 
     /** Chips for settings and one slider for the chosen one: how every part shows several settings. */
-    private void knobs(LinearLayout col, List<Knob> ks, String chosen, PickKnob pick) {
+    private void knobs(LinearLayout col, List<Knob> ks, String chosen, final PickKnob pick) { knobs(col, ks, chosen, pick, null, null); }
+
+    /** More chips on a setting strip: options before the settings, actions after them. */
+    interface More { void add(LinearLayout row); }
+
+    private void knobs(LinearLayout col, List<Knob> ks, String chosen, final PickKnob pick, More before, More after) {
         Knob cur = null;
         for (Knob k : ks) if (k.name.equals(chosen)) cur = k;
         if (cur == null && !ks.isEmpty()) cur = ks.get(0);
-        if (ks.size() == 1) { slider(col, cur); return; } // one setting: just its slider
-        android.view.ViewGroup row = chipRow(col);
-        onPick = pick;
-        String keep = mode;
-        for (Knob k : ks) { mode = cur == k ? k.name : keep; knobChip(row, k); }
-        mode = keep;
-        onPick = null;
-        final PickKnob p0 = pick;
-        for (int i = 0; i < row.getChildCount(); i++) {
-            final Knob k = ks.get(i);
-            row.getChildAt(i).setOnClickListener(new View.OnClickListener() { public void onClick(View x) { p0.pick(k); refresh(); } });
+        if (ks.size() > 1 || before != null || after != null) {
+            LinearLayout row = strip(col, "knobs");
+            if (before != null) { before.add(row); if (!ks.isEmpty()) divider(row); }
+            for (final Knob k : ks) knobChip(row, k, k == cur, new Runnable() { public void run() { pick.pick(k); refresh(); } });
+            if (after != null) { if (!ks.isEmpty()) divider(row); after.add(row); }
         }
         if (cur != null) slider(col, cur);
     }
 
-    private void knobChip(android.view.ViewGroup row, final Knob k) {
-        boolean on = k.name.equals(mode);
-        LinearLayout c = Ui.column(a);
-        c.setGravity(Gravity.CENTER);
-        c.setPadding(dp(14), dp(5), dp(14), dp(6));
-        c.setMinimumHeight(dp(48));
-        c.setBackground(Ui.round(on ? Ui.MARKER_FILL : Ui.D.SURFACE_2, dp(18)));
-        TextView v = Ui.text(a, 14, Ui.D.TEXT, true);
-        v.setTag(on);
-        c.addView(v);
-        TextView n = Ui.text(a, 11.5f, on ? Ui.D.ON_MARKER : Ui.D.SECONDARY, false);
-        n.setText(k.name);
-        n.setSingleLine(true);
-        c.addView(n);
-        chipValues.put(k.name, v);
-        chipKnobs.put(k.name, k);
-        c.setTooltipText(k.name);
-        c.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { if (onPick != null) onPick.pick(k); else mode = k.name; refresh(); } });
-        Ui.haptic(c);
-        row.addView(c);
-        refreshChip(k);
+    /** A thin line between kinds of chips on one strip. */
+    private void divider(LinearLayout row) {
+        View v = new View(a);
+        v.setBackgroundColor(Ui.D.LINE);
+        LinearLayout.LayoutParams lp = Ui.lp(dp(1), dp(20));
+        lp.leftMargin = dp(8);
+        row.addView(v, lp);
     }
 
-    /** A part with several settings (Curve, Mix, Grading): same shape as a setting's chip. */
-    private void partChip(android.view.ViewGroup row, final String part) {
-        boolean on = part.equals(mode);
-        LinearLayout c = Ui.column(a);
-        c.setGravity(Gravity.CENTER);
-        c.setPadding(dp(14), dp(5), dp(14), dp(6));
-        c.setMinimumHeight(dp(48));
-        c.setBackground(Ui.round(on ? Ui.MARKER_FILL : Ui.D.SURFACE_2, dp(18)));
-        TextView v = Ui.text(a, 14, on ? Ui.D.ON_MARKER : Ui.D.TEXT, true);
-        v.setText(part);
-        c.addView(v);
-        TextView n = Ui.text(a, 11.5f, on ? Ui.D.ON_MARKER : Ui.D.SECONDARY, false);
-        n.setText(part.equals("Curve") ? "Tone curve" : part.equals("Mix") ? "8 colours" : part.equals("Depth") ? "Lens blur, fog" : part.equals("Larger") ? "AI, when saved" : part.equals("HDR") ? "Glow, how much" : "Shadows to highlights");
-        c.addView(n);
-        c.setOnClickListener(new View.OnClickListener() { public void onClick(View x) { mode = part; sub = ""; refresh(); } });
-        Ui.haptic(c);
-        row.addView(c);
+    /** A setting as a chip: its name, a dot when it's changed, lit when the ruler below is its. */
+    private void knobChip(LinearLayout row, final Knob k, boolean on, final Runnable r) {
+        TextView c = chipIn(row, k.name, on, r);
+        chipValues.put(k.name, c);
+        chipKnobs.put(k.name, k);
+        refreshChip(k);
     }
 
     private void refreshChip(Knob k) {
         TextView v = chipValues.get(k.name);
         if (v == null) return;
         float val = k.g.get();
-        v.setText(Slider.format(val, k.min, k.unit));
-        ((View) v.getParent()).setTooltipText(k.name + " " + v.getText());
-        boolean on = Boolean.TRUE.equals(v.getTag());
-        v.setTextColor(on ? Ui.D.ON_MARKER : Math.abs(val - k.def) > 1e-3 ? Ui.D.MARKER : Ui.D.TEXT);
+        boolean changed = Math.abs(val - k.def) > 1e-3;
+        v.setTooltipText(k.name + " " + Slider.format(val, k.min, k.unit));
+        android.graphics.drawable.GradientDrawable dot = new android.graphics.drawable.GradientDrawable();
+        dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        dot.setColor(!changed ? 0 : v.isSelected() ? Ui.ON_MARKER : Ui.D.MARKER); // the space is kept: nothing moves when it shows
+        dot.setBounds(0, 0, dp(6), dp(6));
+        v.setCompoundDrawablesRelative(null, null, dot, null);
+        v.setCompoundDrawablePadding(dp(6));
     }
 
     private final java.util.Map<String, Knob> chipKnobs = new java.util.HashMap<String, Knob>();
@@ -1591,7 +1568,7 @@ final class Editor {
             }
         });
         sliders.add(s);
-        col.addView(s, Ui.lp(Ui.MATCH, dp(62)));
+        col.addView(s, Ui.lp(Ui.MATCH, dp(58)));
     }
 
     private void slider(LinearLayout col, String label, float min, float max, float def, String unit, final Get g) {
@@ -1599,22 +1576,12 @@ final class Editor {
     }
 
     private LinearLayout actions(LinearLayout col) {
-        LinearLayout r = Ui.row(a);
-        LinearLayout.LayoutParams lp = Ui.lp(Ui.MATCH, Ui.WRAP);
-        lp.topMargin = dp(6);
-        col.addView(r, lp);
-        return r;
+        return strip(col, "actions" + col.getChildCount());
     }
 
+    /** Something to do now, as a chip; the main one in yellow. */
     private TextView button(LinearLayout row, String label, boolean main, final Runnable r) {
-        TextView b = main ? Ui.primary(a, label) : Ui.D.ghost(a, label);
-        b.setMinHeight(dp(46));
-        b.setTextSize(14);
-        b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
-        LinearLayout.LayoutParams lp = Ui.weight(1);
-        if (row.getChildCount() > 0) lp.leftMargin = dp(8);
-        row.addView(b, lp);
-        return b;
+        return chipIn(row, label, main, r);
     }
 
     // ---------------------------------------------------------------- tips
@@ -1724,10 +1691,10 @@ final class Editor {
 
     private void autoPanel(LinearLayout col) {
         final int n = AutoEdit.learned(a.store);
-        note(col, n >= 3 ? "Auto sets light and colour from this photo. Match my style also does it the way you edit photos like it: learned from " + n + " of your edits, on this phone."
-                : "Auto sets light and colour from this photo. Match my style learns how you edit as you go: it's ready after a few edits.");
-        LinearLayout r0 = actions(col);
-        button(r0, "Auto edit", n < 3, new Runnable() {
+        note(col, n >= 3 ? "Auto sets light and colour from this photo. Match my style does it the way you edit photos like it (learned from " + n + " of your edits, on this phone)."
+                : "Auto sets light and colour from this photo. Match my style learns how you edit: it's ready after a few edits.");
+        LinearLayout r = strip(col, "auto");
+        button(r, "Auto edit", n < 3, new Runnable() {
             public void run() {
                 AutoEdit.apply(params, small, linear);
                 AutoEdit.applyLearned(a.store, params, small);
@@ -1735,14 +1702,14 @@ final class Editor {
             }
         });
         if (n >= 3)
-            button(r0, "Match my style", true, new Runnable() {
+            button(r, "Match my style", true, new Runnable() {
                 public void run() {
                     int k = AutoEdit.applyStyle(a.store, params, small, linear);
                     applyLook(); push(); remember(); refresh();
                     a.toast(k > 0 ? "Edited the way you edit photos like this one" : "Auto edit applied");
                 }
             });
-        LinearLayout r = actions(col);
+        divider(r);
         button(r, "Straighten", false, new Runnable() {
             public void run() {
                 float t = AutoEdit.straighten(rotatedSmall(), thumbBase.getWidth(), thumbBase.getHeight());
@@ -1751,7 +1718,7 @@ final class Editor {
                 a.toast(String.format(Locale.US, "Turned %.1f\u00b0", t));
             }
         });
-        button(r, "Look", false, new Runnable() {
+        button(r, "Suggest a look", false, new Runnable() {
             public void run() {
                 List<Looks.Look> s = Looks.suggest(a, small, smallW, smallH, 1);
                 if (s.isEmpty()) return;
@@ -1759,30 +1726,33 @@ final class Editor {
                 a.toast("Look: " + params.look);
             }
         });
-        button(r, "Original", false, new Runnable() { public void run() { revert(); } });
+        button(r, "Back to original", false, new Runnable() { public void run() { revert(); } });
     }
 
     private void cropPanel(LinearLayout col) {
-        android.view.ViewGroup row = chipRow(col);
+        LinearLayout row = strip(col, "aspect");
         for (final String asp : EditParams.ASPECTS)
-            chipIn(row, asp, asp.equals(params.aspect), new Runnable() { public void run() { params.aspect = asp; params.panX = params.panY = 0; suggestion = 0; push(); remember(); refresh(); } });
+            toggle(row, asp, asp.equals(params.aspect), new Runnable() { public void run() { params.aspect = asp; params.panX = params.panY = 0; suggestion = 0; push(); remember(); refresh(); } });
         List<Knob> ks = new ArrayList<Knob>();
         ks.add(new Knob("Straighten", -15, 15, 0, "\u00b0", new Get() { public float get() { return params.angle; } public void set(float v) { params.angle = v; } }));
         ks.add(new Knob("Zoom", 1, 3, 1, "\u00d7", new Get() { public float get() { return params.zoom; } public void set(float v) { params.zoom = v; } }));
-        knobs(col, ks, sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } });
-        android.view.ViewGroup r = chipRow(col);
-        chipIn(r, "Rotate", false, new Runnable() { public void run() { params.quarter = (params.quarter + 1) % 4; suggestions.clear(); suggestion = 0; push(); remember(); } });
-        chipIn(r, "Mirror", params.flip, new Runnable() { public void run() { params.flip = !params.flip; push(); remember(); refresh(); } });
-        chipIn(r, "Level", false, new Runnable() {
-            public void run() {
-                float t = AutoEdit.straighten(rotatedSmall(), thumbBase.getWidth(), thumbBase.getHeight());
-                if (t == 0) { a.toast("No clear horizon or verticals to level by"); return; }
-                params.angle = t; suggestions.clear(); suggestion = 0; push(); remember(); refresh();
+        knobs(col, ks, sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } }, null, new More() {
+            public void add(LinearLayout r) {
+                chipIn(r, "Rotate", false, new Runnable() { public void run() { params.quarter = (params.quarter + 1) % 4; suggestions.clear(); suggestion = 0; push(); remember(); } });
+                toggle(r, "Mirror", params.flip, new Runnable() { public void run() { params.flip = !params.flip; push(); remember(); refresh(); } });
+                chipIn(r, "Level", false, new Runnable() {
+                    public void run() {
+                        float t = AutoEdit.straighten(rotatedSmall(), thumbBase.getWidth(), thumbBase.getHeight());
+                        if (t == 0) { a.toast("No clear horizon or verticals to level by"); return; }
+                        params.angle = t; suggestions.clear(); suggestion = 0; push(); remember(); refresh();
+                    }
+                });
+                chipIn(r, suggestion > 0 ? "Next suggestion" : "Suggest a crop", false, new Runnable() { public void run() { suggestCrop(); } });
+                chipIn(r, "Grid", false, new Runnable() { public void run() { chooseGrid(); } });
             }
         });
-        chipIn(r, suggestion > 0 ? "Next suggestion" : "Suggest a crop", true, new Runnable() { public void run() { suggestCrop(); } });
         note(col, suggestion > 0 ? "Suggestion " + suggestion + " of " + suggestions.size() + ". Drag the photo to move the crop."
-                : "Drag the photo to move the crop. Suggest frames it around what matters.");
+                : "Drag the photo to move the crop.");
     }
 
     private List<Framing.Crop> suggestions = new ArrayList<Framing.Crop>();
@@ -1853,8 +1823,8 @@ final class Editor {
      * strength. Long-press for a favourite. With the S Pen, hovering a look shows it on the photo.
      */
     private void looksPanel(LinearLayout col) {
-        android.view.ViewGroup groups = chipRow(col);
-        chipIn(groups, lookGroup + "  \u25be", true, new Runnable() { // the groups as a list, not a row to scroll
+        LinearLayout groups = strip(col, "groups");
+        chipIn(groups, lookGroup + "  \u25be", false, new Runnable() { // the groups as a list, not a row to scroll
             public void run() {
                 Page.choose(a, "Looks", LOOK_GROUPS, null, new Page.Pick() { public void picked(int w) { lookGroup = LOOK_GROUPS[w]; refresh(); } });
             }
@@ -2068,18 +2038,15 @@ final class Editor {
     };
 
     private void presetsPanel(LinearLayout col) {
-        TextView h = Ui.text(a, 13, Ui.D.SECONDARY, false);
-        h.setText("Presets set light, colour, effects and the look. Crop stays as it is.");
-        h.setLineSpacing(0, 1.25f);
-        col.addView(h);
-        final android.view.ViewGroup row = chipRow(col);
+        note(col, "Presets set light, colour, effects and the look. Crop stays as it is.");
+        final LinearLayout row = strip(col, "presets");
         final List<String[]> all = new ArrayList<String[]>();
         for (String[] b : BUILT_IN) all.add(new String[] { b[0], b[1], "" });
         try {
             JSONArray u = new JSONArray(a.store.str("presets") == null ? "[]" : a.store.str("presets"));
             for (int i = 0; i < u.length(); i++) all.add(new String[] { u.getJSONObject(i).getString("name"), u.getJSONObject(i).getString("params"), "mine" });
         } catch (Exception ignored) {}
-        int shown = all.size() <= 8 ? all.size() : 7; // two lines at most; the rest in a list
+        int shown = all.size() <= 12 ? all.size() : 11; // the rest in a list
         for (int i = 0; i < shown; i++) presetChip(row, all.get(i)[0], all.get(i)[1], all.get(i)[2].length() > 0);
         if (shown < all.size())
             chipIn(row, "More \u2026", false, new Runnable() {
@@ -2109,8 +2076,7 @@ final class Editor {
     }
 
     private void presetChip(android.view.ViewGroup row, final String name, final String json, final boolean mine) {
-        TextView c = Ui.D.chip(a, name);
-        c.setMinHeight(dp(42));
+        TextView c = chipIn(row, name, false, new Runnable() { public void run() {} });
         c.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 try {
@@ -2128,8 +2094,6 @@ final class Editor {
                 return true;
             }
         });
-        c.setGravity(Gravity.CENTER);
-        row.addView(c);
     }
 
     private void savePreset() {
@@ -2160,22 +2124,150 @@ final class Editor {
         } catch (Exception ignored) {}
     }
 
+    /** What to do next, in a line over the photo (the deck stays small). */
     private void note(LinearLayout col, String text) {
-        TextView h = Ui.text(a, 12, Ui.D.SECONDARY, false);
-        h.setText(text);
-        h.setLineSpacing(0, 1.25f);
-        h.setPadding(dp(2), dp(8), 0, 0);
-        col.addView(h);
+        showHint(text);
     }
 
+    // ---------------------------------------------------------------- the deck's parts
+    //
+    // A tool's controls, top to bottom: its sections as tabs (when it has some), a strip of chips
+    // that slides sideways (its settings, or choices), and the ruler for the chosen setting. One
+    // thing lit in yellow at a time; either/or options are a light pill. What to do next shows
+    // over the photo for a moment, not in the deck.
+
+    /** A compact chip: yellow when it's the chosen one. */
     private TextView chipIn(android.view.ViewGroup row, String label, boolean on, final Runnable r) {
-        TextView c = Ui.D.pill(a, label, on);
+        TextView c = Ui.text(a, 13.5f, on ? Ui.D.ON_MARKER : Ui.D.TEXT, true);
+        c.setText(label);
+        c.setMaxLines(1); // not setSingleLine: in a sliding strip that draws the text off to the side
         c.setGravity(Gravity.CENTER);
-        c.setPadding(dp(13), 0, dp(13), 0);
+        c.setMinHeight(dp(36));
+        c.setMinimumHeight(dp(36));
+        c.setPadding(dp(14), 0, dp(14), 0);
+        c.setSelected(on);
+        Ui.press(c, Ui.round(on ? Ui.MARKER_FILL : Ui.D.SURFACE_2, dp(18)), on ? 0x33000000 : Ui.alpha(Ui.D.TEXT, 0.12f));
+        c.setClickable(true);
         c.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         Ui.haptic(c);
-        row.addView(c);
+        addChip(row, c);
         return c;
+    }
+
+    /** An on/off or either/or option: a light pill when on, so the yellow stays for the setting being changed. */
+    private TextView toggle(android.view.ViewGroup row, String label, boolean on, final Runnable r) {
+        TextView c = chipIn(row, label, false, r);
+        c.setTag(on);
+        if (on) {
+            c.setTextColor(Ui.D.PANEL);
+            Ui.press(c, Ui.round(Ui.D.TEXT, dp(18)), 0x33000000);
+        }
+        return c;
+    }
+
+    private void addChip(android.view.ViewGroup row, View c) {
+        if (row instanceof Ui.Chips) { row.addView(c); return; }
+        LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, dp(36));
+        if (row.getChildCount() > 0) lp.leftMargin = dp(8);
+        row.addView(c, lp);
+    }
+
+    private final java.util.Map<String, Integer> stripScroll = new java.util.HashMap<String, Integer>();
+
+    /**
+     * A row of chips that slides sideways when they don't fit, as in the big editors. It keeps
+     * where it was slid to when the panel is built again, and brings the chosen chip into view.
+     */
+    private LinearLayout strip(LinearLayout col, String key) {
+        final HorizontalScrollView hs = new HorizontalScrollView(a);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        hs.setHorizontalFadingEdgeEnabled(true);
+        hs.setFadingEdgeLength(dp(20));
+        final LinearLayout row = Ui.row(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(4), dp(12), dp(4));
+        hs.addView(row);
+        col.addView(hs, Ui.lp(Ui.MATCH, Ui.WRAP));
+        final String k = tab + "/" + mode + "/" + key;
+        final Integer at = stripScroll.get(k);
+        hs.post(new Runnable() {
+            public void run() {
+                int x = at == null ? 0 : at;
+                View chosen = null; // the chosen one in view: the yellow one first, else a lit option
+                for (int i = 0; i < row.getChildCount() && chosen == null; i++) if (row.getChildAt(i).isSelected()) chosen = row.getChildAt(i);
+                for (int i = 0; i < row.getChildCount() && chosen == null; i++) if (Boolean.TRUE.equals(row.getChildAt(i).getTag())) chosen = row.getChildAt(i);
+                for (View c = chosen; c != null; c = null) {
+                    if (c.getRight() + dp(12) > x + hs.getWidth()) x = c.getRight() + dp(12) - hs.getWidth();
+                    if (c.getLeft() - dp(12) < x) x = Math.max(0, c.getLeft() - dp(12));
+                    break;
+                }
+                hs.scrollTo(x, 0);
+                hs.setOnScrollChangeListener(new View.OnScrollChangeListener() {
+                    public void onScrollChange(View v, int sx, int sy, int ox, int oy) { stripScroll.put(k, sx); }
+                });
+            }
+        });
+        return row;
+    }
+
+    interface PickName { void pick(String n); }
+
+    /** A tool's sections as text tabs, the open one underlined in yellow. */
+    private void tabs(LinearLayout col, String[] names, String on, final PickName p) {
+        LinearLayout row = Ui.row(a);
+        row.setPadding(dp(8), 0, dp(8), 0);
+        for (final String n : names) {
+            boolean sel = n.equals(on);
+            TextView t = Ui.text(a, 13.5f, sel ? Ui.D.TEXT : Ui.D.SECONDARY, true);
+            t.setText(n);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(dp(12), 0, dp(12), 0);
+            if (sel) t.setBackground(new android.graphics.drawable.Drawable() {
+                final Paint u = new Paint(Paint.ANTI_ALIAS_FLAG);
+                public void draw(Canvas c) {
+                    android.graphics.Rect b = getBounds();
+                    u.setColor(Ui.MARKER_FILL);
+                    float w = Math.min(dp(22), b.width() - dp(16)), cx = b.exactCenterX();
+                    c.drawRoundRect(new android.graphics.RectF(cx - w / 2, b.bottom - dp(4), cx + w / 2, b.bottom - dp(1)), dp(2), dp(2), u);
+                }
+                public void setAlpha(int x) {}
+                public void setColorFilter(android.graphics.ColorFilter f) {}
+                public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+            });
+            t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { p.pick(n); } });
+            Ui.haptic(t);
+            row.addView(t, Ui.lp(Ui.WRAP, dp(38)));
+        }
+        col.addView(row, Ui.lp(Ui.MATCH, dp(38)));
+    }
+
+    // what to do next, over the photo: shown when it changes, gone after a few seconds or a tap
+
+    private String hintText;
+    private boolean hintSaid;
+    private final Runnable fadeHint = new Runnable() {
+        public void run() { hint.animate().alpha(0f).setDuration(250).withEndAction(new Runnable() { public void run() { hint.setVisibility(View.GONE); } }).start(); }
+    };
+
+    private void showHint(String text) {
+        hintSaid = true;
+        if (text.equals(hintText)) return; // said already: not again on every rebuild
+        hintText = text;
+        ui.removeCallbacks(fadeHint);
+        hint.animate().cancel();
+        hint.setText(text);
+        hint.setAlpha(0f);
+        hint.setVisibility(View.VISIBLE);
+        hint.animate().alpha(1f).setDuration(180).start();
+        ui.postDelayed(fadeHint, Math.max(3500, Math.min(8000, text.length() * 60)));
+    }
+
+    /** Nothing to say in this panel: an earlier hint goes. */
+    private void endHint() {
+        hintText = null;
+        ui.removeCallbacks(fadeHint);
+        if (hint.getVisibility() == View.VISIBLE) fadeHint.run();
     }
 
     /** Chips that wrap onto more lines when they don't fit: nothing in the editor's panel scrolls. */
@@ -2195,16 +2287,23 @@ final class Editor {
     }
 
     private void curvePanel(LinearLayout col) {
-        android.view.ViewGroup row = chipRow(col);
+        LinearLayout row = strip(col, "channels");
         String[] names = { "All", "Red", "Green", "Blue" };
         for (int i = 0; i < 4; i++) {
             final int k = i;
-            chipIn(row, names[i], curveChannel == i, new Runnable() { public void run() { curveChannel = k; refresh(); } });
+            toggle(row, names[i], curveChannel == i, new Runnable() { public void run() { curveChannel = k; refresh(); } });
         }
+        divider(row);
         chipIn(row, "Reset", false, new Runnable() {
             public void run() { params.curves[curveChannel] = new float[0]; applyCurve(); push(); remember(); refresh(); }
         });
-        col.addView(new CurveView(), Ui.lp(Ui.MATCH, dp(150)));
+        // the curve over the photo itself, as large as fits: the deck stays small
+        curveHost.removeAllViews();
+        int side = Math.min(curveHost.getWidth(), curveHost.getHeight()) - dp(40);
+        if (side < dp(120)) side = Math.min(a.getResources().getDisplayMetrics().widthPixels - dp(40), dp(320));
+        curveHost.addView(new CurveView(), new FrameLayout.LayoutParams(side, side, Gravity.CENTER));
+        curveHost.setVisibility(View.VISIBLE);
+        note(col, "Drag the curve. Tap it to add a point, double-tap a point to remove it.");
     }
 
     /** The curve: tap to add a point, drag to move it, double-tap a point to remove it. */
@@ -2216,14 +2315,15 @@ final class Editor {
 
         CurveView() {
             super(a);
-            grid.setColor(Ui.D.LINE);
+            grid.setColor(0x40FFFFFF);
             grid.setStrokeWidth(1);
-            int[] colors = { Ui.D.TEXT, 0xFFFF6A5C, Ui.D.OK, 0xFF5C9DFF };
+            setBackground(Ui.round(0x99000000, dp(16)));
+            int[] colors = { 0xFFFFFFFF, 0xFFFF6A5C, 0xFF4FD16A, 0xFF5C9DFF };
             line.setColor(colors[curveChannel]);
             line.setStrokeWidth(dp(2));
             line.setStyle(Paint.Style.STROKE);
-            dot.setColor(Ui.D.MARKER);
-            hist.setColor(Ui.D.SURFACE_2);
+            dot.setColor(Ui.MARKER_FILL);
+            hist.setColor(0x33FFFFFF);
             if (small != null) {
                 for (int q : small) {
                     int r = q >> 16 & 0xFF, g = q >> 8 & 0xFF, b = q & 0xFF;
@@ -2317,29 +2417,46 @@ final class Editor {
     private int band = 0, zone = 0;
 
     private void mixPanel(LinearLayout col) {
-        android.view.ViewGroup row = chipRow(col);
+        // the eight colours as dots, the chosen one ringed
+        LinearLayout row = Ui.row(a);
+        row.setGravity(Gravity.CENTER);
+        row.setPadding(dp(12), dp(4), dp(12), dp(2));
         int[] hues = { 0xFFE5483B, 0xFFF08A24, 0xFFF2D13A, 0xFF4CC15A, 0xFF3CC8C8, 0xFF3E7BF0, 0xFF8C5CF0, 0xFFE05CC0 };
         for (int i = 0; i < 8; i++) {
             final int k = i;
-            TextView c = chipIn(row, EditParams.BANDS[i], band == i, new Runnable() { public void run() { band = k; sub = ""; refresh(); } });
-            android.graphics.drawable.GradientDrawable dot = new android.graphics.drawable.GradientDrawable();
-            dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-            dot.setColor(hues[i]);
-            dot.setBounds(0, 0, dp(9), dp(9));
-            c.setCompoundDrawables(dot, null, null, null); // the colour as a dot: the name stays readable
-            c.setCompoundDrawablePadding(dp(6));
+            FrameLayout f = new FrameLayout(a);
+            View dot = new View(a);
+            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+            g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            g.setColor(hues[i]);
+            if (band == i) g.setStroke(dp(3), Ui.D.TEXT);
+            dot.setBackground(g);
+            f.addView(dot, new FrameLayout.LayoutParams(dp(band == i ? 30 : 24), dp(band == i ? 30 : 24), Gravity.CENTER));
+            boolean changed = params.hsl[i * 3] != 0 || params.hsl[i * 3 + 1] != 0 || params.hsl[i * 3 + 2] != 0;
+            if (changed) { // a small mark under a colour that's been changed
+                View m = new View(a);
+                m.setBackground(Ui.round(Ui.D.MARKER, dp(2)));
+                f.addView(m, new FrameLayout.LayoutParams(dp(4), dp(4), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+            }
+            f.setContentDescription(EditParams.BANDS[i]);
+            f.setTooltipText(EditParams.BANDS[i]);
+            f.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { band = k; sub = ""; refresh(); } });
+            Ui.haptic(f);
+            row.addView(f, new LinearLayout.LayoutParams(0, dp(40), 1));
         }
+        col.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
         knobs(col, mixKnobs(), sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } });
     }
 
     private void gradingPanel(LinearLayout col) {
-        android.view.ViewGroup row = chipRow(col);
-        String[] z = { "Shadows", "Midtones", "Highlights" };
+        final String[] z = { "Shadows", "Midtones", "Highlights" };
+        List<Knob> ks = gradingKnobs();
+        LinearLayout row = strip(col, "zones");
         for (int i = 0; i < 3; i++) {
             final int k = i;
-            chipIn(row, z[i], zone == i, new Runnable() { public void run() { zone = k; sub = ""; refresh(); } });
+            toggle(row, z[i], zone == i, new Runnable() { public void run() { zone = k; sub = ""; refresh(); } });
         }
-        knobs(col, gradingKnobs(), sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } });
+        knobs(col, ks, sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } });
     }
 
     // ---------------------------------------------------------------- erase
@@ -2354,17 +2471,19 @@ final class Editor {
 
     private void erasePanel(LinearLayout col) {
         note(col, erasing > 0 ? "Filling in what you painted over\u2026"
-                : params.erase.isEmpty() ? "Paint over what to remove: a person, a wire, a spot of dust. It's filled in from what's around it. Pinch to zoom in for small things."
+                : params.erase.isEmpty() ? "Paint over what to remove: a person, a wire, a spot of dust. Pinch to zoom in for small things."
                 : params.erase.size() + (params.erase.size() == 1 ? " thing" : " things") + " erased. Paint over another, or undo.");
         List<Knob> ks = new ArrayList<Knob>();
         ks.add(new Knob("Brush size", 0.005f, 0.12f, 0.03f, "%", new Get() { public float get() { return eraseSize; } public void set(float v) { eraseSize = v; } }));
-        knobs(col, ks, "Brush size", new PickKnob() { public void pick(Knob k) {} });
-        LinearLayout r = actions(col);
-        button(r, "Undo last", false, new Runnable() {
-            public void run() { if (params.erase.isEmpty()) return; params.erase.remove(params.erase.size() - 1); push(); remember(); refresh(); }
-        });
-        button(r, "Bring all back", false, new Runnable() {
-            public void run() { if (params.erase.isEmpty()) return; params.erase.clear(); push(); remember(); refresh(); }
+        knobs(col, ks, "Brush size", new PickKnob() { public void pick(Knob k) {} }, null, new More() {
+            public void add(LinearLayout r) {
+                chipIn(r, "Undo last", false, new Runnable() {
+                    public void run() { if (params.erase.isEmpty()) return; params.erase.remove(params.erase.size() - 1); push(); remember(); refresh(); }
+                });
+                chipIn(r, "Bring all back", false, new Runnable() {
+                    public void run() { if (params.erase.isEmpty()) return; params.erase.clear(); push(); remember(); refresh(); }
+                });
+            }
         });
     }
 
@@ -2527,15 +2646,18 @@ final class Editor {
     /** How the HDR photo glows: how much brighter its lights get, and how far down the glow reaches. */
     private void hdrPanel(LinearLayout col) {
         final boolean on = a.store.opt("ultraHdr");
-        chipIn(chipRow(col), on ? "HDR photo: on" : "HDR photo: off", on, new Runnable() {
-            public void run() { a.store.setOpt("ultraHdr", !on); showHdr(); push(); refresh(); }
-        });
+        More sw = new More() {
+            public void add(LinearLayout row) {
+                toggle(row, on ? "HDR photo on" : "HDR photo off", on, new Runnable() { public void run() { a.store.setOpt("ultraHdr", !on); showHdr(); push(); refresh(); } });
+            }
+        };
         if (!on) {
-            note(col, "Saved as a normal JPG. Turn HDR photo on to make lights and skies glow on HDR screens; then choose how much here.");
+            knobs(col, new ArrayList<Knob>(), "", null, sw, null);
+            note(col, "Saved as a normal JPG. Turn HDR photo on to make lights and skies glow on HDR screens; then set how much.");
             return;
         }
-        note(col, "Orange shows what glows on HDR screens. Intensity: how much brighter the brightest parts get. Reach: how far into the midtones. HDR glow in a layer adds or holds back glow there.");
-        knobs(col, hdrKnobs(), sub, new PickKnob() { public void pick(Knob k) { sub = k.name; push(); } });
+        note(col, "Orange: what glows on HDR screens. Intensity: how much brighter the brightest parts get. Reach: how far into the midtones.");
+        knobs(col, hdrKnobs(), sub, new PickKnob() { public void pick(Knob k) { sub = k.name; push(); } }, sw, null);
     }
 
     private List<Knob> depthKnobs() {
@@ -2548,14 +2670,14 @@ final class Editor {
 
     private void depthPanel(LinearLayout col) {
         needDepth();
-        if (depthMap == null && !depthFinding && declined(new String[] { Ai.DEPTH })) {
-            chipIn(chipRow(col), "Find what's near and far", false, new Runnable() {
-                public void run() { declined.remove(Ai.DEPTH); needDepth(); refresh(); }
-            });
-        }
-        note(col, depthFinding ? "Working out what's near and far in the photo" : depthMap == null ? "Lens blur and fog need to know what's near and far: the depth model works it out."
+        final boolean ask = depthMap == null && !depthFinding && declined(new String[] { Ai.DEPTH });
+        note(col, depthFinding ? "Working out what's near and far in the photo\u2026" : depthMap == null ? "Lens blur and fog need to know what's near and far: the depth model works it out."
                 : "Tap the photo to choose what stays sharp.");
-        knobs(col, depthKnobs(), sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } });
+        knobs(col, depthKnobs(), sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } }, null, !ask ? null : new More() {
+            public void add(LinearLayout row) {
+                chipIn(row, "Find near and far", false, new Runnable() { public void run() { declined.remove(Ai.DEPTH); needDepth(); refresh(); } });
+            }
+        });
     }
 
     /** Focus where the photo was tapped: the depth there stays sharp. */
@@ -2579,27 +2701,26 @@ final class Editor {
     // ---------------------------------------------------------------- larger, when saved
 
     private void largerPanel(LinearLayout col) {
-        android.view.ViewGroup row = chipRow(col);
         boolean cropped = params.zoom > 1.05f || !"Original".equals(params.aspect);
-        chipIn(row, "Original size", params.larger == 0, new Runnable() { public void run() { params.larger = 0; push(); remember(); refresh(); } });
-        chipIn(row, "2\u00d7 larger", params.larger == 2, new Runnable() { public void run() { params.larger = 2; push(); remember(); refresh(); } });
+        LinearLayout row = strip(col, "size");
+        toggle(row, "Original size", params.larger == 0, new Runnable() { public void run() { params.larger = 0; push(); remember(); refresh(); } });
+        toggle(row, "2\u00d7 larger", params.larger == 2, new Runnable() { public void run() { params.larger = 2; push(); remember(); refresh(); } });
         if (cropped || params.larger == 1)
-            chipIn(row, "Crop to full size", params.larger == 1, new Runnable() { public void run() { params.larger = 1; push(); remember(); refresh(); } });
+            toggle(row, "Crop to full size", params.larger == 1, new Runnable() { public void run() { params.larger = 1; push(); remember(); refresh(); } });
         final boolean best = "best".equals(a.store.str("upscaler"));
-        android.view.ViewGroup r2 = chipRow(col);
-        chipIn(r2, "Snapdragon \u00b7 fast", !best, new Runnable() { public void run() { a.store.setStr("upscaler", "fast"); refresh(); } });
-        chipIn(r2, "Real-ESRGAN \u00b7 cleanest", best, new Runnable() { public void run() { a.store.setStr("upscaler", "best"); refresh(); } });
         final boolean bg = a.store.opt("upscaleBg");
         if (params.larger != 0) {
-            android.view.ViewGroup r3 = chipRow(col);
-            chipIn(r3, "In the background", bg, new Runnable() { public void run() { a.store.setOpt("upscaleBg", true); refresh(); } });
-            chipIn(r3, "Wait for it", !bg, new Runnable() { public void run() { a.store.setOpt("upscaleBg", false); refresh(); } });
+            LinearLayout r2 = strip(col, "how");
+            toggle(r2, "Fast", !best, new Runnable() { public void run() { a.store.setStr("upscaler", "fast"); refresh(); } });
+            toggle(r2, "Cleanest", best, new Runnable() { public void run() { a.store.setStr("upscaler", "best"); refresh(); } });
+            divider(r2);
+            toggle(r2, "In the background", bg, new Runnable() { public void run() { a.store.setOpt("upscaleBg", true); refresh(); } });
+            toggle(r2, "Wait for it", !bg, new Runnable() { public void run() { a.store.setOpt("upscaleBg", false); refresh(); } });
         }
-        note(col, (params.larger == 0 ? "Saved at the photo's own size. "
-                : params.larger == 2 ? "Saved twice as wide and tall, detail drawn in by AI (up to 48 MP). "
-                : "The crop saved as large as the whole photo, detail drawn in by AI. ")
-                + (best ? "Real-ESRGAN: cleanest, takes minutes. " : "Snapdragon: Qualcomm's QuickSRNet, quick, keeps texture. ")
-                + (params.larger == 0 ? "" : bg ? "Saved at once, made larger while you carry on." : "Saving waits until it's done."));
+        note(col, (params.larger == 0 ? "Saved at the photo's own size."
+                : (params.larger == 2 ? "Saved twice as wide and tall, detail drawn in by AI (up to 48 MP). " : "The crop saved as large as the whole photo, detail drawn in by AI. ")
+                + (best ? "Cleanest: Real-ESRGAN, takes minutes. " : "Fast: Qualcomm's QuickSRNet, keeps texture. ")
+                + (bg ? "Saved at once, made larger while you carry on." : "Saving waits until it's done.")));
     }
 
     // ---------------------------------------------------------------- masks
@@ -2955,7 +3076,7 @@ final class Editor {
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
     }
 
-    private String maskGroup = "Light"; // which of the layer's settings show: Light, Colour, Effects or Layer
+    private String maskGroup = "Light"; // which of the layer's settings show: Light, Colour, Effects or Area (where it applies)
 
     /** A layer's name on its chip and in lists. */
     private static String layerName(EditParams.Mask m) {
@@ -2963,71 +3084,93 @@ final class Editor {
     }
 
     private void masksPanel(LinearLayout col) {
-        android.view.ViewGroup row = chipRow(col);
+        // the layers on a strip that slides, with the overlay and the layer's menu fixed at its end
+        LinearLayout top = Ui.row(a);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout inner = Ui.column(a);
+        top.addView(inner, Ui.weight(1));
+        LinearLayout row = strip(inner, "layers");
         for (int i = 0; i < params.masks.size(); i++) {
             final int k = i;
             EditParams.Mask q = params.masks.get(i);
-            chipIn(row, (i + 1) + ". " + layerName(q) + (q.hidden ? " (hidden)" : ""), activeMask == i, new Runnable() {
+            TextView c = chipIn(row, layerName(q), activeMask == i, new Runnable() {
                 public void run() {
                     if (activeMask == k) { layerMenu(); return; } // tapped again: what to do with it
                     activeMask = k;
                     touchUp = params.masks.get(k).type.equals("Brush") && params.masks.get(k).ref == null ? 1 : 0;
+                    if (touchUp == 0 && maskGroup.equals("Area")) maskGroup = "Light";
                     repaintMasks(); push(); refresh();
                 }
             });
+            if (q.hidden) c.setAlpha(0.45f);
         }
-        if (params.masks.isEmpty()) {
-            final String[] types = { "Subject", "Sky", "People", "Brush", "Linear", "Radial" };
-            for (final String ty : types) chipIn(row, "+ " + (ty.equals("Linear") ? "Gradient" : ty), false, new Runnable() { public void run() { addMask(ty); } });
-            chipIn(row, "+ More", false, new Runnable() { public void run() { chooseMask(); } });
-        } else if (params.masks.size() < EditParams.MAX_LAYERS)
-            chipIn(row, "+ Add", false, new Runnable() { public void run() { chooseMask(); } });
-        if (params.masks.size() < EditParams.MAX_LAYERS && !findingLayers)
-            chipIn(row, "Find layers", false, new Runnable() { public void run() { findLayers(); } });
-        if (activeMask < 0 || activeMask >= params.masks.size()) {
-            note(col, findingLayers ? "Finding the people, sky and other parts of the photo…"
-                    : params.masks.isEmpty() ? "Layers change one part of the photo: the sky, a person, a face. Find layers splits the photo into its parts; or pick one to start. Each has its own light, colour and effects."
-                    : "Choose a layer to change it. Tap it again for rename, merge, hide, erase and more.");
+        if (params.masks.size() < EditParams.MAX_LAYERS) {
+            chipIn(row, params.masks.isEmpty() ? "+ Add a layer" : "+", params.masks.isEmpty(), new Runnable() { public void run() { chooseMask(); } }).setContentDescription("Add a layer");
+            if (!findingLayers) chipIn(row, "Find layers", false, new Runnable() { public void run() { findLayers(); } });
+        }
+        boolean chosen = activeMask >= 0 && activeMask < params.masks.size();
+        if (chosen) {
+            View eye = Ui.iconButton(a, showMaskOverlay ? Icon.EYE : Icon.EYE_OFF, showMaskOverlay ? Ui.D.MARKER : Ui.D.TEXT, "Show where the layer applies");
+            eye.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showMaskOverlay = !showMaskOverlay; repaintMasks(); push(); refresh(); } });
+            top.addView(eye, Ui.lp(dp(40), dp(40)));
+            View more = Ui.iconButton(a, Icon.MORE, Ui.D.TEXT, "Rename, merge, hide, erase, delete");
+            more.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { layerMenu(); } });
+            LinearLayout.LayoutParams ml = Ui.lp(dp(40), dp(40));
+            ml.rightMargin = dp(6);
+            top.addView(more, ml);
+        }
+        col.addView(top, Ui.lp(Ui.MATCH, Ui.WRAP));
+        if (!chosen) {
+            note(col, findingLayers ? "Finding the people, sky and other parts of the photo\u2026"
+                    : params.masks.isEmpty() ? "Layers change one part of the photo: a person, the sky, the background. Find layers splits the photo for you."
+                    : "Choose a layer to change it.");
             return;
         }
         final EditParams.Mask m = params.masks.get(activeMask);
-        // how to change where it applies, on one line of short chips
-        android.view.ViewGroup opts = chipRow(col);
-        chipIn(opts, "Overlay", showMaskOverlay, new Runnable() { public void run() { showMaskOverlay = !showMaskOverlay; repaintMasks(); push(); refresh(); } });
-        tool(opts, "Paint in", 1);
-        tool(opts, "Paint out", -1);
-        tool(opts, "Tap to add", 2);
-        tool(opts, "Tap to remove", -2);
-        chipIn(opts, "⋯", false, new Runnable() { public void run() { layerMenu(); } });
         boolean looking = finding2.contains(m.type) || (m.type.equals("Depth") && depthFinding);
-        note(col, tapping ? "Finding what you tapped…"
-                : touchUp == 1 ? "Paint over parts to add." + (m.snap ? " Edges follow the photo." : "")
-                : touchUp == -1 ? "Paint over parts to take away." + (m.snap ? " Edges follow the photo." : "")
-                : touchUp == 2 ? "Tap a part to add it: a shirt, a bag, someone else. Tap again for more."
-                : touchUp == -2 ? "Tap a part to take it away: a shirt, a hand, the background."
-                : looking ? findingText(m.type) + "…"
-                : m.type.equals("Subject") && m.x0 < 0 && m.ref == null ? "Tap the person, animal or thing to change."
-                : m.type.equals("Subject") ? "Tap something else to choose it instead."
-                : m.type.equals("Linear") ? "Drag on the photo from where it's full to where it ends."
-                : m.type.equals("Radial") ? "Drag from the centre of the oval outwards."
-                : m.type.equals("Sky") && skyFinding ? "Finding the sky and its clouds…"
-                : m.type.equals("Depth") ? "What's near, out to Reach in Layer. Invert for what's far."
-                : layerName(m) + ". Paint or tap to add or take away parts.");
-        // its settings in groups, a few chips at a time, over one slider
-        List<String> groups = java.util.Arrays.asList("Light", "Colour", "Effects", "Layer");
+        if (tapping) note(col, "Finding what you tapped\u2026");
+        else if (looking) note(col, findingText(m.type) + "\u2026");
+        else if (touchUp == 1) note(col, "Paint over parts to add." + (m.snap ? " Edges follow the photo." : ""));
+        else if (touchUp == -1) note(col, "Paint over parts to take away." + (m.snap ? " Edges follow the photo." : ""));
+        else if (touchUp == 2) note(col, "Tap a part to add it: a shirt, a bag, someone else.");
+        else if (touchUp == -2) note(col, "Tap a part to take it away.");
+        else if (m.type.equals("Subject") && m.x0 < 0 && m.ref == null) note(col, "Tap the person, animal or thing to change.");
+        else if (m.type.equals("Linear") && m.ref == null) note(col, "Drag on the photo from where it's full to where it ends.");
+        else if (m.type.equals("Radial") && m.ref == null) note(col, "Drag from the centre of the oval outwards.");
+        else if (m.type.equals("Sky") && skyFinding) note(col, "Finding the sky and its clouds\u2026");
+        // how it changes the photo, or where (Area)
+        final List<String> groups = java.util.Arrays.asList("Light", "Colour", "Effects", "Area");
         if (!groups.contains(maskGroup)) maskGroup = "Light";
-        android.view.ViewGroup seg = chipRow(col);
-        for (final String g : groups) chipIn(seg, g, g.equals(maskGroup), new Runnable() { public void run() { maskGroup = g; sub = ""; refresh(); } });
-        knobs(col, maskGroup.equals("Layer") ? layerKnobs(m) : maskKnobs(m, maskGroup), sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } });
+        tabs(col, groups.toArray(new String[0]), maskGroup, new PickName() {
+            public void pick(String g) {
+                maskGroup = g; sub = "";
+                if (!g.equals("Area") && touchUp != 0 && !(m.type.equals("Brush") && m.ref == null)) touchUp = 0; // painting is in Area
+                repaintMasks(); push(); refresh();
+            }
+        });
+        if (!maskGroup.equals("Area")) {
+            knobs(col, maskKnobs(m, maskGroup), sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } });
+            return;
+        }
+        LinearLayout tools = strip(col, "tools");
+        tool(tools, "Paint in", 1);
+        tool(tools, "Paint out", -1);
+        tool(tools, "Tap in", 2);
+        tool(tools, "Tap out", -2);
+        knobs(col, layerKnobs(m), sub, new PickKnob() { public void pick(Knob k) { sub = k.name; } }, null, new More() {
+            public void add(LinearLayout r) {
+                toggle(r, "Follow edges", m.snap, new Runnable() { public void run() { m.snap = !m.snap; repaintMasks(); push(); remember(); refresh(); } });
+            }
+        });
     }
 
     /** A chip for one way of changing where the layer applies: on, or off again. */
     private void tool(android.view.ViewGroup row, String name, final int t) {
-        chipIn(row, name, touchUp == t, new Runnable() {
+        toggle(row, name, touchUp == t, new Runnable() {
             public void run() {
                 touchUp = touchUp == t ? 0 : t;
                 showMaskOverlay = true;
-                if (touchUp == 1 || touchUp == -1) { maskGroup = "Layer"; sub = "Brush size"; }
+                if (touchUp == 1 || touchUp == -1) sub = "Brush size";
                 repaintMasks(); push(); refresh();
             }
         });
@@ -3265,7 +3408,7 @@ final class Editor {
         if (m.type.equals("Eyes")) { m.exposure = 0.3f; m.saturation = -0.3f; m.clarity = 0.15f; }
         if (m.type.equals("Face")) m.exposure = 0.25f;
         if (m.type.equals("Depth")) { m.x0 = 0.35f; m.feather = 0.4f; }
-        maskGroup = m.type.equals("Skin") ? "Effects" : m.type.equals("Brush") ? "Layer" : "Light";
+        maskGroup = m.type.equals("Skin") ? "Effects" : m.type.equals("Brush") ? "Area" : "Light";
         sub = m.type.equals("Skin") ? "Smooth skin" : m.type.equals("Brush") ? "Brush size" : "";
         params.masks.add(m);
         activeMask = params.masks.size() - 1;
@@ -3525,54 +3668,66 @@ final class Editor {
             invalidate();
         }
 
-        private float pad() { return 10 * getResources().getDisplayMetrics().density; }
+        /** How far a finger moves the ruler for the whole range: one and a half widths, for fine steps. */
+        private float span() { return Math.max(1, getWidth() * 1.5f); }
 
         /**
-         * The name on the left and the value in a pill on the right; a thick track filled in yellow
-         * from the middle (or the start) to the knob. While dragging, the value rides above the knob.
+         * A ruler, as in Google Photos and Lightroom: ticks slide under a fixed yellow mark, so a
+         * drag nudges the value from where it is (nothing jumps to the finger). The name and the
+         * value sit above the mark; a yellow bar runs from zero to it. Double-tap: back to zero.
          */
         @Override
         protected void onDraw(Canvas c) {
-            float d = getResources().getDisplayMetrics().density, w = getWidth(), p = pad();
+            float d = getResources().getDisplayMetrics().density, w = getWidth(), h = getHeight(), cx = w / 2;
             boolean changed = Math.abs(value - def) > 1e-3;
-            float y = 44 * d, x0 = p + 4 * d, x1 = w - p - 4 * d;
-            float zero = x0 + (x1 - x0) * (def - min) / (max - min);
-            float at = x0 + (x1 - x0) * (value - min) / (max - min);
+            float range = max - min, k = span() / range;
+            float y0 = h - 24 * d, y1 = h - 8 * d; // the ticks' band
+            // the name, quiet, and the value, bright, centred over the mark
             String v = shown();
-            float vw = val.measureText(v) + 18 * d, vx = dragging ? Math.max(p + vw / 2, Math.min(w - p - vw / 2, at)) : w - p - vw / 2;
-            if (!dragging || vx - vw / 2 > p + text.measureText(label) + 6 * d) c.drawText(label, p, 19 * d, text); // the riding value may cover the name
-            if (dragging || changed) {
-                pill.setColor(dragging ? Ui.MARKER_FILL : Ui.D.SURFACE_2);
-                box.set(vx - vw / 2, 4 * d, vx + vw / 2, 26 * d);
-                c.drawRoundRect(box, 11 * d, 11 * d, pill);
-            }
-            val.setColor(dragging ? Ui.ON_MARKER : changed ? Ui.D.MARKER : Ui.D.SECONDARY);
-            c.drawText(v, vx, 19.5f * d, val);
-            if (unit.equals("hue")) {
+            text.setTextSize(12.5f * d); text.setColor(Ui.D.SECONDARY); text.setTypeface(Ui.MEDIUM);
+            val.setTextSize(14 * d); val.setColor(dragging ? Ui.D.MARKER : changed ? Ui.D.MARKER : Ui.D.TEXT); val.setTextAlign(Paint.Align.LEFT);
+            float lw = text.measureText(label), gap = 8 * d, vw = val.measureText(v), tx = cx - (lw + gap + vw) / 2;
+            c.drawText(label, tx, 17 * d, text);
+            c.drawText(v, tx + lw + gap, 17.5f * d, val);
+            float xMin = cx + (min - value) * k, xMax = cx + (max - value) * k;
+            if (unit.equals("hue")) { // the colours themselves slide under the mark
                 int[] cols = new int[13];
-                for (int i = 0; i <= 12; i++) cols[i] = android.graphics.Color.HSVToColor(new float[] { i * 30f, 0.8f, 0.9f });
-                Paint rb = new Paint(track);
-                rb.setShader(new android.graphics.LinearGradient(x0, 0, x1, 0, cols, null, android.graphics.Shader.TileMode.CLAMP));
-                c.drawLine(x0, y, x1, y, rb);
-            } else {
-                c.drawLine(x0, y, x1, y, track);
-                tick.setAlpha(90);
-                for (int i = 1; i < 10; i++) { float tx = x0 + (x1 - x0) * i / 10f; if (Math.abs(tx - zero) > 2 * d) c.drawCircle(tx, y, 1.2f * d, tick); }
-                c.drawLine(zero, y, at, y, fill);
+                for (int i = 0; i <= 12; i++) cols[i] = android.graphics.Color.HSVToColor(new float[] { i * 30f, 0.75f, 0.95f });
+                Paint rb = new Paint(Paint.ANTI_ALIAS_FLAG);
+                rb.setShader(new android.graphics.LinearGradient(xMin, 0, xMax, 0, cols, null, android.graphics.Shader.TileMode.CLAMP));
+                c.drawRoundRect(new android.graphics.RectF(xMin, y1 - 4 * d, xMax, y1), 2 * d, 2 * d, rb);
+            }
+            int n = 40;
+            for (int i = 0; i <= n; i++) {
+                float t = min + range * i / n, x = cx + (t - value) * k;
+                if (x < -4 * d || x > w + 4 * d) continue;
+                boolean major = i % 5 == 0;
+                float edge = Math.min(1f, Math.min(x, w - x) / (w * 0.22f)); // fades out towards the sides
+                tick.setColor(Ui.D.SECONDARY);
+                tick.setAlpha((int) (255 * Math.max(0, edge) * (major ? 0.9f : 0.45f)));
+                tick.setStrokeWidth((major ? 1.6f : 1.1f) * d);
+                c.drawLine(x, major ? y0 : y0 + 5 * d, x, unit.equals("hue") ? y1 - 6 * d : y1, tick);
+            }
+            // zero: a dot, and the bar from it to the mark
+            float zx = cx + (def - value) * k;
+            if (Math.abs(zx - cx) > 1) {
+                fill.setStrokeWidth(3 * d);
+                c.drawLine(Math.max(0, Math.min(zx, cx)), y1 + 4 * d, Math.min(w, Math.max(zx, cx)), y1 + 4 * d, fill);
             }
             tick.setAlpha(255);
-            c.drawCircle(zero, y, 2.5f * d, tick);
-            float r = (dragging ? 13 : 11) * d;
-            c.drawCircle(at, y, r, knob);
-            c.drawCircle(at, y, r - 1.5f * d, ring);
+            tick.setColor(Ui.D.TEXT);
+            if (zx > 0 && zx < w) c.drawCircle(zx, y0 - 5 * d, 2 * d, tick);
+            // the mark
+            ring.setStyle(Paint.Style.FILL);
+            c.drawRoundRect(new android.graphics.RectF(cx - 1.5f * d, y0 - 4 * d, cx + 1.5f * d, y1 + 6 * d), 1.5f * d, 1.5f * d, ring);
         }
 
         private void set(float v, boolean done) {
             v = snap(v, unit);
             v = v < min ? min : v > max ? max : v;
-            if (Math.round((v - min) / (max - min) * 10) != Math.round((value - min) / (max - min) * 10))
-                performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); // a light tick every tenth of the way
-            float near = (max - min) * 0.02f; // a gentle stop at the middle
+            if (Math.round((v - min) / (max - min) * 8) != Math.round((value - min) / (max - min) * 8))
+                performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); // a light tick at each big tick
+            float near = (max - min) * 0.015f; // a gentle stop at zero
             if (Math.abs(v - def) < near && Math.abs(value - def) >= near) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
             if (Math.abs(v - def) < near * 0.5f) v = def;
             value = v;
@@ -3584,10 +3739,8 @@ final class Editor {
         @Override
         public boolean onTouchEvent(MotionEvent e) {
             if (taps.onTouchEvent(e)) return true;
-            float p = pad(), w = getWidth();
-            // a finger puts the knob where it touches; the S Pen moves it from where it was, in finer steps
-            float v = pen ? downValue + (max - min) * 0.3f * (e.getX() - downX) / (w - 2 * p)
-                    : min + (max - min) * (e.getX() - p) / (w - 2 * p);
+            // dragging the ticks left raises the value, as on a dial; the S Pen in finer steps
+            float v = downValue - (max - min) * (pen ? 0.3f : 1f) * (e.getX() - downX) / span();
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     getParent().requestDisallowInterceptTouchEvent(true);
@@ -3595,13 +3748,14 @@ final class Editor {
                     pen = e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS;
                     downX = e.getX();
                     downValue = value;
+                    invalidate();
                     return true;
                 case MotionEvent.ACTION_MOVE:
-                    set(v, false);
+                    if (Math.abs(e.getX() - downX) > 2) set(v, false);
                     return true;
                 case MotionEvent.ACTION_UP:
                     dragging = false;
-                    set(v, true);
+                    if (Math.abs(e.getX() - downX) > 2) set(v, true); else invalidate();
                     return true;
                 case MotionEvent.ACTION_CANCEL:
                     dragging = false;

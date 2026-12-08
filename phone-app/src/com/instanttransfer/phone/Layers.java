@@ -28,26 +28,52 @@ final class Layers {
         byte[] scene = f.scene();
         int n = scene.length;
         List<int[]> people = Finder.people(scene, 512);
-        if (people.size() == 1) out.add(new Found("People", "Person", false, null));
-        else for (int i = 0; i < people.size(); i++) {
-            int[] b = people.get(i);
-            // the person's own pixels in their box (a little bigger), joined to the largest piece there
-            int pad = 6;
-            float[] m = new float[n];
-            for (int y = Math.max(0, b[1] - pad); y < Math.min(512, b[3] + pad); y++)
-                for (int x = Math.max(0, b[0] - pad); x < Math.min(512, b[2] + pad); x++)
-                    if (scene[y * 512 + x] == 13) m[y * 512 + x] = 1;
-            out.add(new Found("People", "Person " + (i + 1), false, MaskPainter.resample(f.refine(m), f.w, f.h, mw, mh)));
-        }
+        // someone at the edge or far behind isn't a layer of their own
+        for (int i = people.size() - 1; i >= 0; i--) { int[] b = people.get(i); if ((b[2] - b[0]) * (b[3] - b[1]) * 50 < n) people.remove(i); }
+        if (people.size() == 1) out.add(new Found("People", "Person", false, MaskPainter.resample(person(f, scene, people.get(0)), f.w, f.h, mw, mh)));
+        else for (int i = 0; i < people.size(); i++)
+            out.add(new Found("People", "Person " + (i + 1), false, MaskPainter.resample(person(f, scene, people.get(i)), f.w, f.h, mw, mh)));
         if (!people.isEmpty()) out.add(new Found("People", "Background", true, null));
+        // indoors (much wall, ceiling or floor) the scene model's buildings, sky and mountains are mostly mistakes
+        int in = 0;
+        for (byte v : scene) if (v == 1 || v == 6 || v == 4) in++;
+        boolean indoors = in * 100 >= n * 15;
         String[] kinds = { "Sky", "Plants", "Water", "Buildings", "Mountains", "Road", "Ground" };
         for (String k : kinds) {
+            if (indoors && (k.equals("Sky") || k.equals("Buildings") || k.equals("Mountains") || k.equals("Road"))) continue;
             int[] cls = Ai.classesOf(k);
             int cnt = 0;
             for (byte v : scene) for (int q : cls) if (v == q) { cnt++; break; }
-            if (cnt * 100 >= n * 3) out.add(new Found(k, k, false, null));
+            if (cnt * 100 >= n * 4) out.add(new Found(k, k, false, null));
         }
         return out;
+    }
+
+    /**
+     * One person over the finder's w x h: the subject model, asked at a point inside them, gives
+     * clean edges; the scene model's rougher shape is kept when the subject model isn't there or
+     * found something else.
+     */
+    static float[] person(Finder f, byte[] scene, int[] b) {
+        int pad = 6;
+        float[] m = new float[512 * 512];
+        int cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, best = -1;
+        long bestD = Long.MAX_VALUE;
+        for (int y = Math.max(0, b[1] - pad); y < Math.min(512, b[3] + pad); y++)
+            for (int x = Math.max(0, b[0] - pad); x < Math.min(512, b[2] + pad); x++)
+                if (scene[y * 512 + x] == 13) {
+                    m[y * 512 + x] = 1;
+                    // the seed: the person's pixel nearest the middle of their upper body
+                    long d = (long) (x - cx) * (x - cx) + (long) (y - (b[1] + cy) / 2) * (y - (b[1] + cy) / 2);
+                    if (d < bestD) { bestD = d; best = y * 512 + x; }
+                }
+        float[] rough = f.refine(m);
+        if (best < 0) return rough;
+        float[] s = f.subjectAt((best % 512 + 0.5f) / 512f, (best / 512 + 0.5f) / 512f);
+        if (s == null) return rough;
+        double inter = 0, union = 0;
+        for (int i = 0; i < s.length; i++) { inter += Math.min(s[i], rough[i]); union += Math.max(s[i], rough[i]); }
+        return union > 0 && inter / union >= 0.35 ? s : rough;
     }
 
     /**

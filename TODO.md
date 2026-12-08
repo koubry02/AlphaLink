@@ -107,6 +107,7 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [x] Layers: up to 8, found for you (each person, background, sky, scene parts), each with its own light, colour, HDR glow and effects; opacity, hide, rename, duplicate, merge, erase what it covers
 - [x] Tap to add or take away parts of a layer (subject, person's parts, scene, like colour); brush that follows edges; brush the same size on screen at any zoom
 - [x] HDR intensity and reach in Light, with what glows shown over the photo
+- [x] Photo-first editor: tool bar always there, no title bar, tabs + sliding chip strip + ruler, hints over the photo, curve drawn on the photo, zoom out to 50%
 - [ ] Layers: blend modes and pasted pictures (true compositing), healing/clone brush, perspective (upright) correction
 
 ## Next

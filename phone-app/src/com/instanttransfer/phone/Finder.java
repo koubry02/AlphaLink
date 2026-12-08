@@ -170,6 +170,13 @@ final class Finder {
         return m == null ? null : snapped(m);
     }
 
+    /** What the subject model finds under (x, y) (w x h, edges snapped), or null without the model. */
+    float[] subjectAt(float x, float y) {
+        if (!Ai.have(c, Ai.SUBJECT)) return null;
+        try { return MaskPainter.snapSubject(Ai.subject(c, small, x, y), px(), w, h); }
+        catch (Throwable t) { android.util.Log.w("AlphaLink", "subject at", t); return null; }
+    }
+
     /** A 512 x 512 map over the photo, made w x h with its edges snapped to the photo's. */
     float[] refine(float[] m512) {
         return snapped(MaskPainter.resample(m512, 512, 512, w, h));

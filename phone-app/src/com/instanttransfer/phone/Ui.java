@@ -210,7 +210,7 @@ public final class Ui {
         return d;
     }
 
-    private static void press(View v, android.graphics.drawable.Drawable bg, int rippleColor) {
+    static void press(View v, android.graphics.drawable.Drawable bg, int rippleColor) {
         v.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor), bg, null));
         haptic(v);
     }

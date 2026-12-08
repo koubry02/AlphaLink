@@ -1,10 +1,10 @@
-# AlphaLink 5.62
+# AlphaLink 5.63
 
-- **Masks are now Layers, up to eight.** Each has its own light (whites, blacks and HDR glow too), colour (hue, vibrance, black & white), clarity, dehaze, sharpening, blur, noise reduction and skin smoothing, plus opacity.
-- **Find layers** splits the photo for you: each person, the background, the sky, plants, water, buildings, mountains, road and ground, each a layer to change on its own.
-- **Tap to add and Tap to remove:** tap a shirt the first pick missed to take it in, or tap a part to take it out. Paint in and Paint out work on every layer, and the brush can follow the photo's edges.
-- **Tap a layer again** (or ⋯) to rename, duplicate, merge into another, hide, invert, clear its strokes, delete it, or **erase what it covers** from the photo with AI.
-- **Sharper layer edges:** found parts are refined against the full photo, not their small map.
-- **Fixed: the layer and Erase brushes when zoomed.** The brush stays the same size on screen at any zoom, a pinch no longer leaves a stray mark, the Erase stroke follows the photo as you zoom, and a ring shows the brush under your finger.
-- **HDR in Light:** HDR intensity (how much brighter the lights get) and HDR reach (how far into the midtones), with what will glow shown over the photo.
-- **Dehaze** in Effects.
+- **The editor is redesigned around the photo.** The photo now gets most of the screen, as in Google Photos, Snapseed and Lightroom: the title bar with Cancel and Apply is gone, the row of tools always shows (tap a tool to switch, tap it again to put its controls away), and each tool's controls take a couple of slim rows.
+- **New ruler slider:** the ticks slide under a fixed mark, so a drag nudges the value from where it is instead of jumping to your finger. Double-tap it for zero.
+- **Tabs for a tool's parts:** Light has Basic, Curve and HDR; Colour has Basic, Mix and Grading; Effects has Basic, Depth and Larger. Settings sit on one strip that slides sideways, with a dot on the ones you've changed.
+- **The tone curve is drawn over the photo**, large, instead of in a small box below it. Colour Mix picks colours from a row of dots.
+- **Hints show over the photo** for a moment instead of filling the panel. Tap one to hide it.
+- **Layers:** the layers sit on one row with Show and the layer menu at its end. Light, Colour, Effects and Area tabs; Area holds Paint in, Paint out, Tap in, Tap out, Opacity, Brush size and Follow edges.
+- **Find layers is more accurate:** each person is traced by the subject model, tiny people at the edge are skipped, and indoor photos no longer get buildings or sky.
+- **Zoom out to 50%**, to see and paint right up to the edges with room around the photo. Double-tap the photo to go back.

@@ -17,7 +17,7 @@ The phone app uses Sony's package name `com.sony.playmemories.mobile` so the cam
 - APIs newer than the compile jar are reached through reflection.
 
 ## Design rules
-See TODO.md. In short: everything inside AlphaLink, extras are Settings switches (`Store.OPTIONS`), camera always battery-aware, phone Battery saver setting, offline, originals never changed, plain-language labels, black-and-yellow look (a light theme is a Settings choice and everything follows it; colours live in `Ui`, the viewer and editor palette with its canvas and frosted controls in `Ui.D`). Editor panels never scroll: settings are wrapping chips (`Ui.Chips`) with one slider for the chosen one.
+See TODO.md. In short: everything inside AlphaLink, extras are Settings switches (`Store.OPTIONS`), camera always battery-aware, phone Battery saver setting, offline, originals never changed, plain-language labels, black-and-yellow look (a light theme is a Settings choice and everything follows it; colours live in `Ui`, the viewer and editor palette with its canvas and frosted controls in `Ui.D`). The editor is photo-first, like Google Photos, Snapseed and Lightroom: the tool bar always shows (tap a tool again to put its controls away), there is no title bar, and a tool's controls stay small: section tabs, a strip of chips that slides sideways, one ruler for the chosen setting. One thing yellow at a time; on/off options are a light pill. What to do next is a hint over the photo, not text in the deck.
 
 ## Releases
 - Build both apps locally (signed with the maintainer's keys), copy the APKs, `SHA256SUMS.txt` and `RELEASE_NOTES.md` into `release/`, set `release/VERSION`, push to `main`.

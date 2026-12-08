@@ -73,6 +73,8 @@ final class Icon extends Drawable {
     static final String FLIP = "M12 3v18M8 7L3 12l5 5zM16 7l5 5-5 5z";
     static final String PHONE = "M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2";
     static final String FOLDER = "M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z";
+    static final String EYE = "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" + c(12, 12, 3);
+    static final String EYE_OFF = EYE + "M4 4l16 16";
     static final String COPY = "M8 8h12v12H8zM4 16V4h12";
 
     /** A circle as path data. */
