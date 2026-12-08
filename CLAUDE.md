@@ -28,4 +28,4 @@ See TODO.md. In short: everything inside AlphaLink, extras are Settings switches
 
 ## Repo hygiene
 - The repo is public: no personal names, addresses, network names, passwords or photo file names from real cards.
-- Commits are authored by the repo owner. No tool or assistant attribution in commits, release notes or docs.
+- Commits are authored by the repo owner. No tool or assistant attribution in commits or release notes; the README's "Made with AI" section is the one place AI help is acknowledged.

@@ -157,6 +157,10 @@ docs/         how it works, and the images above
   - Real-ESRGAN and QuickSRNet (BSD 3-Clause)
   - They run with LiteRT.
 
+## Made with AI
+
+Much of AlphaLink's code was written with Claude, Anthropic's AI assistant. The idea, the design decisions and the testing on the camera and phone are mine.
+
 ## License
 
 [MIT](LICENSE).
