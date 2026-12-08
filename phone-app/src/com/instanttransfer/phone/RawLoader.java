@@ -115,6 +115,7 @@ public class RawLoader {
 
     /** The same, on the calling thread (saving many shots at once). */
     static RawDeveloper.LinearImage linearNow(MainActivity a, Photo p) throws Exception {
+        if (p.isDng()) return phoneDng(a, p);
         Handler main = new Handler(Looper.getMainLooper());
         Callback quiet = new Callback() {
             public void progress(String t) {}
@@ -160,6 +161,17 @@ public class RawLoader {
         };
         new Thread(new Runnable() {
             public void run() {
+                if (p.isDng()) { // a phone's RAW, developed by LibRaw
+                    try {
+                        post(main, relay, "Reading the DNG");
+                        final RawDeveloper.LinearImage img = phoneDng(a, p);
+                        main.post(new Runnable() { public void run() { cb.done(img); } });
+                    } catch (final Throwable t) {
+                        final String why = t instanceof OutOfMemoryError ? "not enough memory" : t.getMessage() == null ? t.toString() : t.getMessage();
+                        main.post(new Runnable() { public void run() { cb.failed(why); } });
+                    }
+                    return;
+                }
                 ParcelFileDescriptor pfd = null;
                 FileInputStream in = null;
                 try {
@@ -196,6 +208,39 @@ public class RawLoader {
         }, "raw-linear").start();
     }
 
+    /** A DNG picked from this phone, developed with its full range. */
+    static RawDeveloper.LinearImage phoneDng(MainActivity a, Photo p) throws Exception {
+        Uri u = a.store.importedUri(p.id + ".JPG");
+        if (u == null) throw new IOException("The DNG isn't on this phone any more");
+        ParcelFileDescriptor pfd = a.getContentResolver().openFileDescriptor(u, "r");
+        if (pfd == null) throw new IOException("The DNG isn't on this phone any more");
+        FileInputStream in = new FileInputStream(pfd.getFileDescriptor());
+        try {
+            FileChannel ch = in.getChannel();
+            ByteBuffer buf;
+            try {
+                buf = ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size());
+            } catch (IOException mapFailed) { // not a plain file (a cloud picture): read it whole
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                InputStream s = a.getContentResolver().openInputStream(u);
+                try {
+                    byte[] b = new byte[1 << 16];
+                    for (int n; (n = s.read(b)) > 0; ) bo.write(b, 0, n);
+                } finally { s.close(); }
+                byte[] all = bo.toByteArray();
+                buf = ByteBuffer.allocateDirect(all.length);
+                buf.put(all);
+                buf.flip();
+            }
+            RawDeveloper.LinearImage img = NativeRaw.developLinear(buf);
+            img.makeBitmaps();
+            return img;
+        } finally {
+            try { in.close(); } catch (IOException ignored) {}
+            try { pfd.close(); } catch (IOException ignored) {}
+        }
+    }
+
     private static void post(Handler main, final Callback cb, final String s) {
         main.post(new Runnable() { public void run() { cb.progress(s); } });
     }
@@ -216,6 +261,7 @@ public class RawLoader {
 
     /** The RAW can be opened now: cached, on the phone, or on the connected camera. */
     static boolean reachable(MainActivity a, Photo p) {
+        if (p.isDng()) return a.thumbs.localJpeg(p) != null;
         if (!p.hasRaw()) return false;
         File f = new File(new File(a.getCacheDir(), "raw"), RawLoader.cacheName(p));
         return (f.exists() && f.length() == p.raw) || a.thumbs.localRaw(p) != null || a.thumbs.live(p);

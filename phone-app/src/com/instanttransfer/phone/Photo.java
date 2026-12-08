@@ -13,6 +13,8 @@ public class Photo {
     public final long time, jpg, raw;
     /** Deleted from the camera's card; the phone still has it. */
     public final boolean gone;
+    /** A picture from this phone: its real kind ("DNG", "HEIC", "PNG", "JPG"...), else "". */
+    public final String type;
 
     Photo(JSONObject o, String cam) {
         this.cam = cam;
@@ -23,6 +25,7 @@ public class Photo {
         jpg = o.optLong("jpg", 0);
         raw = o.optLong("raw", 0);
         gone = o.optBoolean("gone");
+        type = o.optString("type", "");
     }
 
     public boolean hasJpg() {
@@ -34,8 +37,19 @@ public class Photo {
     }
 
     public String badge() {
+        if (type.length() > 0) return type;
         if (hasJpg() && hasRaw()) return "RAW+JPG";
         return hasRaw() ? "RAW" : "JPG";
+    }
+
+    /** A phone's RAW (DNG), kept as its only file: developed like a RAW, not opened as a picture. */
+    public boolean isDng() {
+        return "DNG".equals(type);
+    }
+
+    /** The kind of its picture file, for labels: "JPG", or a phone picture's own ("HEIC", "PNG"...). */
+    public String pictureType() {
+        return type.length() > 0 ? type : "JPG";
     }
 
     static List<Photo> parseList(JSONObject root, String cam) {

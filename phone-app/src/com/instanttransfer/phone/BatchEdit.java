@@ -118,8 +118,12 @@ final class BatchEdit {
                     boolean linear;
                     int fw, fh;
                     boolean jpg = p.hasJpg() && (a.thumbs.localJpeg(p) != null || a.thumbs.live(p));
-                    if (p.hasRaw() && (e.raw || !jpg)) {
-                        RawDeveloper.LinearImage li = RawLoader.linearNow(a, p);
+                    RawDeveloper.LinearImage li = null;
+                    if (p.isDng() || (p.hasRaw() && (e.raw || !jpg))) {
+                        try { li = RawLoader.linearNow(a, p); }
+                        catch (Exception x) { if (!p.isDng()) throw x; } // a DNG LibRaw can't read: the phone's own rendering
+                    }
+                    if (li != null) {
                         full = li; fw = li.width; fh = li.height; linear = true;
                         blur = li.blur;
                         analysis = li.preview.copy(Bitmap.Config.ARGB_8888, false);

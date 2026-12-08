@@ -84,6 +84,7 @@ final class PhoneShots {
                 o.put("time", taken);
                 o.put("jpg", Math.max(1, size));
                 o.put("uri", u.toString());
+                o.put("type", typeOf(a.getContentResolver().getType(u), name));
                 arr.put(o);
                 a.store.markImported(CAM + "/Phone/" + key + ".JPG", u);
                 added++;
@@ -91,6 +92,47 @@ final class PhoneShots {
         }
         save(root);
         return added;
+    }
+
+    /** The picture's kind for labels, from its MIME type, else its name. */
+    static String typeOf(String mime, String name) {
+        String m = mime == null ? "" : mime.toLowerCase(Locale.US);
+        if (m.contains("dng")) return "DNG";
+        if (m.contains("heic") || m.contains("heif")) return "HEIC";
+        if (m.equals("image/jpeg") || m.equals("image/jpg")) return "JPG";
+        if (m.equals("image/png")) return "PNG";
+        if (m.equals("image/webp")) return "WEBP";
+        if (m.equals("image/avif")) return "AVIF";
+        if (m.equals("image/gif")) return "GIF";
+        int dot = name == null ? -1 : name.lastIndexOf('.');
+        String ext = dot >= 0 ? name.substring(dot + 1).toUpperCase(Locale.US) : "";
+        if (ext.equals("JPEG")) return "JPG";
+        if (ext.equals("HEIF")) return "HEIC";
+        if (ext.matches("[A-Z0-9]{2,5}")) return ext;
+        if (m.startsWith("image/") && m.length() > 6 && m.length() < 16) return m.substring(6).toUpperCase(Locale.US);
+        return "JPG";
+    }
+
+    /** Pictures added before 5.67 have no kind yet: finds it once. Returns whether any changed; blocks. */
+    static boolean fillTypes(MainActivity a) {
+        JSONObject root = load();
+        JSONArray arr = root.optJSONArray("photos");
+        boolean changed = false;
+        for (int k = 0; k < arr.length(); k++) {
+            JSONObject o = arr.optJSONObject(k);
+            if (o == null || o.has("type")) continue;
+            String mime = null;
+            try { mime = a.getContentResolver().getType(Uri.parse(o.optString("uri"))); } catch (Exception ignored) {}
+            if (mime == null) continue; // not reachable now: try again next time
+            String name = null;
+            try {
+                Cursor c = a.getContentResolver().query(Uri.parse(o.optString("uri")), new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null);
+                if (c != null) { if (c.moveToFirst()) name = c.getString(0); c.close(); }
+            } catch (Exception ignored) {}
+            try { o.put("type", typeOf(mime, name)); changed = true; } catch (Exception ignored) {}
+        }
+        if (changed) save(root);
+        return changed;
     }
 
     /** Takes pictures out of the library. The files on the phone stay as they are. */

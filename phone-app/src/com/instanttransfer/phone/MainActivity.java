@@ -151,6 +151,12 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         store.cameraId(); // registers a camera set up before 4.0
         all = Library.loadAll(store);
         everListed = !all.isEmpty();
+        new Thread(new Runnable() {
+            public void run() {
+                if (PhoneShots.fillTypes(MainActivity.this))
+                    ui.post(new Runnable() { public void run() { all = new ArrayList<Photo>(Library.loadAll(store)); refreshGrid(); } });
+            }
+        }, "phone-types").start();
         java.util.List<String> perms = new java.util.ArrayList<String>(java.util.Arrays.asList(
                 "android.permission.NEARBY_WIFI_DEVICES",
                 "android.permission.ACCESS_LOCAL_NETWORK",
@@ -868,8 +874,13 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     private void askDeleteOnPhone(final List<Photo> picked, final Runnable after) {
         int onCard = 0;
         for (Photo p : picked) if (thumbs.live(p) || (!p.gone && !PhoneShots.is(p) && link.isUp())) onCard++;
-        String msg = "The JPG and RAW files AlphaLink saved are deleted from this phone. Edited copies stay in your gallery."
-                + (onCard > 0 ? "\n\nStill on the camera's card, so you can get them again." : "\n\nNot on the camera's card any more: this can't be undone.");
+        int phonePics = 0;
+        for (Photo p : picked) if (PhoneShots.is(p)) phonePics++;
+        String msg = (phonePics == picked.size() ? "The pictures are deleted from this phone, not only from AlphaLink. Edited copies stay in your gallery."
+                : phonePics > 0 ? "The JPG and RAW files AlphaLink saved, and the phone's own pictures picked, are deleted from this phone. Edited copies stay in your gallery."
+                : "The JPG and RAW files AlphaLink saved are deleted from this phone. Edited copies stay in your gallery.")
+                + (onCard > 0 ? "\n\nStill on the camera's card, so you can get them again."
+                : phonePics == picked.size() ? "\n\nThis can't be undone." : "\n\nNot on the camera's card any more: this can't be undone.");
         Page.ask(this, "Delete " + picked.size() + (picked.size() == 1 ? " shot" : " shots") + " from this phone?", msg,
                 "Delete", true, new Runnable() { public void run() { deleteOnPhone(picked, after); } }, "Cancel", null);
     }
@@ -1176,7 +1187,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             final java.util.List<String> kinds = new java.util.ArrayList<String>();
             java.util.List<String> labels = new java.util.ArrayList<String>(), subs = new java.util.ArrayList<String>();
             kinds.add("EDIT"); labels.add("Edited copy"); subs.add("The last edit you saved");
-            if (p.hasJpg()) { kinds.add("JPG"); labels.add("Original JPG"); subs.add(mb(p.jpg) + ", as the camera made it"); }
+            if (p.hasJpg()) { kinds.add("JPG"); labels.add("Original " + p.pictureType()); subs.add(mb(p.jpg) + (PhoneShots.is(p) ? ", as it is on this phone" : ", as the camera made it")); }
             if (p.hasRaw()) { kinds.add("ARW"); labels.add("RAW"); subs.add(mb(p.raw) + ", sent as a file"); }
             Page.choose(this, "Share " + p.base, labels.toArray(new String[0]), subs.toArray(new String[0]), new Page.Pick() {
                 public void picked(int which) {
@@ -1207,7 +1218,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             String m = null;
             try { m = getContentResolver().getType(u); } catch (Exception ignored) {}
             if (m == null) m = "image/jpeg";
-            share(u, m, p.base + (m.contains("hei") ? ".HEIC" : m.contains("png") ? ".PNG" : ".JPG"), store.rotation(p.id));
+            share(u, m, p.base + "." + p.pictureType(), store.rotation(p.id));
             return;
         }
         if (u != null && thumbs.exists(u)) {
@@ -2222,7 +2233,13 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
             if (u == null && p.hasRaw()) { ext = "ARW"; u = store.importedUri(p.id + ".ARW"); raw |= u != null; }
             if (u != null && thumbs.exists(u)) {
                 found.add(u);
-                mimes.add(ext.equals("JPG") ? "image/jpeg" : "image/x-sony-arw");
+                String m = ext.equals("JPG") ? "image/jpeg" : "image/x-sony-arw";
+                if (PhoneShots.is(p)) { // the phone's own picture, of its own kind (HEIC, DNG...)
+                    try { String t = getContentResolver().getType(u); if (t != null) m = t; } catch (Exception ignored) {}
+                    ext = p.pictureType();
+                    raw |= p.isDng();
+                }
+                mimes.add(m);
                 names.add(p.base + "." + ext);
                 turns.add(ext.equals("JPG") ? store.rotation(p.id) : 0);
             } else missing++;
@@ -2608,8 +2625,9 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         boolean anyType = f.contains("RAW+JPG") || f.contains("JPG only") || f.contains("RAW only");
         if (anyType) {
             boolean both = p.hasJpg() && p.hasRaw();
-            if (!((f.contains("RAW+JPG") && both) || (f.contains("JPG only") && p.hasJpg() && !p.hasRaw())
-                    || (f.contains("RAW only") && p.hasRaw() && !p.hasJpg()))) return false;
+            boolean rawOnly = (p.hasRaw() && !p.hasJpg()) || p.isDng(), jpgOnly = p.hasJpg() && !p.hasRaw() && !p.isDng();
+            if (!((f.contains("RAW+JPG") && both) || (f.contains("JPG only") && jpgOnly)
+                    || (f.contains("RAW only") && rawOnly))) return false;
         }
         if (f.contains("Turned by you") && store.rotation(p.id) == 0) return false;
         if (f.contains("With a place") && store.gps(p.id) == null) return false;

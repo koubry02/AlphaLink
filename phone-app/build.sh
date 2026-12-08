@@ -14,6 +14,7 @@ RES_JAR=${RES_JAR:-${ANDROID_HOME:-/usr/lib/android-sdk}/platforms/android-30/an
 if [ ! -f "$RES_JAR" ]; then echo "Missing android.jar for API 30+ (set RES_JAR)"; exit 1; fi
 $JAVAC -nowarn -Xlint:-options -source 1.7 -target 1.7 -encoding UTF-8 -bootclasspath "$RES_JAR" -cp "$(ls libs/*.jar | tr '\n' ':')" -d $OUT/classes $(find src -name '*.java')
 # libs/: LiteRT, the TensorFlow Lite runtime (Apache 2.0) for the on-device models: its jars go into the dex, its .so files into lib/
+# libs/lib/*/libalphalink_raw.so: LibRaw (CDDL 1.0) for phone DNGs, built by native/build.sh (needs the NDK; the built files are committed)
 dalvik-exchange --dex --min-sdk-version=24 --output=$OUT/dex/classes.dex $OUT/classes libs/*.jar
 # The camera app goes inside, so the phone can install it on the camera over USB with no internet.
 # Build camera-app first (or set CAMERA_APK); without it, the phone downloads the camera app instead.

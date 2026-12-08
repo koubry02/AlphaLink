@@ -7,6 +7,7 @@ The phone app uses Sony's package name `com.sony.playmemories.mobile` so the cam
 ## Build (no Gradle)
 - `camera-app/build.sh`: javac (API 10 jar in `camera-app/tools/android-10.jar`, not committed) → dx → aapt → zipalign → debug signature.
 - `phone-app/build.sh`: javac against an API 30+ android.jar (`RES_JAR`) → dx → aapt → zipalign → apksigner. Shaders are GLSL ES 3.00 strings in `EditEngine.java`; check them with glslangValidator.
+- `phone-app/native/build.sh` (NDK) builds `libalphalink_raw.so` (LibRaw + `alphalink_raw.cpp`, for phone DNGs) into `phone-app/libs/lib/<abi>/`; rerun only when that code or the LibRaw version changes.
 - Signing: the phone app must always be signed with the same key, or installs and in-app updates fail. Set `KEYSTORE`, `KS_PASS`, `KS_ALIAS`.
 - Desktop tests: `tests/run.sh`.
 

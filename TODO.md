@@ -112,6 +112,8 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [x] Models see a sideways-kept photo upright (layers, sky, depth, faces)
 - [x] HDR copies in HDR on the Edits page (tiles too) and in the edit view; originals stay as they are
 - [x] Photo-first editor: tool bar always there, no title bar, tabs + sliding chip strip + ruler, hints over the photo, curve drawn on the photo, zoom out to 50%
+- [x] Phone DNGs developed as RAWs with LibRaw (gain maps, default crop, half size for 50 MP); real file kinds in labels; HEIC named when saved as HEIC
+- [ ] Sony ARW through LibRaw too (better demosaic than the built-in bilinear); DNG WarpRectilinear (OpcodeList3) for phone lens distortion
 - [ ] Layers: blend modes and pasted pictures (true compositing), healing/clone brush, perspective (upright) correction
 
 ## Next

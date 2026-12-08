@@ -418,8 +418,9 @@ public class Viewer implements ZoomImageView.Listener {
         setAction(pickAct, flag == 1 ? Icon.STAR_FILLED : Icon.STAR, flag == 1 ? "Picked" : "Pick", flag == 1 ? Ui.D.MARKER : Ui.D.TEXT);
         setAction(rejectAct, Icon.REJECT, flag == -1 ? "Rejected" : "Reject", flag == -1 ? Ui.D.ALERT : Ui.D.TEXT);
         boolean haveJ = a.store.isImported(p.id + ".JPG"), haveR = a.store.isImported(p.id + ".ARW");
-        String files = p.hasJpg() && p.hasRaw() ? "RAW + JPG" : p.hasRaw() ? "RAW" : "JPG";
-        String here = haveJ && haveR ? "both on phone" : haveJ ? "JPG on phone" : haveR ? "RAW on phone" : a.thumbs.live(p) ? "on the camera" : "camera offline";
+        String files = p.hasJpg() && p.hasRaw() ? "RAW + JPG" : p.hasRaw() ? "RAW" : p.pictureType();
+        String here = PhoneShots.is(p) ? "from this phone"
+                : haveJ && haveR ? "both on phone" : haveJ ? "JPG on phone" : haveR ? "RAW on phone" : a.thumbs.live(p) ? "on the camera" : "camera offline";
         String inStack = stack == null ? "" : (index + 1) + " of " + stack.size() + (a.topPick(stack) == p ? " · top pick" : "") + " · ";
         when.setText(inStack + files + " · " + here);
 
@@ -451,8 +452,14 @@ public class Viewer implements ZoomImageView.Listener {
         final Sheet s = new Sheet(a);
         s.title(p.base, null, null);
         s.action(Icon.FILE, new SimpleDateFormat("EEEE d MMMM yyyy, HH:mm:ss", Locale.getDefault()).format(new Date(p.time)), "Taken, by the camera's clock", Ui.TEXT, new Runnable() { public void run() {} });
-        if (p.hasJpg()) s.action(Icon.GET, "JPG · " + MainActivity.mb(p.jpg), a.store.isImported(p.id + ".JPG") ? "On this phone" : "On the camera", Ui.TEXT,
-                new Runnable() { public void run() { Uri u = a.store.importedUri(p.id + ".JPG"); if (u != null) a.openInGallery(u, "image/jpeg"); } });
+        if (p.hasJpg()) s.action(Icon.GET, p.pictureType() + " · " + MainActivity.mb(p.jpg), PhoneShots.is(p) || a.store.isImported(p.id + ".JPG") ? "On this phone" : "On the camera", Ui.TEXT,
+                new Runnable() { public void run() {
+                    Uri u = a.store.importedUri(p.id + ".JPG");
+                    if (u == null) return;
+                    String m = null;
+                    try { m = a.getContentResolver().getType(u); } catch (Exception ignored) {}
+                    a.openInGallery(u, m != null ? m : "image/jpeg");
+                } });
         if (p.hasRaw()) s.action(Icon.GET, "RAW · " + MainActivity.mb(p.raw), a.store.isImported(p.id + ".ARW") ? "On this phone" : "On the camera", Ui.TEXT,
                 new Runnable() { public void run() {} });
         Cameras.Cam c = Cameras.get(a.store, p.cam);

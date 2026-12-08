@@ -179,14 +179,18 @@ final class Editor {
         reload();
     }
 
+    /** A phone DNG LibRaw couldn't read: edited from the phone's own rendering of it instead. */
+    private boolean dngUnreadable;
+
     /** Uses the RAW when you chose it, or when there's no JPG to edit. */
     private boolean wantRaw() {
+        if (p.isDng()) return !dngUnreadable; // a phone's RAW: developed with its full range
         boolean jpgAvailable = p.hasJpg() && (a.thumbs.localJpeg(p) != null || a.thumbs.live(p));
         return p.hasRaw() && (params.raw || !jpgAvailable);
     }
 
     private void reload() {
-        status.setText(wantRaw() ? "Reading the RAW" : "Opening " + p.base);
+        status.setText(wantRaw() ? (p.isDng() ? "Reading the DNG" : "Reading the RAW") : "Opening " + p.base);
         status.setVisibility(View.VISIBLE);
         if (wantRaw()) {
             RawLoader.loadLinear(a, p, new RawLoader.LinearCallback() {
@@ -201,7 +205,15 @@ final class Editor {
                         }
                     }, "editor-raw").start();
                 }
-                public void failed(String why) { fail(new Exception(why)); }
+                public void failed(String why) {
+                    if (p.isDng() && !dngUnreadable) { // still editable, as the phone shows it, without the RAW's range
+                        dngUnreadable = true;
+                        a.toast("Can't develop this DNG as a RAW: " + why + ". Editing how the phone shows it instead");
+                        reload();
+                        return;
+                    }
+                    fail(new Exception(why));
+                }
             });
             return;
         }
@@ -283,7 +295,7 @@ final class Editor {
         mw = ms[0];
         mh = ms[1];
         engine.setSource(prev, blur, fw, fh, lin, new EditEngine.Ready() {
-            public void onReady() { ui.post(new Runnable() { public void run() { status.setVisibility(View.GONE); badge.setText(linear ? "RAW" : "JPG"); refresh(); } }); }
+            public void onReady() { ui.post(new Runnable() { public void run() { status.setVisibility(View.GONE); badge.setText(sourceLabel()); refresh(); } }); }
             public void onFailed(final String why) { ui.post(new Runnable() { public void run() { a.toast("The editor couldn't start: " + why); d.dismiss(); } }); }
         });
         ui.post(new Runnable() {
@@ -352,7 +364,7 @@ final class Editor {
         badge.setPadding(dp(12), dp(7), dp(12), dp(7));
         badge.setLetterSpacing(0.08f);
         Ui.D.floating(badge, dp(16));
-        badge.setText(wantRaw() ? "RAW" : "JPG");
+        badge.setText(p.isDng() ? "DNG" : wantRaw() ? "RAW" : p.pictureType());
         if (p.hasRaw() && p.hasJpg()) {
             badge.setTooltipText("Switch between the RAW and the JPG");
             badge.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { switchSource(); } });
@@ -998,6 +1010,11 @@ final class Editor {
         });
     }
 
+    /** What the editor works from, for its badge: RAW, JPG, or a phone picture's own kind (DNG, HEIC...). */
+    private String sourceLabel() {
+        return p.isDng() ? "DNG" : linear ? "RAW" : p.pictureType();
+    }
+
     /** The RAW / JPG badge: edits from the other file of the pair, keeping every setting. */
     private void switchSource() {
         if (!(p.hasRaw() && p.hasJpg()) || small == null) return;
@@ -1183,9 +1200,10 @@ final class Editor {
         showHdr();
         push();
         if (tab.equals("Light")) refresh();
-        a.toast(!on ? "HDR off: saved as a normal JPG"
-                : linear ? "HDR from RAW: the RAW's highlight detail glows on HDR screens"
-                : "HDR glow: this JPG's brightest parts glow on HDR screens. No detail is added: for real HDR, edit the RAW");
+        String jpgNote = "HEIC".equals(plainKind(a.store)) ? ". Saved as JPG, which carries the HDR" : "";
+        a.toast(!on ? "HDR off: saved as a standard " + plainKind(a.store)
+                : linear ? "HDR from RAW: the RAW's highlight detail glows on HDR screens" + jpgNote
+                : "HDR glow: this photo's brightest parts glow on HDR screens. No detail is added" + (p.hasRaw() ? ": for real HDR, edit the RAW" : "") + jpgNote);
     }
 
     private void showHdr() {
@@ -1279,7 +1297,7 @@ final class Editor {
             if (hdrOn(a.store, savedAs))
                 msg += Edits.hdr(a.store, a.store.str("edited:" + p.id))
                         ? " as an HDR photo. See it in HDR: Edits, then tap it"
-                        : ". This phone couldn't make it an HDR photo, so it's a normal JPG";
+                        : ". This phone couldn't make it an HDR photo, so it's a standard JPG";
         } catch (Throwable t) {
             msg = "Couldn't save the copy: " + t.getMessage();
         }
@@ -1302,14 +1320,19 @@ final class Editor {
         });
     }
 
-    /** Writes an edited picture as a new JPG in Pictures/AlphaLink/Edited. Returns its name. */
+    /** How a standard (not HDR) edit is saved: HEIC when Settings asks and the phone can, else JPG. */
+    static String plainKind(Store s) {
+        return s.opt("saveHeic") && Heic.supported() ? "HEIC" : "JPG";
+    }
+
+    /** Writes an edited picture as a new JPG or HEIC in Pictures/AlphaLink/Edited. Returns its name. */
     static String saveCopy(MainActivity a, Photo p, Bitmap out, Bitmap gain, boolean asHdr) throws Exception {
         {
             if (out == null) throw new Exception("The phone's graphics couldn't render it at full size");
             int n = 1;
             try { n = Integer.parseInt(a.store.str("editCount:" + p.id)) + 1; } catch (Exception ignored) {}
             // HEIC when asked for and the phone can (half the size; HDR photos stay JPG, which carries the gain map)
-            boolean heic = a.store.opt("saveHeic") && !asHdr && Heic.supported();
+            boolean heic = !asHdr && "HEIC".equals(plainKind(a.store));
             boolean hdr = false;
             String base = p.base + (n == 1 ? "_edit" : "_edit" + n);
             String name = base + (heic ? ".HEIC" : ".JPG");
@@ -1570,7 +1593,7 @@ final class Editor {
             }
             else if (t.equals("Light") && rawLight && !rawLightSaid && !hdrOn() && UltraHdr.supported()) { // once, where light is set
                 rawLightSaid = true;
-                note(col, "This RAW has more light in its sky and lights than a normal JPG shows. To keep it: HDR, then HDR from RAW.");
+                note(col, "This RAW has more light in its sky and lights than a standard photo shows. To keep it: HDR, then HDR from RAW.");
             }
             if (mode.equals("Sharpening") || mode.startsWith("Noise") || mode.equals("Colour noise"))
                 note(col, "Shows best at full size: Save applies it to every pixel.");
@@ -1703,7 +1726,7 @@ final class Editor {
         float blown = linear ? now.blown() : now.blownByEdit();
         rawLight = linear && now.brightShare(0.9f) >= 0.02f; // skies, lights: what HDR from RAW keeps
         if (rawLight && !hdrOn() && UltraHdr.supported())
-            out.add(new Tip("This RAW holds more light in its bright parts than a normal JPG can show. HDR from RAW keeps it for HDR screens.", "HDR from RAW",
+            out.add(new Tip("This RAW holds more light in its bright parts than a standard photo can show. HDR from RAW keeps it for HDR screens.", "HDR from RAW",
                     new Runnable() { public void run() { params.hdr = 1; showHdr(); } }));
         final EditParams auto = autoBase;
         if (blown > 0.02f && auto.highlights < params.highlights - 0.1f)
@@ -2754,8 +2777,9 @@ final class Editor {
         };
         if (!on) {
             knobs(col, new ArrayList<Knob>(), "", null, sw, null);
-            note(col, linear ? "Off: saved as a normal JPG. HDR from RAW keeps the RAW's highlight detail and shows it brighter on HDR screens."
-                    : "Off: saved as a normal JPG. HDR glow makes this JPG's brightest parts glow on HDR screens, without adding detail. For real HDR, edit the RAW.");
+            String off = "Off: saved as a standard " + plainKind(a.store) + ". ";
+            note(col, linear ? off + "HDR from RAW keeps the RAW's highlight detail and shows it brighter on HDR screens."
+                    : off + "HDR glow makes this photo's brightest parts glow on HDR screens, without adding detail." + (p.hasRaw() ? " For real HDR, edit the RAW." : ""));
             return;
         }
         final boolean real = hdrScreen();

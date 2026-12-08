@@ -26,6 +26,7 @@ It is two small apps that work as a pair: one runs on the camera, one on the pho
 - **Looks.** 35 of AlphaLink's own and over 1,100 more in downloadable packs, each described in plain words and searchable. Make a look from any picture, or import `.cube` and HaldCLUT files.
 - **Many photos at once.** Auto edit a selection or a whole shoot, paste an edit or a preset onto them, and save all the copies in one go.
 - **A gallery that works like the big ones.** Pinch to change the thumbnail size, long-press and drag to select a range, a fast scroller with the month, photos that follow your finger: swipe to the next, pull down to close, up for details. The + at the top starts a collection or adds photos from the phone.
+- **The phone's own RAWs too.** DNGs added from the phone (Pixel, iPhone ProRAW, Samsung, Xiaomi, OnePlus…) are developed from their sensor data with LibRaw, with the phone's lens shading applied, and edited with the full range like the camera's RAWs.
 - **Several cameras.** Each one is remembered with its own name, history and folder.
 - **S Pen.** Hover over a thumbnail for a bigger preview. Hold the pen button to select with a tap, or drag across the sheet to select many.
 - **Updates itself.** The phone app updates from this project's releases, and sends the new camera app to the camera over Wi-Fi, where the camera's own installer puts it in.
@@ -163,6 +164,7 @@ AlphaLink stands on the work of others:
 - Google's MediaPipe models (subject, faces, the multiclass selfie segmenter for hair, skin and clothes) and the TensorFlow Models DeepLab EdgeTPU model trained on ADE20K (sky and scene), Apache 2.0, run with LiteRT and its GPU delegate. The scene model is downloaded from NXP's mirror on Hugging Face.
 - From Qualcomm AI Hub's phone-ready exports: Depth Anything V2 small (MIT), LaMa dilated (Apache 2.0), Real-ESRGAN x4plus (BSD 3-Clause) and QuickSRNet large (BSD 3-Clause).
 - Dave Coffin's dcraw, for how Sony's compressed RAW and encrypted white balance are laid out. [LibRaw](https://www.libraw.org) was used to check AlphaLink's RAW decoding bit for bit.
+- [LibRaw](https://www.libraw.org) (CDDL 1.0, see `phone-app/libs/LICENSE-libraw`) develops the DNGs added from the phone; AlphaLink adds the lens shading gain maps phone DNGs carry.
 
 ## License
 
