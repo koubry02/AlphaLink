@@ -96,7 +96,15 @@ public class ThumbLoader {
         return orient == null ? link.get(path, timeout) : link.get(path, timeout, orient);
     }
 
-    private static String key(Photo p, String kind, int maxSide) {
+    private String key(Photo p, String kind, int maxSide) {
+        if (kind.equals("thumb")) { // sharper once the shot is on the phone, or when the cells grow
+            maxSide = cellSide();
+            if (p.hasJpg() && store.importedUri(p.id + ".JPG") != null) kind = "thumb-local";
+        }
+        return keyOf(p, kind, maxSide);
+    }
+
+    private static String keyOf(Photo p, String kind, int maxSide) {
         return p.id + "#" + kind + "@" + maxSide;
     }
 
@@ -134,8 +142,13 @@ public class ThumbLoader {
      */
     private Bitmap fetch(Photo p, String kind, int maxSide) throws Exception {
         boolean thumb = kind.equals("thumb");
-        if (p.hasRaw() && store.importedUri(p.id + ".ARW") != null && localJpeg(p) == null) { // only the RAW on the phone: its own preview beats the 160 px thumbnail
-            Bitmap rb = rawPreviewBitmap(p, thumb ? 360 : maxSide);
+        Uri onPhone = p.hasJpg() ? localJpeg(p) : null;
+        if (onPhone != null && (thumb || maxSide <= 720)) { // the phone has the whole picture: sharper than the camera's 160 px thumbnail
+            Bitmap sb = sharpThumb(p, onPhone);
+            if (sb != null) return sb;
+        }
+        if (p.hasRaw() && store.importedUri(p.id + ".ARW") != null && onPhone == null) { // only the RAW on the phone: its own preview beats the 160 px thumbnail
+            Bitmap rb = rawPreviewBitmap(p, thumb ? Math.max(360, cellSide() * 3 / 2) : maxSide);
             if (rb != null) return rb;
         }
         if (thumb) {
@@ -400,6 +413,78 @@ public class ThumbLoader {
             android.util.Log.w("AlphaLink", "couldn't write orientation: " + e);
         } finally {
             if (fd != null) try { fd.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    /** The side of a grid cell in pixels, for the number of columns chosen. */
+    int cellSide() {
+        android.util.DisplayMetrics m = context.getResources().getDisplayMetrics();
+        return Math.min(m.widthPixels, m.heightPixels) / Math.max(2, store.columns());
+    }
+
+    /**
+     * A grid thumbnail from the phone's own copy, its short side as large as a cell (cells crop to
+     * a square). Kept in the cache folder, so it's decoded from the full picture only once.
+     */
+    private Bitmap sharpThumb(Photo p, Uri local) {
+        int side = Math.min(720, (cellSide() + 79) / 80 * 80);
+        if (!exifDeg.containsKey(p.id)) exifDeg.put(p.id, degrees(localOrientation(local)));
+        java.io.File dir = new java.io.File(context.getCacheDir(), "thumbs");
+        java.io.File f = new java.io.File(dir, Integer.toHexString(p.id.hashCode()) + "_" + Long.toHexString(p.time) + "_" + side + ".jpg");
+        if (f.exists()) {
+            Bitmap b = BitmapFactory.decodeFile(f.getPath());
+            if (b != null) return b;
+        }
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            InputStream in = context.getContentResolver().openInputStream(local);
+            try { BitmapFactory.decodeStream(in, null, o); } finally { in.close(); }
+            int shortSide = Math.min(o.outWidth, o.outHeight);
+            if (shortSide <= 0) return null;
+            int sample = 1;
+            while (shortSide / (sample * 2) >= side) sample *= 2; // the cheapest decode still at least a cell
+            BitmapFactory.Options d = new BitmapFactory.Options();
+            d.inSampleSize = sample;
+            in = context.getContentResolver().openInputStream(local);
+            Bitmap b;
+            try { b = BitmapFactory.decodeStream(in, null, d); } finally { in.close(); }
+            if (b == null) return null;
+            int bs = Math.min(b.getWidth(), b.getHeight());
+            if (bs > side * 5 / 4) { // down to the cell's size: less memory, more of them stay in it
+                float k = side / (float) bs;
+                Bitmap c = Bitmap.createScaledBitmap(b, Math.max(1, Math.round(b.getWidth() * k)), Math.max(1, Math.round(b.getHeight() * k)), true);
+                if (c != b) b.recycle();
+                b = c;
+            }
+            dir.mkdirs();
+            java.io.File tmp = new java.io.File(dir, f.getName() + ".tmp");
+            java.io.FileOutputStream out = new java.io.FileOutputStream(tmp);
+            try { b.compress(Bitmap.CompressFormat.JPEG, 88, out); } finally { out.close(); }
+            tmp.renameTo(f);
+            if (++sharpWrites % 200 == 1) trimSharp(dir);
+            return b;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private int sharpWrites;
+
+    /** Keeps the kept grid thumbnails under 150 MB, the least recently made going first. */
+    private static void trimSharp(java.io.File dir) {
+        java.io.File[] fs = dir.listFiles();
+        if (fs == null) return;
+        long total = 0;
+        for (java.io.File f : fs) total += f.length();
+        if (total < 150L << 20) return;
+        java.util.Arrays.sort(fs, new java.util.Comparator<java.io.File>() {
+            public int compare(java.io.File x, java.io.File y) { return Long.compare(x.lastModified(), y.lastModified()); }
+        });
+        for (java.io.File f : fs) {
+            if (total < 120L << 20) break;
+            total -= f.length();
+            f.delete();
         }
     }
 

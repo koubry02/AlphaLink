@@ -2,6 +2,11 @@
 
 Camera and phone versions move together. Install both from the same release.
 
+## 5.68
+
+- Sharper thumbnails for shots on the phone. Once a shot is on the phone, the grid makes its thumbnail from the phone's copy at the size of a cell, instead of the camera's small 160 px thumbnail. The same goes for pictures added from the phone. Thumbnails get sharper again when you pinch to bigger cells.
+- These thumbnails are kept (up to 150 MB, in space Android can clear), so each is made only once and scrolling stays quick.
+
 ## 5.67
 
 - **Phone DNGs are now edited as real RAWs.** A DNG added from the phone (Pixel, iPhone ProRAW, Samsung Expert RAW, Xiaomi, OnePlus and others) is developed from its sensor data with [LibRaw](https://www.libraw.org), the standard open RAW library: full highlight range, the phone's white balance and colour, and its own exposure. "HDR from RAW" works on them like on the camera's RAWs.
