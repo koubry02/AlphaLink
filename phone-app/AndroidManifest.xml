@@ -5,8 +5,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.sony.playmemories.mobile"
-    android:versionCode="85"
-    android:versionName="5.68">
+    android:versionCode="86"
+    android:versionName="5.69">
 
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="37" />
 

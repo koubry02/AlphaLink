@@ -31,6 +31,10 @@ final class EditView implements ZoomImageView.Listener {
     private View top, bottom;
     private boolean barsShown = true;
     private int loadToken;
+    private LinearLayout largerCard;
+    private TextView largerText, waitBtn;
+    private String waitFor; // the copy you chose to wait for while AI makes it larger
+    private final Runnable ticker = new Runnable() { public void run() { showLarger(); } };
 
     /** Opens on edit number {@code start} (an index into the photo's edits), or the newest saved one. */
     static boolean open(MainActivity a, Photo p, int start) {
@@ -66,7 +70,13 @@ final class EditView implements ZoomImageView.Listener {
     }
 
     private void show() {
-        d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
+            @Override public void onBackPressed() { leave(); }
+        };
+        d.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
+            public void onDismiss(android.content.DialogInterface x) { UpscaleService.listeners.remove(ticker); }
+        });
+        UpscaleService.listeners.add(ticker);
         if (android.os.Build.VERSION.SDK_INT >= 34) try { d.getWindow().setColorMode(2); } catch (Throwable ignored) {} // HDR edits light up
         FrameLayout root = new FrameLayout(a);
         root.setBackgroundColor(Ui.D.BLACK);
@@ -76,7 +86,7 @@ final class EditView implements ZoomImageView.Listener {
 
         LinearLayout t = Ui.row(a);
         View backWrap = Ui.D.roundButton(a, Icon.BACK, "Back");
-        ((android.view.ViewGroup) backWrap).getChildAt(0).setOnClickListener(new View.OnClickListener() { public void onClick(View v) { d.dismiss(); } });
+        ((android.view.ViewGroup) backWrap).getChildAt(0).setOnClickListener(new View.OnClickListener() { public void onClick(View v) { leave(); } });
         t.addView(backWrap, Ui.lp(dp(44), dp(44)));
         LinearLayout nt = Ui.column(a);
         nt.setPadding(dp(14), dp(5), dp(16), dp(6));
@@ -100,6 +110,27 @@ final class EditView implements ZoomImageView.Listener {
 
         LinearLayout b = Ui.column(a);
         b.setClipToPadding(false);
+        // AI still making this copy larger: how far, and wait for it or stop
+        largerCard = Ui.column(a);
+        largerCard.setPadding(dp(16), dp(12), dp(16), dp(12));
+        Ui.D.floating(largerCard, dp(22));
+        largerText = Ui.text(a, 14, Ui.D.TEXT, true);
+        largerCard.addView(largerText);
+        LinearLayout lb = Ui.row(a);
+        lb.setPadding(0, dp(10), 0, 0);
+        waitBtn = Ui.D.pill(a, "Wait for it", true);
+        waitBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { Uri u = uri(); waitFor = u == null ? null : u.toString(); showLarger(); } });
+        lb.addView(waitBtn, Ui.lp(Ui.WRAP, Ui.WRAP));
+        TextView stopBtn = Ui.D.pill(a, "Stop: keep this size", false);
+        stopBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { stopLarger(); } });
+        LinearLayout.LayoutParams sbl = Ui.lp(Ui.WRAP, Ui.WRAP);
+        sbl.leftMargin = dp(8);
+        lb.addView(stopBtn, sbl);
+        largerCard.addView(lb);
+        largerCard.setVisibility(View.GONE);
+        LinearLayout.LayoutParams lcl = Ui.lp(Ui.MATCH, Ui.WRAP);
+        lcl.setMargins(dp(14), 0, dp(14), dp(10));
+        b.addView(largerCard, lcl);
         LinearLayout bar = Ui.row(a);
         bar.setPadding(dp(6), dp(4), dp(6), dp(4));
         Ui.D.floating(bar, dp(30));
@@ -151,11 +182,59 @@ final class EditView implements ZoomImageView.Listener {
         });
     }
 
+    /** The progress card follows the copy on screen; once it's larger, the larger one is shown. */
+    private void showLarger() {
+        if (d == null || !d.isShowing() || largerCard == null) return;
+        Uri cu = uri();
+        String u = cu == null ? null : cu.toString();
+        if (u == null || Edits.largerState(a.store, u) == null) {
+            largerCard.setVisibility(View.GONE);
+            if (u != null && u.equals(waitFor)) { // done while you waited
+                waitFor = null;
+                String tag = Edits.largerTag(a.store, u);
+                a.toast(tag != null ? "Made larger: " + tag.substring(3) : "Kept at its own size");
+                load();
+            }
+            return;
+        }
+        Integer p = UpscaleService.progress.get(u);
+        largerText.setText(p == null || p < 0 ? "Waiting to be made larger with AI" : "Making it larger with AI: " + p + "%");
+        waitBtn.setVisibility(u.equals(waitFor) ? View.GONE : View.VISIBLE);
+        largerCard.setVisibility(View.VISIBLE);
+    }
+
+    /** Stops making the copy on screen larger: it stays as it was saved. */
+    private void stopLarger() {
+        Uri u = uri();
+        if (u == null) return;
+        if (u.toString().equals(waitFor)) waitFor = null;
+        UpscaleService.stopOne(u.toString());
+        a.toast("Stopped. The copy stays at the size it was saved");
+        showLarger();
+    }
+
+    /** Leaving while you wait for AI: stop it, or let it finish in the background. */
+    private void leave() {
+        Uri cu = uri();
+        String u = cu == null ? null : cu.toString();
+        if (u == null || !u.equals(waitFor) || Edits.largerState(a.store, u) == null) { d.dismiss(); return; }
+        Integer p = UpscaleService.progress.get(u);
+        final Sheet s = new Sheet(a);
+        s.title("Still making it larger" + (p != null && p >= 0 ? ": " + p + "%" : ""), null, null);
+        s.note("It can finish in the background, with a notification, or stop now and stay at the size it was saved.");
+        s.primary("Finish in the background", new Runnable() { public void run() { s.dismiss(); waitFor = null; d.dismiss(); } });
+        final String fu = u;
+        s.secondary("Stop: keep this size", new Runnable() { public void run() { s.dismiss(); waitFor = null; UpscaleService.stopOne(fu); d.dismiss(); } });
+        s.secondary("Keep waiting", new Runnable() { public void run() { s.dismiss(); } });
+        s.show();
+    }
+
     private void load() {
         final Uri u = uri();
         name.setText(photo.base + " · Edit " + (saved.get(at) + 1));
         when.setText(saved.size() > 1 ? "Saved copy " + (at + 1) + " of " + saved.size() + ". Swipe for the others" : "Saved copy. The original is unchanged");
         img.setImageBitmap(null);
+        showLarger();
         if (u == null) return;
         final int token = ++loadToken;
         final int max = Math.min(4096, 2 * Math.max(a.getResources().getDisplayMetrics().widthPixels, a.getResources().getDisplayMetrics().heightPixels));
@@ -249,7 +328,7 @@ final class EditView implements ZoomImageView.Listener {
 
     public void onZoomedIn() {}
     public void onZoom(float zoom, float actualPercent) {}
-    public void onSwipeDown() { d.dismiss(); }
+    public void onSwipeDown() { leave(); }
     public android.graphics.Bitmap peek(int direction) { return null; }
     public boolean canSwipe(int direction) { int n = at + direction; return n >= 0 && n < saved.size(); }
     public void onSwipeUp() {}

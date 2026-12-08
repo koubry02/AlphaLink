@@ -532,6 +532,7 @@ final class Editor {
         stage.addView(hint, hil);
         status = Ui.text(a, 14, Ui.D.SECONDARY, false);
         status.setGravity(Gravity.CENTER);
+        status.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { askLarger(); } });
         stage.addView(status, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         root.addView(stage, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
 
@@ -1137,6 +1138,8 @@ final class Editor {
 
     /** Back closes the open tool keeping what you did in it (its ✕ undoes it), then leaves. */
     private void back() {
+        if (waitingLarger) { askLarger(); return; }
+        if (savingNow) { a.toast("Saving a copy: a moment"); return; }
         if (tab.length() > 0) applyTool();
         else leave();
     }
@@ -1220,6 +1223,16 @@ final class Editor {
             return;
         }
         if (savingNow) return; // a second tap while the first copy is being made
+        { // nothing changed since this edit's copy was saved: no second copy of the same
+            org.json.JSONArray vs = Edits.all(a.store, p.id);
+            boolean thisSaved = ver < vs.length() && Edits.uri(vs, ver) != null;
+            if ((savedAs != null && same(params, savedAs)) || (same(params, opened) && thisSaved)) {
+                a.toast("Already saved");
+                close();
+                new EditsPage(a, p).show();
+                return;
+            }
+        }
         savingNow = true;
         keep();
         engine.hdr = hdrOn();
@@ -1269,44 +1282,70 @@ final class Editor {
             // Battery saver on the battery: made larger in the background, once the phone charges
             boolean later = savedAs.larger != 0 && out != null && (a.store.opt("upscaleBg") || Ai.saving())
                     && UpscaleService.factor(savedAs.larger, out.getWidth(), out.getHeight(), engine.sourceWidth(), engine.sourceHeight()) >= 1.05f;
-            if (later) {
-                File[] kept = UpscaleService.keep(a, out, gain);
-                String name;
-                try { name = saveCopy(a, p, out, gain, hdrOn(a.store, savedAs)); }
-                catch (Throwable t) { for (File f : kept) if (f != null) f.delete(); throw t; }
-                String u = a.store.str("edited:" + p.id);
-                if (u != null && !u.equals("1")) {
-                    UpscaleService.queue(a, a.store, u, name, kept, savedAs.larger, engine.sourceWidth(), engine.sourceHeight());
-                    msg = "Saved " + name + ". Making it larger in the background: see the notification";
-                } else {
-                    for (File f : kept) if (f != null) f.delete();
-                    msg = "Saved " + name + " to " + FOLDER.replaceAll("/$", "") + ". It couldn't be made larger";
-                }
-                finishSave(msg);
-                return;
-            }
+            if (later) { finishSave(saveLater(out, gain), true); return; }
             if (savedAs.larger != 0) {
-                out = larger(a, savedAs, out, engine.sourceWidth(), engine.sourceHeight(), new Ai.Steps() {
+                largerChoice = 0;
+                largerPct = 0;
+                waitingLarger = true;
+                Bitmap big = larger(a, savedAs, out, engine.sourceWidth(), engine.sourceHeight(), new Ai.Steps() {
                     public boolean at(final int done, final int total) {
-                        ui.post(new Runnable() { public void run() { status.setText("Making it larger with AI: " + (done * 100 / Math.max(1, total)) + "%"); } });
-                        return true;
+                        largerPct = done * 100 / Math.max(1, total);
+                        ui.post(new Runnable() { public void run() { if (waitingLarger) status.setText("Making it larger with AI: " + largerPct + "%. Tap to stop"); } });
+                        return largerChoice == 0;
                     }
                 });
+                waitingLarger = false;
+                if (big == out && largerChoice == 2) { finishSave(saveLater(out, gain), true); return; } // you chose the background
+                out = big; // stopped: saved at its own size
             }
-            msg = "Saved " + saveCopy(a, p, out, gain, hdrOn(a.store, savedAs)) + " to " + FOLDER.replaceAll("/$", "");
+            msg = "Saved " + saveCopy(a, p, out, gain, hdrOn(a.store, savedAs)) + " to " + FOLDER.replaceAll("/$", "")
+                    + (largerChoice == 1 ? ", at its own size" : "");
             if (hdrOn(a.store, savedAs))
                 msg += Edits.hdr(a.store, a.store.str("edited:" + p.id))
                         ? " as an HDR photo. See it in HDR: Edits, then tap it"
                         : ". This phone couldn't make it an HDR photo, so it's a standard JPG";
         } catch (Throwable t) {
-            msg = "Couldn't save the copy: " + t.getMessage();
+            waitingLarger = false;
+            finishSave("Couldn't save the copy: " + t.getMessage(), false);
+            return;
         }
-        finishSave(msg);
+        finishSave(msg, true);
+    }
+
+    /** Saved at its own size now, made larger afterwards by UpscaleService. Returns what to say. */
+    private String saveLater(Bitmap out, Bitmap gain) throws Exception {
+        File[] kept = UpscaleService.keep(a, out, gain);
+        String name;
+        try { name = saveCopy(a, p, out, gain, hdrOn(a.store, savedAs)); }
+        catch (Exception t) { for (File f : kept) if (f != null) f.delete(); throw t; }
+        String u = a.store.str("edited:" + p.id);
+        if (u != null && !u.equals("1")) {
+            UpscaleService.queue(a, a.store, u, name, kept, savedAs.larger, engine.sourceWidth(), engine.sourceHeight());
+            return "Saved " + name + ". Making it larger in the background";
+        }
+        for (File f : kept) if (f != null) f.delete();
+        return "Saved " + name + " to " + FOLDER.replaceAll("/$", "") + ". It couldn't be made larger";
     }
 
     private boolean savingNow; // on the UI thread only
+    // Larger while you wait: 0 carry on, 1 stop (saved at its own size), 2 finish in the background
+    private volatile int largerChoice, largerPct;
+    private volatile boolean waitingLarger;
 
-    private void finishSave(String msg) {
+    /** Tapped the progress, or back, while AI makes the copy larger: stop, background or wait. */
+    private void askLarger() {
+        if (!waitingLarger) return;
+        final Sheet s = new Sheet(a);
+        s.title("Making it larger: " + largerPct + "%", null, null);
+        s.note("It can finish in the background, with a notification, or stop now and save at the photo's own size.");
+        s.primary("Finish in the background", new Runnable() { public void run() { s.dismiss(); largerChoice = 2; status.setText("Saving a copy"); } });
+        s.secondary("Stop: save at its own size", new Runnable() { public void run() { s.dismiss(); largerChoice = 1; status.setText("Saving a copy"); } });
+        s.secondary("Keep waiting", new Runnable() { public void run() { s.dismiss(); } });
+        s.show();
+    }
+
+    /** Saved: the editor closes and the photo's edits show, the new copy first. */
+    private void finishSave(String msg, final boolean ok) {
         final String m = msg;
         ui.post(new Runnable() {
             public void run() {
@@ -1315,7 +1354,10 @@ final class Editor {
                 a.toast(m);
                 a.refreshGrid();
                 markSaved();
-                if (closeAfterSave) { closeAfterSave = false; close(); }
+                closeAfterSave = false;
+                if (!ok) return;
+                close();
+                new EditsPage(a, p).show();
             }
         });
     }

@@ -185,7 +185,9 @@ public class UpscaleService extends Service {
                     j = a.optJSONObject(0);
                 }
                 String err = one(j);
-                if (stop && !dropAll) continue; // stopped for now: this one starts again next time
+                boolean droppedThis = j.optString("uri").equals(dropped);
+                if (droppedThis) { dropped = null; err = "stopped"; }
+                else if (stop && !dropAll) continue; // stopped for now: this one starts again next time
                 synchronized (LOCK) { // done (or failed): off the queue
                     JSONArray a = jobs(Hub.store), rest = new JSONArray();
                     for (int i = 0; i < a.length(); i++) if (!a.optJSONObject(i).optString("uri").equals(j.optString("uri"))) rest.put(a.optJSONObject(i));
@@ -195,7 +197,7 @@ public class UpscaleService extends Service {
                 else cleanUp(j);
                 refreshLibrary();
                 changed();
-                if (!stop) done(j.optString("name"), err);
+                if (!stop && !droppedThis) done(j.optString("name"), err);
             }
         } finally {
             Ai.restore(pr);
@@ -223,6 +225,7 @@ public class UpscaleService extends Service {
             if (o.outWidth <= 0) return "the copy to work from is gone";
             float k = factor(j.optInt("mode"), o.outWidth, o.outHeight, j.optInt("srcW"), j.optInt("srcH"));
             if (k < 1.05f) return null; // already as large as it gets
+            current = uri;
             progress.put(uri, 0);
             changed();
             update(note("Making " + name + " larger", "0%", 0));
@@ -237,10 +240,10 @@ public class UpscaleService extends Service {
                         changed();
                         update(note("Making " + name + " larger", pct + "%", pct));
                     }
-                    return !stop;
+                    return !stop && !uri.equals(dropped);
                 }
             });
-            if (big == null) return stop ? "stopped" : "the model gave nothing";
+            if (big == null) return stop || uri.equals(dropped) ? "stopped" : "the model gave nothing";
             update(note("Making " + name + " larger", "Saving", -1));
             replace(Uri.parse(uri), name, big, j.optString("gain", null), Edits.hdr(Hub.store, uri));
             big = null; // recycled by replace
@@ -252,6 +255,7 @@ public class UpscaleService extends Service {
         } finally {
             if (big != null) big.recycle();
             progress.remove(uri);
+            if (uri.equals(current)) current = null;
         }
     }
 
@@ -346,12 +350,43 @@ public class UpscaleService extends Service {
         });
     }
 
-    /** Whoever shows the edits listens here (set and cleared on the main thread). */
-    static volatile Runnable listener;
+    /** Whoever shows the edits listens here (the Edits page, a copy open in the edit view). */
+    static final java.util.List<Runnable> listeners = new java.util.concurrent.CopyOnWriteArrayList<Runnable>();
+
+    private static long gridAt;
 
     private static void changed() {
-        Runnable r = listener;
-        if (r != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(r);
+        android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        for (Runnable r : listeners) h.post(r);
+        long now = System.currentTimeMillis();
+        if (now - gridAt > 2000) { gridAt = now; refreshLibrary(); } // the library's tags follow too
+    }
+
+    /** The copy being made larger right now, and one you stopped while it was. */
+    private static volatile String current, dropped;
+
+    /**
+     * Stops making this one copy larger: it stays at the size it was saved at, untagged. The others
+     * in the queue carry on.
+     */
+    static void stopOne(String uri) {
+        if (uri == null) return;
+        synchronized (LOCK) {
+            if (uri.equals(current)) dropped = uri; // the worker drops it at its next step
+            else {
+                JSONArray a = jobs(Hub.store), rest = new JSONArray();
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject j = a.optJSONObject(i);
+                    if (j.optString("uri").equals(uri)) forget(j);
+                    else rest.put(j);
+                }
+                Hub.store.setStr(JOBS, rest.length() == 0 ? null : rest.toString());
+            }
+        }
+        Hub.store.setStr("larger:" + uri, null);
+        progress.remove(uri);
+        changed();
+        refreshLibrary();
     }
 
     // ---------------------------------------------------------------- notification
