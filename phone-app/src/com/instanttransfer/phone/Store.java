@@ -173,6 +173,13 @@ public class Store {
     };
 
     public String str(String key) { return p.getString(key, null); }
+
+    /** Every text value kept (edits among them), for finding what still points at a file. */
+    java.util.List<String> strings() {
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        for (Object v : p.getAll().values()) if (v instanceof String) out.add((String) v);
+        return out;
+    }
     public void setStr(String key, String v) { p.edit().putString(key, v).apply(); }
 
     public boolean opt(String key) {

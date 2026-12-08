@@ -130,6 +130,105 @@ final class Finder {
         return null;
     }
 
+    // ---------------------------------------------------------------- what's under a tap
+
+    /**
+     * What a tap at (x, y) (0..1) could mean, as maps over w x h, likeliest first: the thing the
+     * subject model sees there, the part of a person (hair, skin, face, clothes), the stretch of
+     * the scene's kind. Only models already on the phone are used (see colourAt for none).
+     */
+    List<float[]> at(float x, float y) {
+        List<float[]> out = new ArrayList<float[]>();
+        int sx = Math.max(0, Math.min(w - 1, (int) (x * w))), sy = Math.max(0, Math.min(h - 1, (int) (y * h)));
+        int seed = sy * w + sx;
+        if (Ai.have(c, Ai.SUBJECT)) try {
+            float[] m = MaskPainter.snapSubject(Ai.subject(c, small, x, y), px(), w, h);
+            if (m[seed] > 0.4f) out.add(m);
+        } catch (Throwable t) { android.util.Log.w("AlphaLink", "tap subject", t); }
+        if (Ai.have(c, Ai.SKY) && Ai.have(c, Ai.PARTS)) try {
+            synchronized (this) { if (parts == null) parts = findParts(); }
+            int best = -1;
+            float bv = 0.45f;
+            for (int q = 1; q < 5; q++) if (parts[q][seed] > bv) { bv = parts[q][seed]; best = q; }
+            if (best > 0) { float[] m = component(parts[best], w, h, seed, 0.45f); if (m != null) out.add(snapped(m)); }
+        } catch (Throwable t) { android.util.Log.w("AlphaLink", "tap part", t); }
+        if (Ai.have(c, Ai.SKY)) try {
+            byte[] sc = scene();
+            int k = sc[Math.min(511, (int) (y * 512)) * 512 + Math.min(511, (int) (x * 512))];
+            float[] m = new float[512 * 512];
+            for (int i = 0; i < m.length; i++) if (sc[i] == k) m[i] = 1;
+            float[] r = component(MaskPainter.resample(m, 512, 512, w, h), w, h, seed, 0.5f);
+            if (r != null) out.add(snapped(r));
+        } catch (Throwable t) { android.util.Log.w("AlphaLink", "tap scene", t); }
+        return out;
+    }
+
+    /** The patch of like colour under a tap (w x h), edges snapped; null if it's too small. */
+    float[] colourAt(float x, float y) {
+        int sx = Math.max(0, Math.min(w - 1, (int) (x * w))), sy = Math.max(0, Math.min(h - 1, (int) (y * h)));
+        float[] m = likeColour(sy * w + sx);
+        return m == null ? null : snapped(m);
+    }
+
+    /** A 512 x 512 map over the photo, made w x h with its edges snapped to the photo's. */
+    float[] refine(float[] m512) {
+        return snapped(MaskPainter.resample(m512, 512, 512, w, h));
+    }
+
+    /** The connected part of m above th that holds seed, keeping m's own softness; null if seed isn't in it. */
+    static float[] component(float[] m, int w, int h, int seed, float th) {
+        if (m[seed] < th) return null;
+        float[] out = new float[m.length];
+        int[] stack = new int[m.length];
+        int sp = 0;
+        stack[sp++] = seed;
+        out[seed] = m[seed];
+        while (sp > 0) {
+            int i = stack[--sp], x = i % w, y = i / w;
+            for (int d = 0; d < 4; d++) {
+                int nx = x + (d == 0 ? 1 : d == 1 ? -1 : 0), ny = y + (d == 2 ? 1 : d == 3 ? -1 : 0);
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                int j = ny * w + nx;
+                if (out[j] == 0 && m[j] >= th) { out[j] = m[j]; stack[sp++] = j; }
+            }
+        }
+        // the soft edge just outside, so it isn't cut hard
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                if (out[i] != 0 || m[i] <= 0) continue;
+                if ((x > 0 && out[i - 1] >= th) || (x < w - 1 && out[i + 1] >= th) || (y > 0 && out[i - w] >= th) || (y < h - 1 && out[i + w] >= th)) out[i] = m[i];
+            }
+        return out;
+    }
+
+    /** The patch of colour like the one tapped, grown from it while neighbours stay close. */
+    private float[] likeColour(int seed) {
+        int[] p = px();
+        int s = p[seed];
+        float r0 = (s >> 16) & 255, g0 = (s >> 8) & 255, b0 = s & 255;
+        float[] out = new float[p.length];
+        int[] stack = new int[p.length];
+        int sp = 0, n = 0;
+        stack[sp++] = seed;
+        out[seed] = 1;
+        while (sp > 0) {
+            int i = stack[--sp], x = i % w, y = i / w, q = p[i];
+            n++;
+            for (int d = 0; d < 4; d++) {
+                int nx = x + (d == 0 ? 1 : d == 1 ? -1 : 0), ny = y + (d == 2 ? 1 : d == 3 ? -1 : 0);
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                int j = ny * w + nx;
+                if (out[j] != 0) continue;
+                int v = p[j];
+                float dr = ((v >> 16) & 255) - r0, dg = ((v >> 8) & 255) - g0, db = (v & 255) - b0;
+                float nr = ((v >> 16) & 255) - ((q >> 16) & 255), ng = ((v >> 8) & 255) - ((q >> 8) & 255), nb = (v & 255) - (q & 255);
+                if (dr * dr + dg * dg + db * db < 42 * 42 && nr * nr + ng * ng + nb * nb < 14 * 14) { out[j] = 1; stack[sp++] = j; }
+            }
+        }
+        return n < 4 ? null : out;
+    }
+
     // ---------------------------------------------------------------- people's parts
 
     /**

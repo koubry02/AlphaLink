@@ -16,7 +16,25 @@ import java.io.FileOutputStream;
 final class UltraHdr {
     private UltraHdr() {}
 
-    static final float MAX_RATIO = 4f; // two stops
+    static final float MAX_RATIO = 4f; // two stops, unless the edit asks for more or less
+
+    /**
+     * The edit's HDR settings, carried in the gain map's blue channel (every pixel the same) so
+     * the map alone says how to write it, even later for a copy made larger: half-stops 1..6 in
+     * the high four bits, reach 0..15 in the low four. 0 means the defaults.
+     */
+    static float code(float stops, float reach) {
+        int st = Math.max(1, Math.min(6, Math.round(stops * 2))), r = Math.max(0, Math.min(15, Math.round(reach * 15)));
+        return (st << 4 | r) / 255f;
+    }
+
+    static float stopsOf(int b) { return b == 0 ? 2f : ((b >> 4) & 15) / 2f; }
+    static float reachOf(int b) { return b == 0 ? 0.5f : (b & 15) / 15f; }
+
+    /** Where the glow starts and is full, for brightness 0..1 with the picture's own brightest at hi. */
+    static float lowFor(float hi, float reach) {
+        return Math.max(0.7f - 0.5f * reach, hi - (0.1f + 0.4f * reach));
+    }
 
     static boolean supported() {
         return android.os.Build.VERSION.SDK_INT >= 34;
@@ -38,17 +56,19 @@ final class UltraHdr {
         byte[] plain = null;
         try {
             plain = read(f);
-            Bitmap map = gainMap(picture, gain);
+            int b = gain == null ? 0 : gain.getPixel(0, 0) & 255;
+            float stops = stopsOf(b), reach = reachOf(b), ratio = (float) Math.pow(2, stops);
+            Bitmap map = gainMap(picture, gain, stops, reach);
             if (gain != null) gain.recycle();
             Class<?> gm = Class.forName("android.graphics.Gainmap");
             Object g = gm.getConstructor(Bitmap.class).newInstance(map);
             gm.getMethod("setRatioMin", float.class, float.class, float.class).invoke(g, 1f, 1f, 1f);
-            gm.getMethod("setRatioMax", float.class, float.class, float.class).invoke(g, MAX_RATIO, MAX_RATIO, MAX_RATIO);
+            gm.getMethod("setRatioMax", float.class, float.class, float.class).invoke(g, ratio, ratio, ratio);
             gm.getMethod("setGamma", float.class, float.class, float.class).invoke(g, 1f, 1f, 1f);
             gm.getMethod("setEpsilonSdr", float.class, float.class, float.class).invoke(g, EPS, EPS, EPS);
             gm.getMethod("setEpsilonHdr", float.class, float.class, float.class).invoke(g, EPS, EPS, EPS);
             gm.getMethod("setMinDisplayRatioForHdrTransition", float.class).invoke(g, 1f);
-            gm.getMethod("setDisplayRatioForFullHdr", float.class).invoke(g, MAX_RATIO);
+            gm.getMethod("setDisplayRatioForFullHdr", float.class).invoke(g, ratio);
             Bitmap.class.getMethod("setGainmap", gm).invoke(picture, g);
 
             ByteArrayOutputStream hdr = new ByteArrayOutputStream();
@@ -96,7 +116,14 @@ final class UltraHdr {
      * 0.3 of brightness below its own highlights (never below 0.45, so mid-tones and skin stay put).
      * scene: the RAW's own map (light the edit rolled off), or null; the larger of the two wins.
      */
-    static Bitmap gainMap(Bitmap src, Bitmap scene) {
+    static Bitmap gainMap(Bitmap src, Bitmap scene) { return gainMap(src, scene, 2, 0.5f); }
+
+    /**
+     * scene: the map made with the edit (red: the RAW's light the edit rolled off, as part of two
+     * stops; green: the layers' glow, 128 none), or null. stops: how far the brightest may go;
+     * reach: how far down the brightness the glow starts.
+     */
+    static Bitmap gainMap(Bitmap src, Bitmap scene, float stops, float reach) {
         int w = Math.max(1, src.getWidth() / 4), h = Math.max(1, src.getHeight() / 4);
         Bitmap small = Bitmap.createScaledBitmap(src, w, h, true);
         int[] px = new int[w * h];
@@ -109,14 +136,16 @@ final class UltraHdr {
             s2.getPixels(sc, 0, w, 0, 0, w, h);
             if (s2 != scene) s2.recycle();
         }
-        ramp(px, sc);
+        ramp(px, sc, stops, reach);
         Bitmap map = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         map.setPixels(px, 0, w, 0, 0, w, h);
         return map;
     }
 
     /** The map's values, in place: px in (the picture), grey gain out. Plain Java, for tests. */
-    static void ramp(int[] px, int[] scene) {
+    static void ramp(int[] px, int[] scene) { ramp(px, scene, 2, 0.5f); }
+
+    static void ramp(int[] px, int[] scene, float stops, float reach) {
         int[] hist = new int[256];
         float[] v = new float[px.length];
         for (int i = 0; i < px.length; i++) {
@@ -128,11 +157,16 @@ final class UltraHdr {
         }
         int top = 255;
         for (int n = 0, stop = px.length / 200; top > 0; top--) if ((n += hist[top]) > stop) break; // 99.5th percentile
-        float hi = Math.max(0.6f, top / 255f), lo = Math.max(0.45f, hi - 0.3f);
+        float hi = Math.max(0.6f, top / 255f), lo = Math.min(hi - 0.05f, lowFor(hi, reach));
         for (int i = 0; i < px.length; i++) {
             float t = Math.max(0f, Math.min(1f, (v[i] - lo) / (hi - lo)));
-            int g = Math.round(t * t * (3 - 2 * t) * 255);
-            if (scene != null) g = Math.max(g, scene[i] & 255);
+            float gv = t * t * (3 - 2 * t);
+            if (scene != null) {
+                int sc = scene[i];
+                gv = Math.max(gv, Math.min(1f, ((sc >> 16) & 255) / 255f * 2f / stops)); // the RAW's light: up to two stops of it
+                gv += (((sc >> 8) & 255) - 128) / 127f; // a layer's glow, more or less
+            }
+            int g = Math.round(Math.max(0f, Math.min(1f, gv)) * 255);
             px[i] = 0xFF000000 | g << 16 | g << 8 | g;
         }
     }

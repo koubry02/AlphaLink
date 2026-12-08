@@ -15,8 +15,11 @@ final class EditParams {
     float exposure, contrast, highlights, shadows, whites, blacks;
     // colour
     float temp, tint, vibrance, saturation;
-    // effects
-    float clarity, sharpen, vignette, grain;
+    // effects; dehaze -1..1 (negative adds haze)
+    float clarity, sharpen, vignette, grain, dehaze;
+    // HDR photo: how many stops brighter the brightest parts may go (0.5..3) and how far down
+    // the brightness the glow reaches (0 only the brightest .. 1 down into the mid-tones)
+    float hdrStops = 2, hdrReach = 0.5f;
     // geometry: straighten in degrees, quarter turns clockwise, mirror, crop zoom and pan (-1..1)
     float angle, zoom = 1, panX, panY;
     int quarter;
@@ -47,6 +50,9 @@ final class EditParams {
 
     static final String[] BANDS = { "Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta" };
 
+    /** How many layers an edit can have (two RGBA textures on the GPU). */
+    static final int MAX_LAYERS = 8;
+
     /**
      * One local adjustment: where (brush, linear, radial, sky, a tapped subject, a kind of thing
      * found by the scene model, people's hair, skin, face, clothes or eyes, near or far) and what
@@ -56,6 +62,15 @@ final class EditParams {
         String type = "Brush";
         float exposure, contrast, highlights, shadows, temp, tint, saturation, clarity;
         float smooth; // skin smoothing 0..1
+        // more of what a layer can change: -1..1, except blur, noise and mono 0..1
+        float whites, blacks, vibrance, hue, dehaze, sharpen, blur, noise, hdr, mono;
+        // the layer itself: its name (null: from its kind), how much of it applies, hidden
+        String name;
+        float opacity = 1;
+        boolean hidden;
+        // where it applies when chosen by taps, merged or kept as found: a stored map (LayerStore), or null
+        String ref;
+        boolean snap; // brush strokes follow the photo's edges
         // linear: from (x0,y0) to (x1,y1); radial: centre (x0,y0), radii (x1,y1); normalised source coordinates
         float x0 = 0.5f, y0 = 0.3f, x1 = 0.5f, y1 = 0.7f, feather = 0.5f;
         boolean invert;
@@ -74,7 +89,35 @@ final class EditParams {
             o.put("invert", invert);
             o.put("dabs", arr(dabs));
             if (smooth != 0) o.put("smooth", smooth);
+            float[] more = more();
+            if (!allZero(more)) o.put("b", arr(more));
+            if (name != null) o.put("name", name);
+            if (opacity != 1) o.put("opacity", opacity);
+            if (hidden) o.put("hidden", true);
+            if (ref != null) o.put("ref", ref);
+            if (snap) o.put("snap", true);
             return o;
+        }
+
+        float[] more() { return new float[] { whites, blacks, vibrance, hue, dehaze, sharpen, blur, noise, hdr, mono }; }
+
+        /** Changes nothing where it applies (only where: a new layer, or one just found). */
+        boolean neutral() {
+            return exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0 && temp == 0 && tint == 0
+                    && saturation == 0 && clarity == 0 && smooth == 0 && allZero(more());
+        }
+
+        /** The settings of another layer (not where it applies). */
+        void settingsFrom(Mask o) {
+            exposure = o.exposure; contrast = o.contrast; highlights = o.highlights; shadows = o.shadows;
+            temp = o.temp; tint = o.tint; saturation = o.saturation; clarity = o.clarity; smooth = o.smooth;
+            whites = o.whites; blacks = o.blacks; vibrance = o.vibrance; hue = o.hue; dehaze = o.dehaze;
+            sharpen = o.sharpen; blur = o.blur; noise = o.noise; hdr = o.hdr; mono = o.mono;
+        }
+
+        Mask copy() {
+            try { Mask m = of(json()); m.subject = subject; m.subjectW = subjectW; m.subjectH = subjectH; m.subjectX = subjectX; m.subjectY = subjectY; return m; }
+            catch (Exception e) { return new Mask(); }
         }
 
         static Mask of(JSONObject o) {
@@ -88,6 +131,14 @@ final class EditParams {
             m.invert = o.optBoolean("invert");
             m.dabs = floats(o.optJSONArray("dabs"), -1);
             m.smooth = (float) o.optDouble("smooth", 0);
+            float[] b = floats(o.optJSONArray("b"), 10);
+            m.whites = b[0]; m.blacks = b[1]; m.vibrance = b[2]; m.hue = b[3]; m.dehaze = b[4];
+            m.sharpen = b[5]; m.blur = b[6]; m.noise = b[7]; m.hdr = b[8]; m.mono = b[9];
+            m.name = o.has("name") ? o.optString("name") : null;
+            m.opacity = (float) o.optDouble("opacity", 1);
+            m.hidden = o.optBoolean("hidden");
+            m.ref = o.has("ref") ? o.optString("ref") : null;
+            m.snap = o.optBoolean("snap");
             return m;
         }
     }
@@ -114,7 +165,7 @@ final class EditParams {
     boolean isNeutral() {
         return exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0 && whites == 0 && blacks == 0
                 && temp == 0 && tint == 0 && vibrance == 0 && saturation == 0 && clarity == 0 && sharpen == 0
-                && vignette == 0 && grain == 0 && angle == 0 && quarter == 0 && !flip && zoom == 1
+                && vignette == 0 && grain == 0 && dehaze == 0 && angle == 0 && quarter == 0 && !flip && zoom == 1
                 && "Original".equals(aspect) && look == null && nrLum == 0 && nrColor == 0 && !hasCurve()
                 && allZero(hsl) && allZero(grade) && masks.isEmpty() && lensBlur == 0 && fog == 0 && erase.isEmpty() && larger == 0;
     }
@@ -137,7 +188,7 @@ final class EditParams {
         exposure = o.exposure; contrast = o.contrast; highlights = o.highlights; shadows = o.shadows;
         whites = o.whites; blacks = o.blacks; temp = o.temp; tint = o.tint; vibrance = o.vibrance;
         saturation = o.saturation; clarity = o.clarity; sharpen = o.sharpen; vignette = o.vignette;
-        grain = o.grain; look = o.look; lookMix = o.lookMix;
+        grain = o.grain; dehaze = o.dehaze; look = o.look; lookMix = o.lookMix;
     }
 
     JSONObject json() throws Exception {
@@ -146,6 +197,9 @@ final class EditParams {
         o.put("shadows", shadows); o.put("whites", whites); o.put("blacks", blacks);
         o.put("temp", temp); o.put("tint", tint); o.put("vibrance", vibrance); o.put("saturation", saturation);
         o.put("clarity", clarity); o.put("sharpen", sharpen); o.put("vignette", vignette); o.put("grain", grain);
+        if (dehaze != 0) o.put("dehaze", dehaze);
+        if (hdrStops != 2) o.put("hdrStops", hdrStops);
+        if (hdrReach != 0.5f) o.put("hdrReach", hdrReach);
         o.put("angle", angle); o.put("zoom", zoom); o.put("panX", panX); o.put("panY", panY);
         o.put("quarter", quarter); o.put("flip", flip); o.put("aspect", aspect);
         if (look != null) o.put("look", look);
@@ -177,6 +231,9 @@ final class EditParams {
         p.shadows = f(o, "shadows"); p.whites = f(o, "whites"); p.blacks = f(o, "blacks");
         p.temp = f(o, "temp"); p.tint = f(o, "tint"); p.vibrance = f(o, "vibrance"); p.saturation = f(o, "saturation");
         p.clarity = f(o, "clarity"); p.sharpen = f(o, "sharpen"); p.vignette = f(o, "vignette"); p.grain = f(o, "grain");
+        p.dehaze = f(o, "dehaze");
+        p.hdrStops = (float) o.optDouble("hdrStops", 2);
+        p.hdrReach = (float) o.optDouble("hdrReach", 0.5);
         p.angle = f(o, "angle"); p.zoom = (float) o.optDouble("zoom", 1); p.panX = f(o, "panX"); p.panY = f(o, "panY");
         p.quarter = o.optInt("quarter"); p.flip = o.optBoolean("flip"); p.aspect = o.optString("aspect", "Original");
         p.look = o.has("look") ? o.optString("look") : null;
@@ -189,7 +246,7 @@ final class EditParams {
         p.balance = f(o, "balance");
         p.raw = o.optBoolean("raw");
         JSONArray ms = o.optJSONArray("masks");
-        if (ms != null) for (int i = 0; i < ms.length() && i < 4; i++) p.masks.add(Mask.of(ms.optJSONObject(i)));
+        if (ms != null) for (int i = 0; i < ms.length() && i < MAX_LAYERS; i++) p.masks.add(Mask.of(ms.optJSONObject(i)));
         p.lensBlur = f(o, "lensBlur");
         p.focus = (float) o.optDouble("focus", 0.8);
         p.fog = f(o, "fog");

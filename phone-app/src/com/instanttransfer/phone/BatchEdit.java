@@ -142,7 +142,7 @@ final class BatchEdit {
                     boolean wantsDepth = e.lensBlur > 0 || e.fog > 0;
                     for (EditParams.Mask m : e.masks) {
                         wantsDepth |= m.type.equals("Depth");
-                        if (Finder.found(m.type) && Finder.ready(a, m.type)) {
+                        if (Finder.found(m.type) && Finder.ready(a, m.type) && (m.ref == null || LayerStore.get(a, m.ref) == null)) {
                             if (fd == null) fd = finder(a, p, analysis, linear);
                             try {
                                 float[] got = fd.map(m.type);
@@ -181,7 +181,18 @@ final class BatchEdit {
                             if (Ai.have(a, Ai.SKY)) try { model = Ai.sky(a, s); } catch (Throwable t) { android.util.Log.w("AlphaLink", "sky model", t); }
                             sky = MaskPainter.combineSky(sky, s.getWidth(), s.getHeight(), model, px, s.getWidth(), s.getHeight());
                         }
-                        eng.setMask(MaskPainter.paint(e, ms[0], ms[1], sky, s.getWidth(), s.getHeight(), depth, ms[0], ms[1]), ms[0], ms[1], -1);
+                        MaskPainter.Inputs in = MaskPainter.inputs(sky, s.getWidth(), s.getHeight(), depth, ms[0], ms[1]);
+                        in.c = a;
+                        boolean snap = false;
+                        for (EditParams.Mask m : e.masks) snap |= m.snap;
+                        if (snap) {
+                            Bitmap g = Bitmap.createScaledBitmap(linear ? Editor.display(analysis) : analysis, ms[0], ms[1], true);
+                            int[] gp = new int[ms[0] * ms[1]];
+                            g.getPixels(gp, 0, ms[0], 0, 0, ms[0], ms[1]);
+                            g.recycle();
+                            in.guide = MaskPainter.gray(gp);
+                        }
+                        eng.setMask(MaskPainter.paint(e, ms[0], ms[1], in), ms[0], ms[1], -1);
                     } else {
                         eng.setMask(null, 1, 1, -1);
                     }

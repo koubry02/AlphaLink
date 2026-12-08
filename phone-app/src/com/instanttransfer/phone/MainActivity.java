@@ -1990,6 +1990,11 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
     }
 
     private void askName(String heading, String value, String ok, final Page.Text done) {
+        askText(heading, value, ok, "Shots go into Pictures/AlphaLink/ and this name.", done);
+    }
+
+    /** A short line of text to type, in a bottom card. */
+    void askText(String heading, String value, String ok, String note, final Page.Text done) {
         final Sheet s = new Sheet(this);
         s.title(heading, null, null);
         final android.widget.EditText e = new android.widget.EditText(this);
@@ -2002,7 +2007,7 @@ public class MainActivity extends Activity implements CameraLink.Listener, Impor
         e.setPadding(dp(16), 0, dp(16), 0);
         e.setMinHeight(dp(52));
         s.add(e);
-        s.note("Shots go into Pictures/AlphaLink/ and this name.");
+        if (note != null) s.note(note);
         s.primary(ok, new Runnable() {
             public void run() {
                 String v = e.getText().toString().trim();

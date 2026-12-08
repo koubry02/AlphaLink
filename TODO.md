@@ -104,6 +104,10 @@ Status: `[x]` done · `[~]` in progress · `[ ]` planned. Batches ship as GitHub
 - [ ] Clean up noise (NAFNet): needs a much smaller model first; the SIDD one takes minutes per 24 MP shot on a phone
 - [x] WhatsApp sticker pack from selected shots
 - [ ] Search by words (open-weight CLIP): needs an open model small enough to download (Apple's MobileCLIP licence is research-only)
+- [x] Layers: up to 8, found for you (each person, background, sky, scene parts), each with its own light, colour, HDR glow and effects; opacity, hide, rename, duplicate, merge, erase what it covers
+- [x] Tap to add or take away parts of a layer (subject, person's parts, scene, like colour); brush that follows edges; brush the same size on screen at any zoom
+- [x] HDR intensity and reach in Light, with what glows shown over the photo
+- [ ] Layers: blend modes and pasted pictures (true compositing), healing/clone brush, perspective (upright) correction
 
 ## Next
 - [ ] Install the camera app from the phone over a USB OTG cable (first-time setup without a computer; port of the Sony-PMCA-RE USB install)

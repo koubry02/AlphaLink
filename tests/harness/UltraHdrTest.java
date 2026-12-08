@@ -33,7 +33,21 @@ public class UltraHdrTest {
         // the RAW's own map wins where it's larger
         p = new int[n];
         int[] sc = new int[n];
-        for (int i = 0; i < n; i++) { p[i] = grey(100); sc[i] = grey(i < 500 ? 0 : 200); }
+        for (int i = 0; i < n; i++) { p[i] = grey(100); sc[i] = 0xFF000000 | (i < 500 ? 0 : 200) << 16 | 128 << 8; } // red: the RAW's light; green 128: no layer glow
         System.out.println(run("raw map", p, sc, new int[] { 0, 700 }));
+        // a layer asks for more glow where it is (green above 128), less elsewhere (below)
+        p = new int[n];
+        sc = new int[n];
+        for (int i = 0; i < n; i++) { p[i] = grey(i < 500 ? 100 : 240); sc[i] = 0xFF000000 | (i < 250 ? 255 : i < 750 ? 128 : 0) << 8; }
+        System.out.println(run("layer glow", p, sc, new int[] { 0, 400, 700, 900 }));
+        // more reach: the glow goes further down the brightness
+        p = new int[n];
+        for (int i = 0; i < n; i++) p[i] = grey(i < 500 ? 150 : 250);
+        int[] q = p.clone();
+        UltraHdr.ramp(q, null, 2, 1f);
+        System.out.println(String.format("reach: 150 at reach 1 -> %.2f stops", (q[0] & 255) / 255f * 2));
+        if ((UltraHdr.code(2, 0.5f) * 255) < 1) throw new AssertionError("settings code");
+        int b = Math.round(UltraHdr.code(3, 1) * 255);
+        if (UltraHdr.stopsOf(b) != 3f || UltraHdr.reachOf(b) != 1f) throw new AssertionError("settings round trip");
     }
 }

@@ -33,11 +33,14 @@ final class EditEngine implements GLSurfaceView.Renderer {
             "uniform vec2 uSrcSize, uCrop, uCenter; uniform mat2 uM;\n" +
             "uniform float uExposure, uContrast, uHigh, uShadow, uWhites, uBlacks, uTemp, uTint, uVib, uSat;\n" +
             "uniform float uClarity, uSharpen, uVignette, uGrain, uLutMix, uPixel, uAspect;\n" +
-            "uniform float uLinear, uNrLum, uNrCol, uCurveOn, uHslOn, uBalance, uGain;\n" +
+            "uniform float uLinear, uNrLum, uNrCol, uCurveOn, uHslOn, uBalance, uGain, uDehaze;\n" +
             "uniform vec3 uHsl[8];\n" +
             "uniform vec3 uGradeS, uGradeM, uGradeH;\n" +
             "uniform int uMasks, uShowMask;\n" +
-            "uniform vec4 uMaskA[4], uMaskB[4], uMaskC[4];\n" +
+            "uniform sampler2D uMask2;\n" +
+            "uniform vec4 uMA[8], uMB[8], uMC[8], uMD[8], uME[8];\n" +
+            "uniform vec2 uMaskSize; uniform float uMaskLod, uShowHdr, uHdrLo, uHdrHi, uHdrCode;\n" +
+            "float W[8];\n" +
             "uniform sampler2D uDepth;\n" +
             "uniform float uLens, uFocus, uFog, uTexScale;\n" +
             "uniform vec3 uFogColor;\n" +
@@ -50,7 +53,27 @@ final class EditEngine implements GLSurfaceView.Renderer {
             "vec3 fetchLod(vec2 uv, float lod){ vec3 c = textureLod(uSrc, uv, lod).rgb; return uLinear > 0.5 ? c : toLin(c); }\n" +
             "float coc(vec2 uv, float R){ return clamp(abs(texture(uDepth, uv).r - uFocus) * 2.2, 0.0, 1.0) * R; }\n" +
             "vec3 blurAt(vec2 uv){ vec3 c = texture(uBlur, uv).rgb; return uLinear > 0.5 ? c : toLin(c); }\n" +
-            "float maskW(vec4 m, int i){ return i == 0 ? m.r : i == 1 ? m.g : i == 2 ? m.b : m.a; }\n" +
+            "// how much each layer applies here; where one is part-way (an edge) its edge follows the photo's\n" +
+            "// own, from the full-size pixels: each mask texel nearby counts as much as its colour matches this one\n" +
+            "void weights(vec2 uv){\n" +
+            "  vec4 a = texture(uMask, uv), b = uMasks > 4 ? texture(uMask2, uv) : vec4(0.0);\n" +
+            "  float e = dot(step(0.004, a) * step(a, vec4(0.996)), vec4(1.0)) + dot(step(0.004, b) * step(b, vec4(0.996)), vec4(1.0));\n" +
+            "  if (e > 0.0) {\n" +
+            "    vec2 t = uv * uMaskSize, c0 = floor(t);\n" +
+            "    vec3 me = sqrt(max(fetch(uv), 0.0));\n" +
+            "    vec4 sa = vec4(0.0), sb = vec4(0.0); float ws = 0.0;\n" +
+            "    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {\n" +
+            "      vec2 q = (c0 + vec2(float(i), float(j)) + 0.5) / uMaskSize;\n" +
+            "      vec3 dc = sqrt(max(fetchLod(q, uMaskLod), 0.0)) - me;\n" +
+            "      vec2 dp = q * uMaskSize - t;\n" +
+            "      float w = exp(-dot(dc, dc) / 0.004 - dot(dp, dp) / 1.5) + 1e-5;\n" +
+            "      sa += texture(uMask, q) * w; ws += w;\n" +
+            "      if (uMasks > 4) sb += texture(uMask2, q) * w;\n" +
+            "    }\n" +
+            "    a = sa / ws; b = sb / ws;\n" +
+            "  }\n" +
+            "  W[0] = a.r; W[1] = a.g; W[2] = a.b; W[3] = a.a; W[4] = b.r; W[5] = b.g; W[6] = b.b; W[7] = b.a;\n" +
+            "}\n" +
             "vec3 rgb2hsv(vec3 c){\n" +
             "  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);\n" +
             "  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));\n" +
@@ -70,10 +93,23 @@ final class EditEngine implements GLSurfaceView.Renderer {
             "  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) { o = vec4(0.0, 0.0, 0.0, 1.0); return; }\n" +
             "  vec3 l = fetch(uv);\n" +
             "  vec2 d = uPixel / uSrcSize;\n" +
+            "  // the layers: what each changes, summed by how much it applies here\n" +
+            "  for (int i = 0; i < 8; i++) W[i] = 0.0;\n" +
+            "  if (uMasks > 0) weights(uv);\n" +
+            "  float lNr = 0.0, lBlur = 0.0, lSharp = 0.0, lDz = 0.0, lHue = 0.0, lMono = 0.0, lHdr = 0.0, lWh = 0.0, lBl = 0.0, lVib = 0.0, sm = 0.0;\n" +
+            "  for (int i = 0; i < 8; i++) {\n" +
+            "    if (i >= uMasks) break;\n" +
+            "    float w = W[i];\n" +
+            "    if (w <= 0.0) continue;\n" +
+            "    lNr += uME[i].x * w; lHdr += uME[i].y * w; lMono += uME[i].z * w;\n" +
+            "    lHue += uMD[i].x * w; lDz += uMD[i].y * w; lSharp += uMD[i].z * w; lBlur += uMD[i].w * w;\n" +
+            "    sm += uMC[i].x * w; lWh += uMC[i].y * w; lBl += uMC[i].z * w; lVib += uMC[i].w * w;\n" +
+            "  }\n" +
+            "  float nrl = clamp(uNrLum + lNr, 0.0, 1.0);\n" +
             "  // noise reduction: brightness by an edge-keeping average, colour over a wider area\n" +
-            "  if (uNrLum > 0.0) {\n" +
+            "  if (nrl > 0.0) {\n" +
             "    float y0 = pow(luma(l) + 1e-6, 1.0 / 2.2);\n" +
-            "    float sig = 0.015 + uNrLum * 0.1;\n" +
+            "    float sig = 0.015 + nrl * 0.1;\n" +
             "    vec3 sum = l; float ws = 1.0;\n" +
             "    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {\n" +
             "      if (i == 0 && j == 0) continue;\n" +
@@ -82,7 +118,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
             "      float w = exp(-dy * dy / (2.0 * sig * sig));\n" +
             "      sum += s * w; ws += w;\n" +
             "    }\n" +
-            "    l = mix(l, sum / ws, uNrLum);\n" +
+            "    l = mix(l, sum / ws, nrl);\n" +
             "  }\n" +
             "  if (uNrCol > 0.0) {\n" +
             "    vec3 cs = vec3(0.0);\n" +
@@ -118,12 +154,20 @@ final class EditEngine implements GLSurfaceView.Renderer {
             "    float far = 1.0 - texture(uDepth, uv).r;\n" +
             "    l = mix(l, uFogColor, uFog * 0.9 * pow(far, 1.4));\n" +
             "  }\n" +
-            "  // skin smoothing where a mask asks for it: an edge-keeping average over a small circle\n" +
-            "  float sm = 0.0;\n" +
-            "  if (uMasks > 0) {\n" +
-            "    vec4 mk0 = texture(uMask, uv);\n" +
-            "    for (int i = 0; i < 4; i++) { if (i >= uMasks) break; sm += uMaskC[i].x * maskW(mk0, i); }\n" +
+            "  // a layer's blur: a soft average over a circle, from the smaller copies\n" +
+            "  if (lBlur > 0.0) {\n" +
+            "    float br = clamp(lBlur, 0.0, 1.0) * 0.015 * max(uSrcSize.x, uSrcSize.y);\n" +
+            "    float lod = max(0.0, log2(br * uTexScale / 3.0));\n" +
+            "    vec3 sum = vec3(0.0);\n" +
+            "    for (int i = 0; i < 12; i++) {\n" +
+            "      float rr = sqrt((float(i) + 0.5) / 12.0) * br, an = float(i) * 2.3999632;\n" +
+            "      sum += fetchLod(uv + vec2(cos(an), sin(an)) * rr / uSrcSize, lod);\n" +
+            "    }\n" +
+            "    float k = clamp(lBlur * 4.0, 0.0, 1.0);\n" +
+            "    l = mix(l, sum / 12.0, k);\n" +
+            "    soft = max(soft, k);\n" +
             "  }\n" +
+            "  // skin smoothing where a layer asks for it: an edge-keeping average over a small circle\n" +
             "  if (sm > 0.0) {\n" +
             "    float r = 0.0025 * max(uSrcSize.x, uSrcSize.y);\n" +
             "    float lod = max(0.0, log2(r * uTexScale / 4.0));\n" +
@@ -138,24 +182,33 @@ final class EditEngine implements GLSurfaceView.Renderer {
             "    }\n" +
             "    l = mix(l, sum / ws, clamp(sm, 0.0, 1.0) * 0.9);\n" +
             "  }\n" +
-            "  float sharp = uSharpen * (1.0 - soft) * (1.0 - clamp(sm, 0.0, 1.0));\n" +
-            "  if (sharp > 0.0) {\n" +
+            "  float sharp = max(uSharpen + lSharp, -0.66) * (1.0 - soft) * (1.0 - clamp(sm, 0.0, 1.0));\n" +
+            "  if (sharp != 0.0) {\n" +
             "    vec3 b = (fetch(uv + vec2(d.x, 0.0)) + fetch(uv - vec2(d.x, 0.0)) + fetch(uv + vec2(0.0, d.y)) + fetch(uv - vec2(0.0, d.y))) * 0.25;\n" +
             "    l = max(l + (l - b) * sharp * 1.5, 0.0);\n" +
             "  }\n" +
             "  vec3 wb = vec3(exp(0.35 * uTemp), exp(-0.25 * uTint), exp(-0.35 * uTemp));\n" +
             "  l *= wb / luma(wb);\n" +
             "  l *= exp2(uExposure);\n" +
-            "  // local adjustments from up to four masks\n" +
+            "  // dehaze: the haze (the local darkest channel) taken off and the rest stretched back; below 0 adds haze\n" +
+            "  float dz = uDehaze + lDz;\n" +
+            "  if (dz != 0.0) {\n" +
+            "    vec3 bl = blurAt(uv) * exp2(uExposure);\n" +
+            "    float A = max(0.6, luma(bl) * 1.4);\n" +
+            "    if (dz > 0.0) {\n" +
+            "      float t = 1.0 - clamp(dz, 0.0, 1.0) * 0.85 * clamp(min(bl.r, min(bl.g, bl.b)) / A, 0.0, 1.0);\n" +
+            "      l = max((l - A * (1.0 - t)) / max(t, 0.25), 0.0);\n" +
+            "    } else l = mix(l, vec3(A * 0.85), -dz * 0.5);\n" +
+            "  }\n" +
+            "  // local adjustments from the layers\n" +
             "  float mC = 0.0, mS = 0.0, mSh = 0.0, mHi = 0.0, mCl = 0.0, shown = 0.0;\n" +
             "  if (uMasks > 0) {\n" +
-            "    vec4 mk = texture(uMask, uv);\n" +
-            "    for (int i = 0; i < 4; i++) {\n" +
+            "    for (int i = 0; i < 8; i++) {\n" +
             "      if (i >= uMasks) break;\n" +
-            "      float w = maskW(mk, i);\n" +
+            "      float w = W[i];\n" +
             "      if (i == uShowMask) shown = w;\n" +
             "      if (w <= 0.0) continue;\n" +
-            "      vec4 A = uMaskA[i], B = uMaskB[i];\n" +
+            "      vec4 A = uMA[i], B = uMB[i];\n" +
             "      vec3 g2 = vec3(exp(0.35 * A.z), exp(-0.25 * A.w), exp(-0.35 * A.z));\n" +
             "      g2 /= luma(g2);\n" +
             "      l *= mix(vec3(1.0), g2 * exp2(A.x), w);\n" +
@@ -167,7 +220,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
             "  float wsd = 1.0 - smoothstep(0.0, 0.55, y), whi = smoothstep(0.45, 1.0, y);\n" +
             "  y += (uShadow + mSh) * 0.3 * wsd * (1.0 - 0.5 * wsd);\n" +
             "  y += (uHigh + mHi) * 0.3 * whi;\n" +
-            "  float b0 = -uBlacks * 0.12, w0 = 1.0 - uWhites * 0.18;\n" +
+            "  float b0 = -(uBlacks + lBl) * 0.12, w0 = 1.0 - (uWhites + lWh) * 0.18;\n" +
             "  y = (y - b0) / max(0.05, w0 - b0);\n" +
             "  float cl = uClarity + mCl;\n" +
             "  if (cl != 0.0) {\n" +
@@ -183,7 +236,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
             "  if (uGain > 0.5) {\n" +
             "    float hdr = pow(clamp(yPre, 0.0, 1.9), 2.2), sdr = pow(max(y, 1e-4), 2.2);\n" +
             "    float gg = clamp(log2(max(hdr / sdr, 1.0)) / 2.0, 0.0, 1.0);\n" +
-            "    o = vec4(vec3(gg), 1.0);\n" +
+            "    o = vec4(gg, 0.5 + 0.5 * clamp(lHdr, -1.0, 1.0), uHdrCode, 1.0); // red: the RAW's light; green: the layers' glow; blue: the settings\n" +
             "    return;\n" +
             "  }\n" +
             "  float cc = uContrast + mC + (uLinear > 0.5 ? 0.2 : 0.0);\n" +
@@ -194,10 +247,10 @@ final class EditEngine implements GLSurfaceView.Renderer {
             "  float g = luma(l);\n" +
             "  float mx = max(l.r, max(l.g, l.b)), mn = min(l.r, min(l.g, l.b));\n" +
             "  float s0 = mx > 0.0 ? (mx - mn) / mx : 0.0;\n" +
-            "  float sat = (1.0 + uSat) * (1.0 + mS) * (1.0 + uVib * (1.0 - s0) * 0.9);\n" +
+            "  float sat = (1.0 + uSat) * (1.0 + mS) * (1.0 + (uVib + lVib) * (1.0 - s0) * 0.9) * (1.0 + max(dz, 0.0) * 0.25);\n" +
             "  l = g + (l - g) * sat;\n" +
             "  vec3 c = clamp(toSrgb(l), 0.0, 1.0);\n" +
-            "  if (uHslOn > 0.5) {\n" +
+            "  if (uHslOn > 0.5 || lHue != 0.0) {\n" +
             "    vec3 h = rgb2hsv(c);\n" +
             "    float hue = h.x * 360.0, shift = 0.0, sm = 0.0, lm = 0.0;\n" +
             "    for (int i = 0; i < 8; i++) {\n" +
@@ -206,7 +259,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
             "      shift += w * uHsl[i].x * 30.0; sm += w * uHsl[i].y; lm += w * uHsl[i].z;\n" +
             "    }\n" +
             "    float s1 = h.y;\n" +
-            "    h.x = fract((hue + shift) / 360.0);\n" +
+            "    h.x = fract((hue + shift + lHue * 60.0) / 360.0);\n" +
             "    h.y = clamp(h.y * (1.0 + sm), 0.0, 1.0);\n" +
             "    c = hsv2rgb(h);\n" +
             "    c = clamp(c * (1.0 + lm * 0.5 * s1), 0.0, 1.0);\n" +
@@ -227,6 +280,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
             "    vec3 lc = texture(uLut, c * ((n - 1.0) / n) + 0.5 / n).rgb;\n" +
             "    c = mix(c, lc, uLutMix);\n" +
             "  }\n" +
+            "  if (lMono > 0.0) c = mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), clamp(lMono, 0.0, 1.0));\n" +
             "  if (uVignette != 0.0) {\n" +
             "    vec2 q = (vUv - 0.5) * vec2(uAspect, 1.0);\n" +
             "    float r = length(q) / length(vec2(uAspect, 1.0) * 0.5);\n" +
@@ -238,13 +292,19 @@ final class EditEngine implements GLSurfaceView.Renderer {
             "  }\n" +
             "  c = clamp(c, 0.0, 1.0);\n" +
             "  if (uShowMask >= 0) c = mix(c, vec3(1.0, 0.25, 0.2), shown * 0.55);\n" +
+            "  if (uShowHdr > 0.5) { // where the HDR photo will glow, warm over the picture\n" +
+            "    float yv = 0.75 * luma(c) + 0.25 * max(c.r, max(c.g, c.b));\n" +
+            "    float t = smoothstep(uHdrLo, uHdrHi, yv);\n" +
+            "    t = clamp(t * t * (3.0 - 2.0 * t) + lHdr, 0.0, 1.0);\n" +
+            "    c = mix(c, vec3(1.0, 0.55, 0.05), t * 0.6);\n" +
+            "  }\n" +
             "  o = vec4(c, 1.0);\n" +
             "}\n" +
             "\n";
 
     interface Ready { void onReady(); void onFailed(String why); }
 
-    private int prog, srcTex, blurTex, lutTex, curveTex, maskTex, depthTex, vbo;
+    private int prog, srcTex, blurTex, lutTex, curveTex, maskTex, maskTex2, depthTex, vbo;
     private int srcW, srcH; // full-size source dimensions (geometry is computed on these)
     private Bitmap preview, blur;
     private volatile EditParams params = new EditParams();
@@ -283,8 +343,12 @@ final class EditEngine implements GLSurfaceView.Renderer {
     void setLut(byte[] rgba) { lutData = rgba; }
     /** 256 entries of RGBA: the tone curve per channel, or null for none. */
     void setCurve(byte[] rgba) { curveData = rgba; }
-    /** Masks as an RGBA image over the source (one mask per channel), or null. */
+    /** Layers as two RGBA images over the source, one after the other (one layer per channel; see MaskPainter), or null. */
     void setMask(byte[] rgba, int w, int h, int show) { maskData = rgba; maskW = w; maskH = h; showMask = show; maskDirty = true; }
+    /** Shows where the HDR photo will glow (lo, hi: the brightness it starts and is full at). */
+    void showHdr(boolean on, float lo, float hi) { showHdr = on; hdrLo = lo; hdrHi = hi; }
+    private volatile boolean showHdr;
+    private volatile float hdrLo = 0.6f, hdrHi = 0.92f;
     private volatile boolean maskDirty;
     /** How near each part of the photo is, one byte a pixel over the source (255 nearest), or null; with the fog's colour (linear). */
     void setDepth(byte[] d, int w, int h, float[] fog) { depthData = d; depthW = w; depthH = h; if (fog != null) fogColour = fog; }
@@ -309,11 +373,11 @@ final class EditEngine implements GLSurfaceView.Renderer {
             if (ready != null) ready.onFailed(e.getMessage());
             return false;
         }
-        int[] t = new int[7];
-        GLES30.glGenTextures(6, t, 0);
-        srcTex = t[0]; blurTex = t[1]; lutTex = t[2]; curveTex = t[3]; maskTex = t[4]; depthTex = t[5];
-        GLES30.glGenBuffers(1, t, 6);
-        vbo = t[6];
+        int[] t = new int[8];
+        GLES30.glGenTextures(7, t, 0);
+        srcTex = t[0]; blurTex = t[1]; lutTex = t[2]; curveTex = t[3]; maskTex = t[4]; depthTex = t[5]; maskTex2 = t[6];
+        GLES30.glGenBuffers(1, t, 7);
+        vbo = t[7];
         // x, y, u, v: the top of the photo (v = 0) at the top of the screen
         float[] quad = { -1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0 };
         FloatBuffer fb = ByteBuffer.allocateDirect(quad.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
@@ -406,10 +470,15 @@ final class EditEngine implements GLSurfaceView.Renderer {
         byte[] mk = maskData;
         if (mk != null && (mk != maskUploaded || maskDirty)) {
             maskDirty = false;
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTex);
+            int plane = maskW * maskH * 4;
             ByteBuffer bb = ByteBuffer.allocateDirect(mk.length).order(ByteOrder.nativeOrder());
             bb.put(mk).position(0);
             GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1);
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTex);
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, maskW, maskH, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bb);
+            params2d(GLES30.GL_LINEAR);
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTex2); // layers 5 to 8 (zeros when there are fewer)
+            if (mk.length >= plane * 2) bb.position(plane); else { bb = ByteBuffer.allocateDirect(plane).order(ByteOrder.nativeOrder()); }
             GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, maskW, maskH, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bb);
             params2d(GLES30.GL_LINEAR);
             maskUploaded = mk;
@@ -485,6 +554,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
         bind(3, GLES30.GL_TEXTURE_2D, curveTex, "uCurve");
         bind(4, GLES30.GL_TEXTURE_2D, maskTex, "uMask");
         bind(5, GLES30.GL_TEXTURE_2D, depthTex, "uDepth");
+        bind(6, GLES30.GL_TEXTURE_2D, maskTex2, "uMask2");
         boolean depth = depthData != null;
         GLES30.glUniform1f(u("uLens"), depth ? p.lensBlur : 0);
         GLES30.glUniform1f(u("uFocus"), p.focus);
@@ -514,6 +584,11 @@ final class EditEngine implements GLSurfaceView.Renderer {
         GLES30.glUniform1f(u("uSharpen"), p.sharpen);
         GLES30.glUniform1f(u("uVignette"), p.vignette);
         GLES30.glUniform1f(u("uGrain"), p.grain);
+        GLES30.glUniform1f(u("uDehaze"), p.dehaze);
+        GLES30.glUniform1f(u("uShowHdr"), showHdr && !gainPass && flipY > 0 ? 1 : 0);
+        GLES30.glUniform1f(u("uHdrLo"), hdrLo);
+        GLES30.glUniform1f(u("uHdrHi"), hdrHi);
+        GLES30.glUniform1f(u("uHdrCode"), UltraHdr.code(p.hdrStops, p.hdrReach));
         GLES30.glUniform1f(u("uLutMix"), p.look != null && lutData != null ? p.lookMix : 0);
         // sharpening and noise reduction step in texels of the texture being sampled
         GLES30.glUniform1f(u("uPixel"), pixel * srcW / (float) texW);
@@ -532,19 +607,26 @@ final class EditEngine implements GLSurfaceView.Renderer {
         GLES30.glUniform3f(u("uGradeS"), gs[0], gs[1], gs[2]);
         GLES30.glUniform3f(u("uGradeM"), gm[0], gm[1], gm[2]);
         GLES30.glUniform3f(u("uGradeH"), gh[0], gh[1], gh[2]);
-        int n = maskData == null ? 0 : Math.min(4, p.masks.size());
+        int n = maskData == null ? 0 : Math.min(EditParams.MAX_LAYERS, p.masks.size());
         GLES30.glUniform1i(u("uMasks"), n);
         GLES30.glUniform1i(u("uShowMask"), show);
-        float[] ma = new float[16], mb = new float[16], mc = new float[16];
+        GLES30.glUniform2f(u("uMaskSize"), Math.max(1, maskW), Math.max(1, maskH));
+        // the level of the photo's smaller copies whose pixels are about the mask's size
+        GLES30.glUniform1f(u("uMaskLod"), Math.max(0f, (float) (Math.log(texW / (float) Math.max(1, maskW)) / Math.log(2))));
+        float[] ma = new float[32], mb = new float[32], mc = new float[32], md = new float[32], me = new float[32];
         for (int i = 0; i < n; i++) {
             EditParams.Mask m = p.masks.get(i);
-            mc[i * 4] = m.smooth;
             ma[i * 4] = m.exposure; ma[i * 4 + 1] = m.contrast; ma[i * 4 + 2] = m.temp; ma[i * 4 + 3] = m.tint;
             mb[i * 4] = m.saturation; mb[i * 4 + 1] = m.clarity; mb[i * 4 + 2] = m.highlights; mb[i * 4 + 3] = m.shadows;
+            mc[i * 4] = m.smooth; mc[i * 4 + 1] = m.whites; mc[i * 4 + 2] = m.blacks; mc[i * 4 + 3] = m.vibrance;
+            md[i * 4] = m.hue; md[i * 4 + 1] = m.dehaze; md[i * 4 + 2] = m.sharpen; md[i * 4 + 3] = m.blur;
+            me[i * 4] = m.noise; me[i * 4 + 1] = m.hdr; me[i * 4 + 2] = m.mono;
         }
-        GLES30.glUniform4fv(u("uMaskA"), 4, ma, 0);
-        GLES30.glUniform4fv(u("uMaskB"), 4, mb, 0);
-        GLES30.glUniform4fv(u("uMaskC"), 4, mc, 0);
+        GLES30.glUniform4fv(u("uMA"), 8, ma, 0);
+        GLES30.glUniform4fv(u("uMB"), 8, mb, 0);
+        GLES30.glUniform4fv(u("uMC"), 8, mc, 0);
+        GLES30.glUniform4fv(u("uMD"), 8, md, 0);
+        GLES30.glUniform4fv(u("uME"), 8, me, 0);
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4);
     }
 
@@ -613,7 +695,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
                 fh = li.height;
             }
             params2d(GLES30.GL_LINEAR);
-            if (p.lensBlur > 0 || smoothing(p)) mipmaps();
+            if (p.lensBlur > 0 || smoothing(p) || !p.masks.isEmpty()) mipmaps(); // layers' edges and blur read the smaller copies
             srcTex = tex[1];
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0]);
             GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, w, h, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null);
@@ -628,7 +710,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
             bb.position(0);
             out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             out.copyPixelsFromBuffer(bb);
-            if (linear && hdr) { // the gain map, from the same edit
+            if (hdr) { // the gain map, from the same edit: the RAW's own light, and the layers' glow
                 int gw = Math.max(1, w / 4), gh = Math.max(1, h / 4);
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0]);
                 GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, gw, gh, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null);
@@ -674,7 +756,7 @@ final class EditEngine implements GLSurfaceView.Renderer {
     }
 
     private static boolean smoothing(EditParams p) {
-        for (EditParams.Mask m : p.masks) if (m.smooth > 0) return true;
+        for (EditParams.Mask m : p.masks) if (m.smooth > 0 || m.blur > 0) return true;
         return false;
     }
 

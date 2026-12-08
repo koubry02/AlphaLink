@@ -13,30 +13,64 @@ final class MaskPainter {
         return new int[] { Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)) };
     }
 
-    /**
-     * @param sky the sky's likelihood over the photo (sw x sh, 0..1), or null if not worked out
-     */
-    static byte[] paint(EditParams p, int mw, int mh, float[] sky, int sw, int sh) { return paint(p, mw, mh, sky, sw, sh, null, 0, 0); }
+    /** What the painter needs besides the edit: the sky, depth, kept maps and the photo for snapping edges. */
+    static final class Inputs {
+        float[] sky; int sw, sh;          // the sky's likelihood over the photo, or null
+        float[] depth; int dw, dh;        // how near each part is (1 nearest), or null
+        float[] guide;                     // the photo's brightness at the mask's size, for edges; or null
+        android.content.Context c;         // for kept maps (LayerStore); or null
+        byte[] prev; int only = -1;        // while one layer is painted: the last image, and that layer alone redone
+    }
+
+    static Inputs inputs(float[] sky, int sw, int sh, float[] depth, int dw, int dh) {
+        Inputs in = new Inputs();
+        in.sky = sky; in.sw = sw; in.sh = sh; in.depth = depth; in.dw = dw; in.dh = dh;
+        return in;
+    }
 
     /**
-     * @param depth how near each part is (dw x dh, 1 nearest), for "Depth" masks, or null
+     * Every layer over the photo, mw x mh: two RGBA images one after the other (layers 1-4, then
+     * 5-8), each channel how much that layer applies (its opacity in; hidden ones nothing).
      */
-    static byte[] paint(EditParams p, int mw, int mh, float[] sky, int sw, int sh, float[] depth, int dw, int dh) {
-        byte[] out = new byte[mw * mh * 4];
-        for (int i = 0; i < p.masks.size() && i < 4; i++) {
+    static byte[] paint(EditParams p, int mw, int mh, Inputs in) {
+        int n = Math.min(EditParams.MAX_LAYERS, p.masks.size());
+        boolean reuse = in.prev != null && in.prev.length == mw * mh * 8 && in.only >= 0 && in.only < n;
+        byte[] out = reuse ? in.prev.clone() : new byte[mw * mh * 8];
+        for (int i = 0; i < n; i++) {
+            if (reuse && i != in.only) continue;
             EditParams.Mask m = p.masks.get(i);
-            float[] ch = new float[mw * mh];
-            if (m.type.equals("Linear")) linear(m, ch, mw, mh);
-            else if (m.type.equals("Radial")) radial(m, ch, mw, mh);
-            else if (m.type.equals("Sky")) skyInto(sky, sw, sh, ch, mw, mh);
-            else if (m.type.equals("Subject") || Finder.found(m.type)) skyInto(m.subject, m.subjectW, m.subjectH, ch, mw, mh);
-            else if (m.type.equals("Depth")) near(m, depth, dw, dh, ch, mw, mh);
-            else brush(m, ch, mw, mh);
-            if (m.invert) for (int k = 0; k < ch.length; k++) ch[k] = 1 - ch[k];
-            if (!m.type.equals("Brush") && m.dabs.length > 0) brush(m, ch, mw, mh); // touched up with the brush, on what's shown
-            for (int k = 0; k < ch.length; k++) out[k * 4 + i] = (byte) Math.round(Math.max(0, Math.min(1, ch[k])) * 255);
+            if (reuse) { int pl = i < 4 ? 0 : mw * mh * 4, c = i % 4; for (int k = 0; k < mw * mh; k++) out[pl + k * 4 + c] = 0; }
+            if (m.hidden || m.opacity <= 0) continue;
+            float[] ch = area(m, mw, mh, in);
+            int plane = i < 4 ? 0 : mw * mh * 4, c = i % 4;
+            float op = Math.min(1, m.opacity);
+            for (int k = 0; k < ch.length; k++) out[plane + k * 4 + c] = (byte) Math.round(Math.max(0, Math.min(1, ch[k] * op)) * 255);
         }
         return out;
+    }
+
+    /** Where one layer applies, 0..1 over mw x mh: its kind (or kept map), inverted if asked, then the brush on top. */
+    static float[] area(EditParams.Mask m, int mw, int mh, Inputs in) {
+        float[] ch = base(m, mw, mh, in);
+        boolean painted = m.type.equals("Brush") && m.ref == null; // a brush layer is its strokes: inverted, everywhere else
+        if (painted) brush(m, ch, mw, mh);
+        if (m.invert) for (int k = 0; k < ch.length; k++) ch[k] = 1 - ch[k];
+        if (!painted && m.dabs.length > 0) brush(m, ch, mw, mh); // touched up with the brush, on what's shown
+        if (m.snap && in.guide != null && in.guide.length == ch.length) ch = snap(ch, in.guide, mw, mh, Math.max(2, Math.max(mw, mh) / 256), 4e-4f);
+        return ch;
+    }
+
+    /** A layer's kind alone (or its kept map), before invert and brush. */
+    static float[] base(EditParams.Mask m, int mw, int mh, Inputs in) {
+        float[] ch = new float[mw * mh];
+        LayerStore.Map kept = m.ref != null && in.c != null ? LayerStore.get(in.c, m.ref) : null;
+        if (kept != null) skyInto(kept.v, kept.w, kept.h, ch, mw, mh);
+        else if (m.type.equals("Linear")) linear(m, ch, mw, mh);
+        else if (m.type.equals("Radial")) radial(m, ch, mw, mh);
+        else if (m.type.equals("Sky")) skyInto(in.sky, in.sw, in.sh, ch, mw, mh);
+        else if (m.type.equals("Subject") || Finder.found(m.type)) skyInto(m.subject, m.subjectW, m.subjectH, ch, mw, mh);
+        else if (m.type.equals("Depth")) near(m, in.depth, in.dw, in.dh, ch, mw, mh);
+        return ch;
     }
 
     private static float smooth(float e0, float e1, float x) {
